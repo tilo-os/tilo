@@ -63,6 +63,14 @@ fn disk_line(label: &str, amount: super::Text) -> super::Row {
         .push(Box::new(amount))
 }
 
+fn allocated_bytes(plan: &crate::backend::plan::Plan) -> u64 {
+    let disk = &plan.basis.disk;
+    disk.partitions
+        .iter()
+        .map(|part| part.extent().lbas() * disk.sector_bytes)
+        .sum()
+}
+
 /// The same upper bound as final review, with setup space included.
 pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
     use super::{Text, illustration::SetupArt, layout, t, t_args};
@@ -75,6 +83,17 @@ pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Co
         "installer-storage-reclaim",
         &[("temporary", sized_up(temporary, Units::Gibibytes).into())],
     );
+    // Count GPT-usable sectors only. Free space inside a filesystem
+    // still belongs to its partition.
+    let disk = &plan.basis.disk;
+    let allocated = allocated_bytes(plan);
+    let released = plan
+        .shrink
+        .as_ref()
+        .map_or(0, |s| s.from_bytes - s.to_bytes);
+    let retained = allocated - released;
+    let usable = (disk.last_usable_lba - disk.first_usable_lba + 1) * disk.sector_bytes;
+    let remaining = usable - retained - total;
     layout::related()
         .push(Box::new(disk_line(
             &t("installer-storage-after"),
@@ -82,37 +101,12 @@ pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Co
                 .tone(tilo_ui_base::widget::Tone::Info)
                 .with_id("installer.storage.impact"),
         )))
-        .push(Box::new(SetupArt::drive(plan, true)))
         .push(Box::new(
-            Text::new(&reclaim).with_id("installer.storage.temporary"),
+            Text::new(&reclaim)
+                .with_role(super::TextRole::Caption)
+                .with_id("installer.storage.temporary"),
         ))
-}
-
-/// Count only GPT-usable sectors. Space inside an existing filesystem
-/// is never unallocated disk space.
-pub(super) fn disk_details(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
-    use super::{Text, illustration::SetupArt, layout, t};
-    let disk = &plan.basis.disk;
-    let allocated: u64 = disk
-        .partitions
-        .iter()
-        .map(|part| part.extent().lbas() * disk.sector_bytes)
-        .sum();
-    let released = plan
-        .shrink
-        .as_ref()
-        .map_or(0, |s| s.from_bytes - s.to_bytes);
-    let retained = allocated - released;
-    let usable = (disk.last_usable_lba - disk.first_usable_lba + 1) * disk.sector_bytes;
-    let (total, _) = allocation(plan);
-    let remaining = usable - retained - total;
-    let used = sized_of(allocated, disk.size_bytes, Units::Binary);
-    layout::related()
-        .push(Box::new(disk_line(
-            &t("installer-storage-before"),
-            Text::new(&used).with_id("installer.storage.before"),
-        )))
-        .push(Box::new(SetupArt::drive(plan, false)))
+        .push(Box::new(SetupArt::drive(plan, true)))
         .push(Box::new(disk_line(
             &t("installer-storage-retained"),
             Text::new(&sized(retained, Units::Binary)).with_id("installer.storage.retained"),
@@ -122,6 +116,19 @@ pub(super) fn disk_details(plan: &crate::backend::plan::Plan) -> ui::widget::Col
             Text::new(&Formats::current().sized_down(remaining, Units::Binary))
                 .with_id("installer.storage.unallocated"),
         )))
+}
+
+pub(super) fn disk_details(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
+    use super::{Text, illustration::SetupArt, layout, t};
+    let disk = &plan.basis.disk;
+    let allocated = allocated_bytes(plan);
+    let used = sized_of(allocated, disk.size_bytes, Units::Binary);
+    layout::related()
+        .push(Box::new(disk_line(
+            &t("installer-storage-before"),
+            Text::new(&used).with_id("installer.storage.before"),
+        )))
+        .push(Box::new(SetupArt::drive(plan, false)))
 }
 
 impl InstallerPreview {

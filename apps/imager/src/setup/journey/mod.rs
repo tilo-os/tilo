@@ -538,8 +538,6 @@ impl InstallerPreview {
                 }
                 content = content.push(Box::new(picker));
             }
-            content = content.push(Box::new(direct::drive_preview(plan)));
-
             let details = self
                 .button(
                     "installer.storage.details",
@@ -556,7 +554,9 @@ impl InstallerPreview {
                     Icon::ChevronRight
                 })
                 .role(ButtonRole::Plain);
-            content = content.push(Box::new(details));
+            content = content.push(Box::new(
+                direct::drive_preview(plan).push(Box::new(details)),
+            ));
             if self.storage.details {
                 let disk = &plan.basis.disk;
                 let summary = ListRow::new(
