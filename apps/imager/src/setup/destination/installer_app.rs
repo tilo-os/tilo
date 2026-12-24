@@ -98,18 +98,22 @@ fn connect_power_message(percent: u8) -> String {
     )
 }
 
-fn alongside_install_impact(guided: bool, dev: &str) -> String {
-    let change = crate::setup::strings::t_args(
+fn alongside_disk_change(guided: bool, dev: &str) -> String {
+    CATALOG.t_args(
         if guided {
             "installer-alongside-change-guided"
         } else {
             "installer-alongside-change-prepared"
         },
         &[("device", ArgValue::Text(dev.to_owned()))],
-    );
-    crate::setup::strings::t_args(
-        "installer-alongside-change-note",
-        &[("change", ArgValue::Text(change))],
+    )
+}
+
+fn alongside_install_impact(guided: bool, dev: &str) -> String {
+    format!(
+        "{} {}",
+        alongside_disk_change(guided, dev),
+        CATALOG.t("installer-alongside-change-note")
     )
 }
 
@@ -2961,6 +2965,16 @@ impl InstallerApp {
                 network_summary(&self.network),
             ),
         ];
+        if self.install_method == InstallMethod::Alongside {
+            details.push(Property::new(
+                CATALOG.t("installer-property-choose-os"),
+                self.alongside_boot_guidance(),
+            ));
+            details.push(Property::new(
+                CATALOG.t("installer-property-existing-files"),
+                crate::setup::strings::t(ALONGSIDE_FILES_GUIDANCE),
+            ));
+        }
         let full_name = local_text(&self.full_name);
         if !full_name.trim().is_empty() {
             details.push(Property::new(
@@ -2975,7 +2989,11 @@ impl InstallerApp {
             ));
         }
         DisclosureRow::new(
-            CATALOG.t("installer-review-settings"),
+            CATALOG.t(if self.install_method == InstallMethod::Alongside {
+                "installer-review-alongside-settings"
+            } else {
+                "installer-review-settings"
+            }),
             Box::new(PropertyList::new(details)),
         )
         .with_id("installer.review.settings")
@@ -2995,9 +3013,13 @@ impl InstallerApp {
         let dim = theme.text_dim;
         let danger = theme.tokens.colors.semantic.danger;
 
-        children.push(Box::new(
-            Text::new(&crate::setup::strings::t("installer-review")).with_role(TextRole::Title),
-        ));
+        let alongside = self.install_method == InstallMethod::Alongside;
+        let heading = CATALOG.t(if alongside {
+            "installer-review-keep"
+        } else {
+            "installer-review-erase-disk"
+        });
+        children.push(Box::new(Text::new(&heading).with_role(TextRole::Title)));
 
         let dev = self
             .selected_dev()
@@ -3012,17 +3034,7 @@ impl InstallerApp {
             CATALOG.t("installer-property-disk"),
             &disk_value,
         ));
-        summary.push(Property::new(
-            CATALOG.t("installer-property-method"),
-            CATALOG.t(if self.install_method == InstallMethod::Alongside {
-                "installer-method-alongside"
-            } else {
-                "installer-method-erase"
-            }),
-        ));
-        if self.install_method == InstallMethod::Alongside
-            && let Some(disk) = self.selected_disk_ref()
-        {
+        if alongside && let Some(disk) = self.selected_disk_ref() {
             if let Some(plan) = self.guided_alongside_plan() {
                 summary.push(Property::new(
                     CATALOG.t("installer-property-storage"),
@@ -3056,14 +3068,6 @@ impl InstallerApp {
                     ));
                 }
             }
-            summary.push(Property::new(
-                CATALOG.t("installer-property-choose-os"),
-                self.alongside_boot_guidance(),
-            ));
-            summary.push(Property::new(
-                CATALOG.t("installer-property-existing-files"),
-                crate::setup::strings::t(ALONGSIDE_FILES_GUIDANCE),
-            ));
         }
         summary.push(Property::new(
             CATALOG.t("installer-property-unlocks-with"),
@@ -3113,19 +3117,25 @@ impl InstallerApp {
             ));
         }
 
-        let impact = if self.install_method == InstallMethod::Alongside {
-            alongside_install_impact(self.uses_guided_alongside(), &dev)
+        if alongside {
+            let change = alongside_disk_change(self.uses_guided_alongside(), &dev);
+            children.push(Box::new(Text::new(&change).with_role(TextRole::Body)));
+            children.push(Box::new(
+                Text::new(&CATALOG.t("installer-alongside-change-note"))
+                    .with_role(TextRole::Caption)
+                    .with_color(theme.tokens.colors.semantic.warning),
+            ));
         } else {
-            CATALOG.t_args(
+            let erase = CATALOG.t_args(
                 "imager-installer-erase",
-                &[("device", tilo_ui_base::i18n::ArgValue::Text(dev.clone()))],
-            )
-        };
-        children.push(Box::new(
-            Text::new(&impact)
-                .with_role(TextRole::Body)
-                .with_color(danger),
-        ));
+                &[("device", ArgValue::Text(dev.clone()))],
+            );
+            children.push(Box::new(
+                Text::new(&erase)
+                    .with_role(TextRole::Body)
+                    .with_color(danger),
+            ));
+        }
         self.compose_destructive_confirmation(theme, children, &dev);
 
         children.push(Box::new(
