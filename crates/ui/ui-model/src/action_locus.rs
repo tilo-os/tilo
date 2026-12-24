@@ -13,19 +13,23 @@ pub fn draw_action_presence(
     now: tilo_process_services::time::Instant,
 ) -> Vec<tilo_ui_chrome::floating_surface::PaintedActionMarker> {
     let mut painted = Vec::new();
-    let occupied = occupied(tree, viewport);
     presence.relabel_items(label_of);
-    for interaction in presence.visible_interactions(now) {
+    let interactions = presence.visible_interactions(now);
+    if interactions.is_empty() {
+        return painted;
+    }
+    let occupied = occupied(tree, viewport);
+    for interaction in &interactions {
         // Words written under an item that no view here shows in place (a comment added to an
         // issue, seen in the list; a note made while another is open) stand on the item's row.
-        let under = tilo_ui_base::presence::written_under(&interaction)
+        let under = tilo_ui_base::presence::written_under(interaction)
             .filter(|_| !presence.placed(interaction.invocation));
         let Some(bounds) = text_loci
             .iter()
             .find(|(invocation, _)| *invocation == interaction.invocation)
             .map(|(_, rect)| *rect)
             .or_else(|| under.and_then(|item| item_bounds(tree, &[item])))
-            .or_else(|| interaction_bounds(tree, bindings, &interaction))
+            .or_else(|| interaction_bounds(tree, bindings, interaction))
         else {
             continue;
         };
@@ -44,12 +48,12 @@ pub fn draw_action_presence(
         else {
             continue;
         };
-        let control = control_bounds(tree, bindings, &interaction, bounds).unwrap_or(bounds);
+        let control = control_bounds(tree, bindings, interaction, bounds).unwrap_or(bounds);
         // An agent's place is washed in its colour and framed in it, brighter the moment its step
         // is taken; anyone else's outline is the selection. One fill either way, at the
         // outline strength or stronger, never a second layer over the control's words.
         let fill = presence
-            .agent_locus_tint(&interaction, now, paint.theme)
+            .agent_locus_tint(interaction, now, paint.theme)
             .unwrap_or(tilo_ui_base::presence::render::OUTLINE_FILL);
         presence.draw_peer_outline_filled(
             paint.scene,
@@ -66,9 +70,9 @@ pub fn draw_action_presence(
             ink: occupied.clone(),
         };
         let marker =
-            presence.draw_agent_action_marker(paint, &interaction, &place, viewport, surface, now);
+            presence.draw_agent_action_marker(paint, interaction, &place, viewport, surface, now);
         if marker.is_none() {
-            let label = presence.interaction_status_label(&interaction);
+            let label = presence.interaction_status_label(interaction);
             presence.draw_action_label_within(paint, &user, &label, bounds, viewport, &occupied);
         }
         if let Some(marker) = marker
@@ -85,7 +89,7 @@ pub fn draw_action_presence(
             });
         }
     }
-    for interaction in presence.visible_interactions(now) {
+    for interaction in interactions {
         presence.note_drawn(interaction.invocation, now);
     }
     painted
@@ -129,8 +133,17 @@ pub fn action_ui_routes(
     bindings: &[tilo_ui_base::widget::ControlBindingMetadata],
     address: &tilo_actions::ActionAddress,
 ) -> Vec<ActionUiRoute> {
+    // The control that opened a sheet can still be laid out under it.
+    // Its action stays published, but its marker must not follow the
+    // button through the scrim onto unrelated controls in the sheet.
+    let modal = tree
+        .iter()
+        .find(|node| node.state.modal && !node.state.hidden);
     let mut routes = Vec::new();
     visit_action_ui_routes(tree, bindings, address, &mut |binding, path, node| {
+        if modal.is_some_and(|dialog| !path.contains(&dialog.id)) {
+            return;
+        }
         routes.push(ActionUiRoute {
             address: address.clone(),
             control_id: binding.control_id.clone(),
@@ -164,14 +177,30 @@ fn visit_action_ui_routes<'tree>(
     address: &tilo_actions::ActionAddress,
     visit: &mut ActionRouteVisitor<'tree, '_>,
 ) {
-    let mut unique: Vec<&tilo_ui_base::widget::ControlBindingMetadata> =
-        Vec::with_capacity(bindings.len());
+    let semantic = address
+        .resource
+        .strip_prefix("ui:")
+        .and_then(|encoded| {
+            percent_encoding::percent_decode_str(encoded)
+                .decode_utf8()
+                .ok()
+        })
+        .map(|decoded| tilo_ui_base::a11y::SemanticId(decoded.into_owned()));
+    let key = semantic.as_ref().and_then(|id| id.control_key());
+    let mut unique = Vec::new();
     for binding in bindings {
-        if !unique.contains(&binding) {
-            unique.push(binding);
+        // Resolve paths only for the requested action. Each lookup walks
+        // the tree, which can contain hundreds of unrelated list rows.
+        let bound = matches!(&binding.kind, tilo_ui_base::widget::ControlBindingKind::Action(candidate)
+            if candidate.action == address.action
+                && tilo_actions::logical_resource_id(&candidate.resource) == address.resource);
+        if !bound && key != Some(binding.control_id.as_str()) {
+            continue;
         }
-    }
-    for binding in &unique {
+        if unique.contains(&binding) {
+            continue;
+        }
+        unique.push(binding);
         let paths = tree.control_paths_unranked(&binding.control_id);
         let leaves = paths
             .iter()
@@ -190,18 +219,10 @@ fn visit_action_ui_routes<'tree>(
             let Some(semantic_id) = path.last() else {
                 continue;
             };
-            let encoded_node_id = tilo_ui_base::uri::encode_component(semantic_id.as_str());
-            let semantic_address = address.resource == format!("ui:{encoded_node_id}")
-                && tree.action(semantic_id, &address.action).is_some();
-            let matches_address = semantic_address
-                || matches!(
-                    &binding.kind,
-                    tilo_ui_base::widget::ControlBindingKind::Action(candidate)
-                        if candidate.action == address.action
-                            && tilo_actions::logical_resource_id(&candidate.resource)
-                                == address.resource
-                );
-            if !matches_address {
+            if !bound
+                && (semantic.as_ref() != Some(semantic_id)
+                    || tree.action(semantic_id, &address.action).is_none())
+            {
                 continue;
             }
             let Some(node) = tree.node(semantic_id) else {
@@ -212,14 +233,7 @@ fn visit_action_ui_routes<'tree>(
     }
     // A control whose press is a plain closure publishes a semantic action with no bound action
     // of its own: the node itself is the control, so `ui:<node>` is where that action stands.
-    let Some(encoded) = address.resource.strip_prefix("ui:") else {
-        return;
-    };
-    let Ok(decoded) = percent_encoding::percent_decode_str(encoded).decode_utf8() else {
-        return;
-    };
-    let id = tilo_ui_base::a11y::SemanticId(decoded.into_owned());
-    let Some(control_id) = id.control_key() else {
+    let (Some(id), Some(control_id)) = (semantic.as_ref(), key) else {
         return;
     };
     if unique
@@ -230,10 +244,10 @@ fn visit_action_ui_routes<'tree>(
     }
     // Labels and positional wire ids cannot establish resource identity: only a durable id the
     // tree holds once names the control an agent's step stands on.
-    let Some(node) = tree.node(&id).filter(|node| node.durable_identity) else {
+    let Some(node) = tree.node(id).filter(|node| node.durable_identity) else {
         return;
     };
-    if tree.action(&id, &address.action).is_none() {
+    if tree.action(id, &address.action).is_none() {
         return;
     }
     let paths = tree.control_paths_unranked(control_id);
@@ -249,7 +263,7 @@ fn visit_action_ui_routes<'tree>(
         return;
     }
     let path: &[tilo_ui_base::a11y::SemanticId] = leaves[0];
-    if path.last() != Some(&id) {
+    if path.last() != Some(id) {
         return;
     }
     let binding = tilo_ui_base::widget::ControlBindingMetadata::semantic(control_id);

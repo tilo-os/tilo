@@ -1810,6 +1810,33 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_dialog_moves_action_markers_off_the_covered_page() {
+        use tilo_ui::widget::ModalDialog;
+        use tilo_ui_base::widget::{ControlBindingKind, ControlBindingMetadata};
+
+        let address = |key| tilo_actions::ActionAddress::new("backups", key);
+        let bindings = ["setup", "next"].map(|key| ControlBindingMetadata {
+            control_id: key.into(),
+            kind: ControlBindingKind::Action(address(key)),
+        });
+        let mut tree = SemanticTree::new();
+        for open in [false, true, false] {
+            let mut page = Column::new()
+                .push(Box::new(Button::new("setup", "Set up a backup")))
+                .push(Box::new(
+                    ModalDialog::new("Choose apps", Button::new("next", "Next")).open(open),
+                ));
+            let nodes = layout(&mut page);
+            tree.refresh(&page, &nodes, None, &[]);
+            let shown = |key| {
+                !crate::action_locus::action_ui_routes(&tree, &bindings, &address(key)).is_empty()
+            };
+            assert_eq!(shown("setup"), !open);
+            assert_eq!(shown("next"), open);
+        }
+    }
+
+    #[test]
     fn refresh_deltas_track_focus_membership_and_nested_cells() {
         {
             let mut col = Column::new()
