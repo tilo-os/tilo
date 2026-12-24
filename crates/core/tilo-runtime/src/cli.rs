@@ -189,13 +189,12 @@ fn first_argument_is(arguments: &[OsString], argument: &str) -> bool {
     arguments.first().is_some_and(|first| first == argument)
 }
 
-/// Founds this computer's person through its running daemon, followed to the person or to the
-/// reason there is none: what a development session's start asks, as `tilo`'s first command does.
+/// Use the same account check as the first `tilo` command. A returning device already has a
+/// person and a joining device must finish taking up its certificate before the session starts.
 fn found_person() -> io::Result<()> {
     tilo_api::daemon::this_computer()
-        .and_then(|place| place.found(&tilo_api::daemon::Founding::default()))
-        .map_err(io::Error::other)?;
-    Ok(())
+        .and_then(|place| place.wait_for_native(std::time::Duration::from_secs(60)))
+        .map_err(io::Error::other)
 }
 
 /// Run the executable named `program`, serving the Automerge isolation workers that re-enter it
