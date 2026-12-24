@@ -255,6 +255,7 @@ impl Ceremony {
 /// A hand-off opens an app without sending a request on the person’s behalf.
 fn then_opens(option: &str) -> Option<Destination> {
     Some(match option {
+        "activity" => Destination::App("so.tilo.activity"),
         "migrate" => Destination::App("so.tilo.migrate"),
         "accounts" => Destination::Accounts,
         "assistant" => Destination::AssistantSetup,

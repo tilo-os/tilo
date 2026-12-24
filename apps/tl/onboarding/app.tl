@@ -844,6 +844,7 @@ view progress_notice(s: session.Setup) {
 
 /// The hand-off: the identity is ready, or this device joined someone's.
 view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
+    let title = if s.joined { "Welcome back" } else { "Make Tilo yours" }
     stack(gap: if full_screen and space.height < 38.0 { .related } else { .section }) {
         progress_notice(s)
         stack(gap: .related) {
@@ -950,9 +951,9 @@ view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
                         )
                     }
                 }
-                ui.Text("Make Tilo yours", role: .large_title, align: .center)
+                ui.Text(title, role: .large_title, align: .center)
             } else {
-                page_title("Make Tilo yours")
+                page_title(title)
             }
             let subtitle = if s.joined {
                 if s.joined_label != "" and s.joined_person != "" {
@@ -980,6 +981,19 @@ view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
 view setup_choices(s: session.Setup) {
     // The migration engine can offer browsers and accounts even when no old disk was found.
     stack(gap: if space.compact and space.height > 38.0 { .group } else { .none }) {
+        if s.joined {
+            ui.ListRow(
+                "Pick up where you left off",
+                icon: .history,
+                secondary: "Open Activity",
+                description: "See recent changes in this workspace and resume work from Activity",
+                wrap_title: true,
+                secondary_lines: 3,
+                disclosure: true,
+            ) {
+                on activate: session.choose(s, option: "activity")
+            }
+        }
         ui.ListRow(
             if s.old_system != "" {
                 "Bring your things from {s.old_system}"
@@ -1015,16 +1029,18 @@ view setup_choices(s: session.Setup) {
         ) {
             on activate: session.choose(s, option: "assistant")
         }
-        ui.ListRow(
-            "Choose apps in the Store",
-            icon: .store,
-            secondary: "Find more apps",
-            description: "Add what you need beside the apps Tilo comes with",
-            wrap_title: true,
-            secondary_lines: 3,
-            disclosure: true,
-        ) {
-            on activate: session.choose(s, option: "store")
+        if not s.joined or s.step == "tour" {
+            ui.ListRow(
+                "Choose apps in the Store",
+                icon: .store,
+                secondary: "Find more apps",
+                description: "Add what you need beside the apps Tilo comes with",
+                wrap_title: true,
+                secondary_lines: 3,
+                disclosure: true,
+            ) {
+                on activate: session.choose(s, option: "store")
+            }
         }
     }
 }

@@ -138,6 +138,7 @@ d-gzhvgjjm = Formate-Seite
     .w-installing-more-formats = Weitere Formate werden installiert
 
 d-msne3et3 = Abschlussseite
+    .w-welcome-back = Willkommen zurück
     .w-is-now-one-of-s-devices = { $joined_label } gehört jetzt zu den Geräten von { $joined_person }.
     .w-device-added = Gerät hinzugefügt
     .w-use-one-identity-to-open-your = Öffne deine Arbeitsbereiche auf allen Tilo-Geräten mit derselben Identität.
@@ -145,6 +146,9 @@ d-msne3et3 = Abschlussseite
     .w-take-a-tour = Tour starten
 
 d-jtvq6u5j = Erste Schritte
+    .w-pick-up-where-you-left-off = Dort weitermachen, wo du aufgehört hast
+    .w-open-activity = Aktivität öffnen
+    .w-see-recent-changes-in-this-workspace = Sieh dir in „Aktivität“ die letzten Änderungen in diesem Arbeitsbereich an und setze deine Arbeit fort
     .w-choose-what-to-copy = Wähle aus, was du kopierst
     .w-mail-calendars-and-storage = Mail, Kalender und Speicher
     .w-plan-your-setup = Plane die Einrichtung
