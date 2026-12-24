@@ -5908,6 +5908,14 @@ outputs = ["/target/apple-input/*.patch"]
 default = false
 
 [[check]]
+name = "kernel-apple-trees"
+isolation = "vm"
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
+run = "dnf install -y dtc >/dev/null && bash os/kernel/apple-input/source.sh /tmp/apple-input --check-trees"
+requires = ["arch=any"]
+default = false
+
+[[check]]
 name = "kernel-apple-16k-build"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/ci/publish/kernel.sh build-apple aarch64 /target/kernel-apple-16k /target/publish/kernel-cache/aarch64/compiler-cache.tar"
