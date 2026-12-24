@@ -215,7 +215,7 @@ const WRITE_WAIT: Duration = Duration::from_secs(30);
 /// own record, or the person's servers, whose entry offers their workspaces' compute and holds
 /// the keys this device asked their root to certify.
 fn reaches_agents(write: &tilo_workspace_service::workspaces::ResourceWrite) -> bool {
-    write.app == AGENTS_OWNER || (write.app == SERVERS.0 && write.record == SERVERS.1)
+    write.is_agents_list() || write.is(&write.workspace, SERVERS.0, SERVERS.1)
 }
 
 /// The provider serving one workspace's actions as an [`ActionProvider`]: what the agent's
