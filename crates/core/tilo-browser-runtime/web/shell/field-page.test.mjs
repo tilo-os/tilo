@@ -13031,11 +13031,11 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         group.getAnimations({subtree:true}).forEach(a => a.finish());
         await frame();
         const body = group.querySelector('.w-disclosure-body');
-        const settle = async () => {
+        const settle = async (row = group, title = heading, content = body) => {
           // Native ::details-content transitions can outlive the element's animations.
           for (let i = 0; i < 60; i++) {
             await frame();
-            if (Math.abs(bottom(group) - bottom(group.open ? body : heading)) < 1) return;
+            if (Math.abs(bottom(row) - bottom(row.open ? content : title)) < 1) return;
           }
           throw Error('Activity did not settle');
         };
@@ -13070,10 +13070,25 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         const inspected = group.querySelectorAll('.w-row-icon')[9].closest('summary');
         inspected.click();
         const output = inspected.parentElement.querySelector('.w-disclosure-body');
-        for (let i = 0; i < 60; i++) {
-          await frame();
-          if (Math.abs(bottom(inspected.parentElement) - bottom(output)) < 1) break;
+        await settle(inspected.parentElement, inspected, output);
+        // Follow a long result far enough to lose its first screen.
+        // Both headings must remain reachable, including on a scaled canvas.
+        output.style.minHeight = '1400px';
+        await frame();
+        pane.scrollTop += top(output) - top(pane) + 450;
+        await frame();
+        const at = inspected.getBoundingClientRect();
+        if (Math.abs(top(inspected) - bottom(heading)) > 1 ||
+            !inspected.contains(document.elementFromPoint(at.left + 16, at.top + 10))) {
+          throw Error('Lost the open step inside a long result');
         }
+        inspected.click();
+        await settle(inspected.parentElement, inspected, output);
+        if (Math.abs(top(inspected) - bottom(heading)) > 2) throw Error('Closing a result lost its step');
+        output.style.removeProperty('min-height');
+        pane.scrollTop += top(group) - top(pane);
+        inspected.click();
+        await settle(inspected.parentElement, inspected, output);
         const main = pane.closest('.w-nav-main');
         main.style.height = '300px';
         await frame();

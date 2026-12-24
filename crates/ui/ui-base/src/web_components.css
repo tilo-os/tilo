@@ -3331,9 +3331,10 @@ button.w-change-mark {
     /* A pinned heading can be closed far into a run. Fold only the
        remaining steps. Contain the negative margin inside the animated
        box so it cannot pull the header or the next reply out of place. */
-    .w-msg[data-agent] > .w-col > .w-disclosure.dense {
+    .w-msg[data-agent] > .w-col .w-disclosure.dense {
+      --activity-skip: 0px;
       &::details-content { display: flow-root; }
-      &:not([open]) > .w-disclosure-body { margin-block-start: var(--activity-skip, 0px); }
+      &:not([open]) > .w-disclosure-body { margin-block-start: var(--activity-skip); }
     }
   }
 }
@@ -5226,10 +5227,13 @@ button.w-change-mark {
        short pane needs every line for the steps themselves. */
     @container draft-pane (height >= 420px) {
       & > .w-col > .w-disclosure.dense[open]:has(.w-disclosure.dense > summary > .w-row-icon) {
-        & > summary {
-          position: sticky;
-          inset-block-start: 0;
+        & > summary { inset-block-start: 0; z-index: 2; }
+        & .w-disclosure[open] > summary:has(> .w-row-icon) {
+          inset-block-start: var(--step-inset, auto);
           z-index: 1;
+        }
+        & > summary, & .w-disclosure[open] > summary:has(> .w-row-icon) {
+          position: sticky;
           color: var(--tilo-text);
           background: var(--tilo-ground);
           border-radius: 0;

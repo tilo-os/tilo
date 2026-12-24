@@ -894,6 +894,11 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     }
     next.style.setProperty('--uploaded', existing.style.getPropertyValue('--uploaded'));
   }
+  if (existing.tagName === 'DETAILS' && existing.open && existing.dataset.k === next.dataset.k &&
+      existing.dataset.record === next.dataset.record) {
+    const inset = existing.style.getPropertyValue('--step-inset');
+    if (inset) next.style.setProperty('--step-inset', inset);
+  }
   // A streamed token can arrive while a pinned activity is folding.
   // Keep its visible slice until the reader opens this disclosure again.
   if (existing.tagName === 'DETAILS' && !existing.open && !next.open &&
@@ -10647,6 +10652,28 @@ export function mountTilolangApp({
               {duration:170, easing:'cubic-bezier(.2,.8,.2,1)'});
           }
         };
+        // Let a long result keep its own collapse control below the
+        // progress heading. Measure the actual wrapped titles once on
+        // expansion or pane resize, never on scroll or streamed tokens.
+        const stepSelector = '.w-msg[data-agent] > .w-col > .w-disclosure[open] .w-disclosure[open]';
+        const placeSteps = () => {
+          const insets = [];
+          for (const step of list.querySelectorAll(stepSelector)) {
+            const title = step.querySelector(':scope > summary:has(> .w-row-icon)');
+            if (!title) continue;
+            const run = step.parentElement.closest('.w-disclosure');
+            const progress = run.querySelector(':scope > summary');
+            const inset = progress?.offsetHeight ?? 0;
+            const fits = inset && inset + title.offsetHeight <= pane.clientHeight / 3;
+            insets.push([step, fits ? inset + 'px' : 'auto']);
+          }
+          for (const [step, inset] of insets) {
+            step.style.setProperty('--step-inset', inset);
+          }
+        };
+        const stepToggle = event => {
+          if (event.target.matches('.w-disclosure[open]')) placeSteps();
+        };
         // A turn near the composer may open almost entirely below the
         // fold. Reveal the first few steps, or the output of one step,
         // keeping the reply above them and any sticky title in view.
@@ -10707,7 +10734,11 @@ export function mountTilolangApp({
           const group = event.target.closest?.('.w-msg[data-agent] > .w-col > .w-disclosure[open]');
           const header = group?.querySelector(':scope > summary');
           if (!header || header.contains(event.target) || win.getComputedStyle(header).position !== 'sticky') return;
-          const overlap = (header.getBoundingClientRect().bottom - event.target.getBoundingClientRect().top) / viewport().scale + 4;
+          const step = event.target.closest('.w-disclosure[open]')?.querySelector(':scope > summary');
+          const pinned = step && step !== header && !step.contains(event.target) &&
+            win.getComputedStyle(step).position === 'sticky' ? step : header;
+          const edge = Math.max(header.getBoundingClientRect().bottom, pinned.getBoundingClientRect().bottom);
+          const overlap = (edge - event.target.getBoundingClientRect().top) / viewport().scale + 4;
           if (overlap > 0) pane.scrollBy({top:-overlap, behavior:'instant'});
         };
         // The browser lays out streamed text one line at a time. Follow
@@ -10729,7 +10760,10 @@ export function mountTilolangApp({
             }
           }
           if (toggle && rail.hasAttribute('data-open') && !toggle.offsetWidth) closePrompts();
-          if (width !== w || height !== h) centerPrompt();
+          if (width !== w || height !== h) {
+            centerPrompt();
+            placeSteps();
+          }
           // Passing the unread marker can reveal its navigation row in
           // the middle of a line advance. Include that space in the glide.
           const unreadAppeared = height > h && jump?.dataset.show === 'unread' && height - h === jump.offsetHeight;
@@ -10784,6 +10818,7 @@ export function mountTilolangApp({
           pane.removeEventListener('wheel', cancelJump);
           pane.removeEventListener('pointerdown', cancelJump);
           list.removeEventListener('click', readHere, true);
+          list.removeEventListener('toggle', stepToggle, true);
           list.removeEventListener('focusin', revealStep);
         }};
         following.set(pane, state);
@@ -10797,6 +10832,7 @@ export function mountTilolangApp({
         pane.addEventListener('wheel', cancelJump, {passive:true});
         pane.addEventListener('pointerdown', cancelJump, {passive:true});
         list.addEventListener('click', readHere, true);
+        list.addEventListener('toggle', stepToggle, true);
         list.addEventListener('focusin', revealStep);
         resize.observe(pane);
         if (pane !== list) resize.observe(list);
