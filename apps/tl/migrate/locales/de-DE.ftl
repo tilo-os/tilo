@@ -278,6 +278,15 @@ d-x6sqvfbn = Rückgängig machen
 
 d-x6sqvfbn-r = R
 
+d-bmvegltk = Bei Mail anmelden
+    .doc = Melde dich beim vorgeschlagenen Anbieter an, um E-Mails in diesem Arbeitsbereich zu nutzen.
+    .w-choose-a-mail-account = Wähle ein E-Mail-Konto aus
+    .w-enter-your-email-address-first = Gib zuerst deine E-Mail-Adresse ein.
+
+d-bmvegltk-address = E-Mail-Adresse
+
+d-7ejfn2cb = Bei Mail anmelden
+
 d-rzpx6bzh = Beenden
 
 d-e575um2p = Verbinden
@@ -339,6 +348,7 @@ d-m6xdvzmk = Umzugsseite
     .w-reconnect-mail = { $title }-Mail erneut verbinden
     .w-add-mail = { $title }-Mail hinzufügen
     .w-email-address = E-Mail-Adresse
+    .w-couldn-t-start-sign-in = Anmeldung konnte nicht gestartet werden
     .w-this-mailbox-is-already-in-the = Dieses Postfach ist schon im Arbeitsbereich.
     .w-this-workspace-will-be-able-to = Dieser Arbeitsbereich kann dann E-Mails lesen, versenden und löschen.
     .w-members-with-access-in-will-be = Mitglieder mit Zugriff in { $destination } können dann E-Mails lesen, versenden und löschen.

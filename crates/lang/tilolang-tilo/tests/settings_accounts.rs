@@ -730,6 +730,38 @@ fn migration_requests_browser_approval_but_does_not_start_a_copy() {
     assert_eq!(service.calls(), ["connect"]);
 }
 
+#[test]
+fn migration_keeps_the_reviewed_address_when_sign_in_cannot_start() {
+    let (host, service, mut view) = migration_page("browsers signed in to accounts");
+    let microsoft = control(&view, "ui.ListRow", "title", "Add Microsoft mail");
+    view.fire(&microsoft, "activate").unwrap();
+    view.poll_patches().unwrap();
+    type_into(&mut view, "Email address", "ada@work.example");
+
+    host.runtime().set_foreign_invoker(Refusing);
+    press(&mut view, "Sign in with Microsoft");
+    let address = control(&view, "ui.TextInput", "placeholder", "Email address");
+    assert_eq!(
+        view.bound_value(&address),
+        Some(Value::text("ada@work.example"))
+    );
+    let banner = view.tree().of_kind("ui.Banner")[0];
+    assert!(texts_of(banner).iter().any(|text| text == REASON));
+    control(&view, "ui.Link", "label", "People and access");
+
+    host.runtime().set_foreign_invoker(service.clone());
+    press(&mut view, "Sign in with Microsoft");
+    control(&view, "ui.Link", "label", "Sign in on Microsoft's page");
+    press(&mut view, "Cancel sign-in");
+    assert_eq!(
+        service.calls(),
+        ["begin_sign_in", "cancel_sign_in sign-in-1"]
+    );
+    view.fire(&microsoft, "activate").unwrap();
+    view.poll_patches().unwrap();
+    assert!(view.tree().of_kind("ui.Banner").is_empty());
+}
+
 /// A browser profile suggests several services. Reviewing it starts no sign-in, and
 /// connecting one mailbox never gives permission to start the next.
 #[test]

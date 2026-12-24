@@ -976,10 +976,7 @@ view accounts_to_connect(suggestions: List<Item>, editing: State<Option<Item>>) 
     // Keep a single call site for the draft and pending sign-in. Put the
     // selected mailbox first and leave only other mail providers below it.
     let shown = if let current = selected {
-        [current]
-            + suggestions.filter(
-                x -> x != current and (x.key.ends_with("/google") or x.key.ends_with("/microsoft")),
-            )
+        [current] + suggestions.filter(x -> x != current and mail_provider(x) != "")
     } else { suggestions }
     stack(gap: .related) {
         if selected == .none {
@@ -996,35 +993,25 @@ view accounts_to_connect(suggestions: List<Item>, editing: State<Option<Item>>) 
     }
 }
 
-/// The browser can identify a provider without knowing the mailbox. An account with the
-/// same provider alone cannot tell us whether this is already the workspace's mail.
-view account_to_connect(x: Item, editing: State<Option<Item>>) {
-    state pending: Text = ""
-    state open: Text = ""
-    state code: Text = ""
-    state typed: Text = ""
-    let active = editing == .some(x)
-    let clear = set(editing, .none)
-        .then(set(typed, ""))
-        .then(set(pending, ""))
-        .then(set(open, ""))
-        .then(set(code, ""))
-    let close = if pending != "" {
-        clear.then(accounts.cancel_sign_in(signIn: pending))
-    } else { clear }
-    let provider = if x.key.ends_with("/google") {
+fn mail_provider(x: Item) -> Text {
+    if x.key.ends_with("/google") {
         "google"
     } else if x.key.ends_with("/microsoft") { "microsoft" } else { "" }
-    let address = if active { typed.trim() } else { x.note.trim() }
-    let mailbox = accounts.accounts.accounts.find(
+}
+
+fn matching_mailbox(provider: Text, address: Text) -> Option<accounts.AccountView> {
+    accounts.accounts.accounts.find(
         a -> provider != ""
             and address != ""
             and a.kind == .mail
             and a.provider == provider
             and a.address.lower() == address.lower(),
     )
+}
+
+fn mail_reconnect(mailbox: Option<accounts.AccountView>) -> Text {
     // A mail-only approval must never change the services of a wider account.
-    let reconnect = if let a = mailbox {
+    if let a = mailbox {
         if a.status == .needs-reconnect
             and a.enabled
             and not a.paused
@@ -1034,6 +1021,48 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
             a.id
         } else { "" }
     } else { "" }
+}
+
+/// Sign in with the suggested provider to add mail to this workspace.
+action start_mail_sign_in(x: Item, address: Text) -> Result<accounts.SignInStep, Text> {
+    require x.kind == "account-to-connect" and mail_provider(x) != "" "Choose a mail account"
+    require address.trim() != "" "Enter your email address first."
+    let provider = mail_provider(x)
+    let mailbox = matching_mailbox(provider, address.trim())
+    let reconnect = mail_reconnect(mailbox)
+    if mailbox != .none and reconnect == "" {
+        return .err("This mailbox is already in the workspace.")
+    }
+    try accounts.begin_sign_in(
+        provider: provider,
+        address: address.trim(),
+        account: reconnect,
+        mail: true,
+    )
+}
+
+/// The browser can identify a provider without knowing the mailbox. An account with the
+/// same provider alone cannot tell us whether this is already the workspace's mail.
+view account_to_connect(x: Item, editing: State<Option<Item>>) {
+    state problem: Text = ""
+    state pending: Text = ""
+    state open: Text = ""
+    state code: Text = ""
+    state typed: Text = ""
+    let active = editing == .some(x)
+    let clear = set(editing, .none)
+        .then(set(problem, ""))
+        .then(set(typed, ""))
+        .then(set(pending, ""))
+        .then(set(open, ""))
+        .then(set(code, ""))
+    let close = if pending != "" {
+        clear.then(accounts.cancel_sign_in(signIn: pending))
+    } else { clear }
+    let provider = mail_provider(x)
+    let address = if active { typed.trim() } else { x.note.trim() }
+    let mailbox = matching_mailbox(provider, address)
+    let reconnect = mail_reconnect(mailbox)
     let can_sign_in = mailbox == .none or reconnect != ""
     let mail_title = if reconnect != "" { "Reconnect {x.title} mail" } else { "Add {x.title} mail" }
     stack(gap: .related) {
@@ -1087,6 +1116,9 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
         }
         if active and pending == "" {
             ui.TextInput(bind: typed, placeholder: "Email address")
+            if problem != "" and can_sign_in {
+                ui.Banner("Couldn’t start sign-in", message: problem, kind: .warning)
+            }
             if not can_sign_in {
                 text("This mailbox is already in the workspace.", secondary: true)
             } else {
@@ -1113,15 +1145,14 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
                         } else { "" },
                     ) {
                         on press: {
-                            let step = accounts.begin_sign_in(
-                                provider: provider,
-                                address: address,
-                                account: reconnect,
-                                mail: true,
-                            )
-                            set(pending, step.id)
-                                .then(set(open, step.open))
-                                .then(set(code, step.code))
+                            let answer = start_mail_sign_in(x, address)
+                            match answer {
+                                .ok(step) => set(problem, "")
+                                    .then(set(pending, step.id))
+                                    .then(set(open, step.open))
+                                    .then(set(code, step.code)),
+                                .err(why) => set(problem, why),
+                            }
                         }
                     }
                 }
