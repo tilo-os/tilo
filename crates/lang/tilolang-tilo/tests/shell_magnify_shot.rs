@@ -1894,6 +1894,53 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
 }
 
 #[test]
+fn a_short_phone_can_choose_any_layout_and_window_controls_without_scrolling() {
+    let mut shell = StagedWindow::staged(
+        "choosing a desktop layout",
+        (320, 568),
+        tilo_ui_base::Theme::light().with_reduce_motion(true),
+    );
+    shell
+        .harness
+        .set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    shell.harness.relayout();
+    settle(&mut shell);
+    let panel = visible_inspector(&shell.harness.targets());
+    let choice = |shell: &StagedWindow, name: &str| {
+        shell
+            .accessible()
+            .into_iter()
+            .find_map(|node| {
+                let rect = node.bounds?.to_rect();
+                (node.name.as_deref() == Some(name)
+                    && node.state.focusable
+                    && rect.width() >= 48.
+                    && rect.height() >= 48.
+                    && rect.y1 <= panel.y1 - 12.)
+                    .then_some((rect, node.state.selected))
+            })
+            .unwrap_or_else(|| panic!("missing {name} in {panel:?}: {:?}", shell.said()))
+    };
+    for name in ["Strips", "Canvas", "Windows", "macOS"] {
+        choice(&shell, name);
+    }
+    shell.tap("Style");
+    settle(&mut shell);
+    assert_eq!(visible_inspector(&shell.harness.targets()), panel);
+    let controls = ["Tilo", "macOS", "Windows", "Frameless"]
+        .map(|name| choice(&shell, &format!("Window buttons: {name}")).0);
+    for adjacent in controls.windows(2) {
+        assert!(adjacent[0].x1 <= adjacent[1].x0);
+    }
+    shell.tap("Window buttons: Frameless");
+    settle(&mut shell);
+    assert!(choice(&shell, "Window buttons: Frameless").1);
+    shell.tap("Window buttons: macOS");
+    settle(&mut shell);
+    assert!(choice(&shell, "Window buttons: macOS").1);
+}
+
+#[test]
 fn desktop_style_previews_lift_only_the_artwork_and_respect_reduced_motion() {
     for reduced in [false, true] {
         let mut shell = StagedWindow::staged(

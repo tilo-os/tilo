@@ -519,7 +519,7 @@ fn editor_preset_name(preset: ChromePreset) -> Text {
     }
 }
 
-view edit_windows(s: Shell, width: Float) {
+view edit_windows(s: Shell, width: Float, short: Bool) {
     let presets = [ChromePreset.macos, ChromePreset.windows, ChromePreset.tilo]
     let narrow = width < 320.0
     if not style_samples_fit(width, space.rem) {
@@ -564,7 +564,7 @@ view edit_windows(s: Shell, width: Float) {
             }
         }
     }
-    window_button_picker(s)
+    window_button_picker(s, strip: short and width >= 284.0 and space.rem <= 14.0)
     ui.Toggle(shown: s.bar_shown, label: bar_visibility_label(s.bar_edge)) {
         on check(on): show_bar(s, on)
     }
@@ -1177,7 +1177,7 @@ view desktop_editor(
                 preview_inset,
             )
         }
-    } else if not wide {
+    } else if not wide and (compact or room < 740.0 or has_left and has_right) {
         stack(at: if low { .bottom } else { .center }) {
             edit_panel(
                 s,
@@ -1192,6 +1192,7 @@ view desktop_editor(
             )
         }
     } else {
+        // On tablets leave one side of the application visible for comparison.
         // Leave the edge drop lane clear, including when a handle other
         // than the selected one is picked up. Keep the panel still on drag.
         let left = current == .right or trailing and not leading
@@ -1664,9 +1665,13 @@ view edit_panel(
                                                 width,
                                             )
                                         } else if s.editing == "layout" {
-                                            workspace_gallery(viewing, panel_width: width)
+                                            workspace_gallery(
+                                                viewing,
+                                                panel_width: width,
+                                                short: page_height < 224.0,
+                                            )
                                         } else if s.editing == "windows" {
-                                            edit_windows(s, width)
+                                            edit_windows(s, width, compact and page_height < 248.0)
                                         } else if s.editing == "bar" {
                                             if bar_page == 0 {
                                                 edit_bar(s, width, page_height, compact)
@@ -1697,9 +1702,9 @@ view edit_panel(
                     }
                 }
             }
-            // Keep the title aligned with the other inspectors. Only the
-            // floating surface needs to cover the workspace beneath it.
-            if room > page_height {
+            // The desktop tabs share one height. Other inspectors reserve
+            // space below shorter pages to keep the title from moving.
+            if not desktop and room > page_height {
                 stack(height: (room - page_height) * 1dp) {
                 }
             }

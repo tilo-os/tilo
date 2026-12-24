@@ -11,7 +11,7 @@
 view layouts(s: Shell) {
     stack(gap: .section) {
         workspace_gallery(viewing)
-        window_button_picker(s)
+        window_button_picker(s, false)
         section("Bars and docks") {
             if s.tuned {
                 row(gap: .related, align: .center, wrap: true) {
@@ -34,7 +34,7 @@ view layouts(s: Shell) {
     }
 }
 
-view workspace_gallery(v: Viewing, panel_width: Float = 0.0) {
+view workspace_gallery(v: Viewing, panel_width: Float = 0.0, short: Bool = false) {
     stack(gap: .related) {
         if panel_width == 0.0 {
             row(align: .center, gap: .related, wrap: true) {
@@ -50,13 +50,13 @@ view workspace_gallery(v: Viewing, panel_width: Float = 0.0) {
             // and side docks collapse the grid before labels get cut off.
             grid(columns: if panel_width >= 17.0 * space.rem { 2 } else { 1 }, gap: .sibling) {
                 for key in workspace_views() {
-                    workspace_choice(v, key, panel_width)
+                    workspace_choice(v, key, panel_width, short)
                 }
             }
         } else {
             grid(min: 16rem, gap: .sibling) {
                 for key in workspace_views() {
-                    workspace_choice(v, key, 0.0)
+                    workspace_choice(v, key, 0.0, false)
                 }
             }
         }
@@ -207,7 +207,7 @@ fn workspace_scene(key: Text, chosen: Bool) -> List<ui.Shape> {
         + [0, 1, 2, 3, 4].map(i -> miniature_shortcut(i, mac, mac or tilo, chosen))
 }
 
-view workspace_choice(v: Viewing, key: Text, panel_width: Float) {
+view workspace_choice(v: Viewing, key: Text, panel_width: Float, short: Bool) {
     let chosen = matches_view(key)
     let name = workspace_view_name(key)
     let description = if key == "canvas" {
@@ -217,11 +217,11 @@ view workspace_choice(v: Viewing, key: Text, panel_width: Float) {
     } else if key == "macos" {
         "App menus above and a magnifying dock below."
     } else { "Switch windows from the taskbar." }
-    ui.Card(accessible_name: name, selected: chosen, preview: true) {
+    ui.Card(accessible_name: name, selected: chosen, preview: true, compact: short) {
         on activate: use_workspace_view(v, key)
         body: {
             if panel_width > 0.0 {
-                let wide = panel_width >= 340.0
+                let wide = not short and panel_width >= 340.0
                 stack(gap: if wide { .related } else { .tight }, align: .center) {
                     ui.Drawing(
                         workspace_scene(key, chosen),
@@ -668,13 +668,27 @@ view dock_contents(s: Shell) {
 
 /// Compare the same controls in Settings and in the live inspector.
 /// These marks are inert. Pressing anywhere on a card chooses its style.
-view window_button_picker(s: Shell) {
+view window_button_picker(s: Shell, strip: Bool) {
     let compact = s.editing == "windows"
     stack(gap: .tight) {
-        ui.Text("Window buttons", role: .subheading)
+        // In a short inspector, share the caption and give every sample
+        // a full touch target. Its accessible name stays on the card.
+        row(align: .center, distribute: .between) {
+            ui.Text(
+                "Window buttons",
+                role: if strip { .caption } else { .subheading },
+                secondary: strip,
+            )
+            if strip {
+                ui.Text(s.window_buttons.label(), role: .caption)
+            }
+        }
         // Four choices fit as two pairs in the inspector. A third column
         // would leave Frameless by itself on the last line.
-        grid(min: 8rem, gap: .sibling) {
+        grid(
+            min: if strip { 49dp } else { 8.0 * space.rem * 1dp },
+            gap: if strip { .tight } else { .sibling },
+        ) {
             for style in cases(WindowButtons) {
                 let chosen = s.window_buttons == style
                 ui.Card(
@@ -686,8 +700,13 @@ view window_button_picker(s: Shell) {
                     on activate: set_window_buttons(s, style)
                     body: {
                         stack(gap: .related) {
-                            row(align: .center, gap: .tight) {
-                                if style != .macos {
+                            row(
+                                align: .center,
+                                distribute: .center,
+                                height: if strip { 32dp } else { space.rem * 1dp },
+                                gap: if strip { .none } else { .tight },
+                            ) {
+                                if not strip and style != .macos {
                                     spacer
                                 }
                                 if style == .macos {
@@ -716,10 +735,12 @@ view window_button_picker(s: Shell) {
                                             ),
                                         ],
                                         meaning: .decoration,
-                                        width: .some(50.0),
-                                        height: .some(14.0),
+                                        width: .some(if strip { 36.0 } else { 50.0 }),
+                                        height: .some(if strip { 10.0 } else { 14.0 }),
                                     )
-                                    spacer
+                                    if not strip {
+                                        spacer
+                                    }
                                 } else if style == .frameless {
                                     ui.Icon(.app_window, size: .small)
                                 } else {
@@ -732,10 +753,12 @@ view window_button_picker(s: Shell) {
                                     ui.Icon(.x, size: .small)
                                 }
                             }
-                            row(align: .center, gap: .tight) {
-                                ui.Text(style.label(), role: .label, fill)
-                                if chosen {
-                                    ui.Icon(.circle_check, accent: true, size: .small)
+                            if not strip {
+                                row(align: .center, gap: .tight) {
+                                    ui.Text(style.label(), role: .label, fill)
+                                    if chosen {
+                                        ui.Icon(.circle_check, accent: true, size: .small)
+                                    }
                                 }
                             }
                         }
