@@ -824,7 +824,10 @@ tilo_test_env::scenario! {
         }
 
         fn accessibility_reflects_disabled_and_focus() {
-            let mut b = Button::new("id", "Save").with_enabled(false);
+            let mut b = Button::new("id", "Save");
+            b.set_focus(true);
+            b.set_enabled(false);
+            assert!(!Widget::accessibility(&b).unwrap().state.focused);
             b.set_focus(true);
             let node = Widget::accessibility(&b).unwrap();
             assert!(node.state.disabled);

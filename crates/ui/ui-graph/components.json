@@ -7859,7 +7859,7 @@
         },
         {
           "name": "format",
-          "doc": "Inline formatting command and sequence, e.g. \"bold:3\".",
+          "doc": "Editor command and sequence, e.g. \"bold:3\" or \"focus-end:4\" to continue typing at the end.",
           "type": {
             "option": "text"
           }

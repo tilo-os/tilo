@@ -1800,6 +1800,7 @@ view sub_agent_pane(
     state revised: RichText = RichText("")
     state pending_scope: Text = ""
     state pending_timed_out: Text = ""
+    state insertions: Int = 0
     let scope: Text = place
     let active_reply: Option<chat.Message> = if reply_scope == scope { replying } else { .none }
     let active_edit: Option<chat.Message> = if edit_scope == scope { editing } else { .none }
@@ -1830,6 +1831,7 @@ view sub_agent_pane(
                     held,
                     .none,
                     typed,
+                    insertions,
                     "Message {s.name}",
                     stop,
                     said,
@@ -2304,6 +2306,7 @@ view conversation(
     state revised: RichText = RichText("")
     state pending_scope: Text = ""
     state pending_timed_out: Text = ""
+    state insertions: Int = 0
     let scope: Text = place
     let active_reply: Option<chat.Message> = if reply_scope == scope { replying } else { .none }
     let active_edit: Option<chat.Message> = if edit_scope == scope { editing } else { .none }
@@ -2370,6 +2373,7 @@ view conversation(
                         held,
                         thread,
                         typed,
+                        insertions,
                         "Message {ag.name}",
                         stop,
                         said,
@@ -2427,6 +2431,7 @@ view conversation(
                     typed,
                     guide,
                     not archived_view and ag.state != .paused,
+                    set(insertions, insertions + 1),
                 )
             } else {
                 transcript(
@@ -2461,6 +2466,10 @@ view conversation(
     }
 }
 
+fn draft_command(insertions: Int) -> Option<Text> {
+    if insertions > 0 { .some("focus-end:{insertions}") } else { .none }
+}
+
 /// Shared prompt bar for both main Assistant chats and sub-agent chats: reply banner, queued
 /// attachment chips, rich composer, file attach, model & effort pickers, quick skill launcher,
 /// and session cost.
@@ -2471,6 +2480,7 @@ view composer_bar(
     held: Option<chat.Direct>,
     thread: Option<chat.Thread>,
     typed: State<RichText>,
+    insertions: State<Int>,
     placeholder: Text,
     stop: Option<Action>,
     said: List<chat.Message>,
@@ -2480,6 +2490,10 @@ view composer_bar(
     active_reply: Option<chat.Message>,
     replying: State<Option<chat.Message>>,
 ) {
+    // Only a local insertion moves the caret. Synced draft changes and
+    // returning to an existing chat keep the person's selection.
+    let inserted = set(insertions, insertions + 1)
+    let format = draft_command(insertions)
     let draft: Option<chat.Draft> = if let t = thread {
         chat.draft_for(chat.conversations, t, invoker)
     } else if let d = held {
@@ -2517,6 +2531,7 @@ view composer_bar(
                                 .then(set(replying, .none))
                                 .then(sent),
                             speakers: [who],
+                            format: format,
                             stop: stop,
                             ready: not d.files.is_empty(),
                         )
@@ -2546,6 +2561,7 @@ view composer_bar(
                                     .then(set(replying, .none))
                                     .then(sent),
                                 speakers: [who],
+                                format: format,
                                 stop: stop,
                                 ready: not d.files.is_empty(),
                             )
@@ -2577,6 +2593,7 @@ view composer_bar(
                                 .then(sent)
                         },
                         speakers: [who],
+                        format: format,
                         stop: stop,
                         ready: if let d = draft { not d.files.is_empty() } else { false },
                     )
@@ -2616,27 +2633,31 @@ view composer_bar(
                                                     let prefix = std.say(
                                                         "Use the {sk.name} skill: ",
                                                     )
-                                                    if let t = thread {
-                                                        if let d = draft {
-                                                            chat.insert_formatting(d, prefix)
-                                                        } else {
-                                                            chat.prepare_thread_draft(
-                                                                chat.conversations,
-                                                                t,
-                                                            )
-                                                        }
-                                                    } else if ag.sub != .none {
-                                                        if let d = draft {
-                                                            chat.insert_formatting(d, prefix)
-                                                        } else {
-                                                            chat.prepare_agent_draft(
-                                                                chat.conversations,
-                                                                ag.id,
-                                                            )
-                                                        }
-                                                    } else {
+                                                    if thread == .none and ag.sub == .none {
                                                         let cur = typed.markdown
                                                         set(typed, RichText("{prefix}{cur}"))
+                                                            .then(
+                                                                inserted,
+                                                            )
+                                                    } else if let d = draft {
+                                                        chat
+                                                            .insert_formatting(
+                                                                d,
+                                                                prefix,
+                                                            )
+                                                            .then(
+                                                                inserted,
+                                                            )
+                                                    } else if let t = thread {
+                                                        chat.prepare_thread_draft(
+                                                            chat.conversations,
+                                                            t,
+                                                        )
+                                                    } else {
+                                                        chat.prepare_agent_draft(
+                                                            chat.conversations,
+                                                            ag.id,
+                                                        )
                                                     }
                                                 }
                                             }
@@ -3353,6 +3374,7 @@ view welcome(
     typed: State<RichText>,
     guide: State<Bool>,
     can_send: Bool,
+    inserted: Action,
 ) {
     let roomy = space.height >= 30.0
     stack(gap: .related, align: .center, fill) {
@@ -3401,7 +3423,7 @@ view welcome(
                 }
             }
             if can_send {
-                ideas(thread, typed, guide, decisions.is_empty() and reviews.is_empty())
+                ideas(thread, typed, guide, inserted, decisions.is_empty() and reviews.is_empty())
             }
         }
     }
@@ -3417,6 +3439,7 @@ view suggestion(
     typed: State<RichText>,
     prompt: Text,
     kind: SuggestionKind,
+    inserted: Action,
 ) {
     // Keep the space under the greeting stable as the person types.
     let draft = if let t = thread {
@@ -3433,13 +3456,21 @@ view suggestion(
         fill,
     ) {
         on press: if let d = draft {
-            chat.insert_formatting(d, prompt)
-        } else { set(typed, RichText(prompt)) }
+            chat.insert_formatting(d, prompt).then(inserted)
+        } else {
+            set(typed, RichText(prompt)).then(inserted)
+        }
     }
 }
 
 /// Offer only work already present in this workspace.
-view ideas(thread: Option<chat.Thread>, typed: State<RichText>, guide: State<Bool>, idle: Bool) {
+view ideas(
+    thread: Option<chat.Thread>,
+    typed: State<RichText>,
+    guide: State<Bool>,
+    inserted: Action,
+    idle: Bool,
+) {
     let brief = if let summary = history.history.summary {
         summary.briefs.find(b -> b.title.trim() != "")
     } else { .none }
@@ -3448,10 +3479,10 @@ view ideas(thread: Option<chat.Thread>, typed: State<RichText>, guide: State<Boo
         setup_starter(typed, guide)
     }
     if let b = brief {
-        suggestion(thread, typed, std.say("Catch me up on {b.title}"), .recent)
+        suggestion(thread, typed, std.say("Catch me up on {b.title}"), .recent, inserted)
     }
     if let s = skill {
-        suggestion(thread, typed, std.say("Use the {s.name} skill"), .skill)
+        suggestion(thread, typed, std.say("Use the {s.name} skill"), .skill, inserted)
     }
 }
 

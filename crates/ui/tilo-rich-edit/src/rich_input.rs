@@ -35,7 +35,7 @@ pub struct RichInputProps {
     pub value: Bound<RichText>,
     /// What to type, shown while it is empty.
     pub placeholder: Option<String>,
-    /// Inline formatting command and sequence, e.g. "bold:3".
+    /// Editor command and sequence, e.g. "bold:3" or "focus-end:4" to continue typing at the end.
     pub format: Option<String>,
     /// Whether it can be typed into now.
     pub enabled: bool,
@@ -518,6 +518,12 @@ impl Described for RichInput {
             self.asked_format = format;
             if enabled && let Some(command) = self.asked_format.as_deref() {
                 match command.split(':').next() {
+                    Some("focus-end") => {
+                        let end = self.line.value().len();
+                        self.line.inner_mut().set_cursor_pos(end);
+                        self.line.inner_mut().request_focus();
+                        return true;
+                    }
                     Some("bold") => self.line.toggle_mark(Mark::Bold),
                     Some("italic") => self.line.toggle_mark(Mark::Italic),
                     Some("code") => self.line.toggle_mark(Mark::Code),

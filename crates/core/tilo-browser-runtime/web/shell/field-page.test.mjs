@@ -13472,12 +13472,14 @@ test('choosing a starter leaves the caret after the editable question without mo
       '<div class="w-empty inline introduction">Welcome</div><div class="w-col">' +
       '<button class="w-btn large plain" data-fill data-a="fire" data-ev="press" data-k="start" ' +
       (value ? 'disabled' : '') + '>Catch up</button></div></div></div></div>' +
-      '<div class="w-docked-foot"><textarea class="w-input w-rich-input" data-a="edit" data-submit data-k="draft">' +
+      '<div class="w-docked-foot"><textarea class="w-input w-rich-input" data-a="edit" data-submit data-k="draft"' +
+      (value ? ' data-rich-format="focus-end:1"' : '') + '>' +
       value + '</textarea></div></div></main>'});
     export function web_open_app() { return page(''); }
     export function web_act(_, raw) {
       return JSON.parse(raw).key === 'start' ? page('Catch me up') : '{"ok":true}';
     }
+    export function web_set_reading() { return page('A different question'); }
     export function web_close_app() {}
   `);
   const state = await tab.evaluate(`(async () => {
@@ -13493,10 +13495,13 @@ test('choosing a starter leaves the caret after the editable question without mo
     button.focus();
     button.click();
     settle();
-    return [field.value, field.selectionStart, field.selectionEnd, field === document.activeElement,
+    const after = [field.value, field.selectionStart, field.selectionEnd, field === document.activeElement,
       Math.abs(field.getBoundingClientRect().top - top) < 1, getComputedStyle(button).visibility];
+    field.blur();
+    app.setReading('thread', 'updated');
+    return [...after,field.value,field === document.activeElement];
   })()`);
-  assert.deepEqual(state, ['Catch me up',11,11,true,true,'hidden']);
+  assert.deepEqual(state, ['Catch me up',11,11,true,true,'hidden','A different question',false]);
 });
 
 test('a lone Assistant starter stays close to its label below the draft as the keyboard opens', async t => {

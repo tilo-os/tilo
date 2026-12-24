@@ -243,6 +243,39 @@ tilo_test_env::scenario! {
         assert_eq!(note.blocks[0].text, "Café · the blue sea");
     }
 
+    phase a_starter_hands_back_the_caret_once_without_writing_the_draft_again;
+    {
+        let edits = tilo_ui_base::Intents::default();
+        let mut input = field(&edits);
+        Widget::set_focus(&mut input, false);
+        let value = input.value.clone();
+        let props = || RichInputProps {
+            value: value.clone(),
+            placeholder: Some("Message".into()),
+            format: Some("focus-end:1".into()),
+            ..RichInputProps::default()
+        };
+        let mut prompt = RichText::default();
+        prompt.blocks.push(Block { kind: "paragraph".into(), text: "Café".into(), ..Block::default() });
+        value.state.set(prompt);
+        assert!(input.set_props(props()));
+        assert_eq!(Widget::take_focus_request(&mut input).as_deref(), Some("draft"));
+        assert!(edits.take().is_empty());
+        Widget::set_focus(&mut input, true);
+        type_text(&mut input, " noir");
+        let mut incoming = last_value(&edits).unwrap();
+        assert_eq!(incoming.blocks[0].text, "Café noir");
+        input.line.inner_mut().set_selection(0, "Café".len());
+        incoming.blocks[0].text.push('!');
+        value.state.set(incoming);
+        assert!(input.set_props(props()));
+        assert!(Widget::take_focus_request(&mut input).is_none());
+        type_text(&mut input, "Thé");
+        assert_eq!(last_value(&edits).unwrap().blocks[0].text, "Thé noir!");
+        let mut reopened = RichInput::from_props("draft", props());
+        assert!(Widget::take_focus_request(&mut reopened).is_none());
+    }
+
     phase formatting_a_selection_survives_a_new_field_and_a_repeated_render;
     {
         let edits = tilo_ui_base::Intents::default();

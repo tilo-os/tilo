@@ -1039,10 +1039,17 @@ view composer(
     speakers: List<Actor> = [],
     stop: Option<Action> = .none,
     ready: Bool = false,
+    format: Option<Text> = .none,
 ) {
     let writing = ready or not draft.is_empty()
     row(gap: .related, align: .center) {
-        rich_input(bind: draft, placeholder: placeholder, speakers: speakers, fill) {
+        rich_input(
+            bind: draft,
+            format: format,
+            placeholder: placeholder,
+            speakers: speakers,
+            fill,
+        ) {
             on submit: send.then(set(draft, RichText("")))
         }
         if writing or stop == .none {

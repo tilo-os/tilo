@@ -946,6 +946,12 @@ impl Button {
 
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
+            // A press may disable its own button and focus an editor in
+            // the same update. Once the button leaves the tab order the
+            // layout can no longer find it to relinquish the keyboard.
+            if !enabled {
+                self.set_focus(false);
+            }
             self.enabled = enabled;
             self.dirty = true;
         }
