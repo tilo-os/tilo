@@ -331,7 +331,20 @@ run = "export T_NEXTEST_RUNS=flows\nbash tools/ci/nextest.sh cargo nextest run -
 
 [[check.matrix.set]]
 when = { flow = "laptop-phone-server" }
-run = "export T_NEXTEST_RUNS=flows\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-runtime --lib -E 'test(flow_laptop_phone_server::)'\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_laptop_phone_server::)'\n"
+run = '''
+set -eu
+export T_NEXTEST_RUNS=flows
+# Only the runtime defines device::flow_laptop_phone_server. A focused
+# rerun there need not compile session-client's integration tests at all.
+# Short names, mixed selections and full runs still check both binaries.
+empty=pass
+if [ -n "${T_TESTS:-}" ] && ! printf '%s\n' "$T_TESTS" | grep -v '^device::flow_laptop_phone_server::' >/dev/null; then
+  empty=fail
+fi
+bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests="$empty" -p tilo-runtime --lib -E 'test(flow_laptop_phone_server::)'
+if [ "$empty" = fail ]; then exit 0; fi
+bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_laptop_phone_server::)'
+'''
 
 # The clippy families run when t has room on main, at every stable head and when asked, not
 # with every push: main is the integration branch and gets minimal testing, and the pre-push
