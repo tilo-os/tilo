@@ -149,8 +149,10 @@ prove_secret_scrubber() {
 # the identity. Continue from the backup choice without creating another.
 complete_first_login() {
   local prefix="$1"
-  # New and returning users reach the same optional workspace choices.
-  local media='Play more video and audio formats' ready='Make Tilo yours'
+  # Check the workspace actions themselves. The greeting depends on the
+  # identity and can change when resuming setup after a restart.
+  local media='Play more video and audio formats'
+  local ready='Connect your accounts.*Get help from Assistant'
   # Later is the final action. Leave backup for later on this disposable machine.
   "$vm" keys tab tab tab tab ret
   wait_screen "$prefix-after-backup" "$media|$ready" 60 2 \
