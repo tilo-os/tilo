@@ -369,7 +369,7 @@ view start_cards(short: Bool) {
         row(gap: .sibling, align: .center, wrap: true) {
             // A side dock can leave less than twelve ems on a phone.
             // Let the launcher wrap below the heading in that space.
-            stack(gap: .tight, fill, min: if short { 8rem } else { 21rem }) {
+            stack(gap: .tight, fill, min: if short { 7rem } else { 21rem }) {
                 ui.Text("Start something", role: if short { .title } else { .large_title })
             }
             ui.Button(
