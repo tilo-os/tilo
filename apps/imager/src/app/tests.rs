@@ -1245,6 +1245,48 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
     assert_eq!(launched.surface_mut::<ImagerApp>().step, Step::Source);
     drop(launched);
 
+    // The supplied list covers the compressed file, not the expanded disk.
+    // Even a match cannot make a local image an installable release.
+    use sha2::{Digest, Sha256};
+    let sums = dir.path().join("SHA256SUMS");
+    let line = format!(
+        "{}  Tilo test.img.zst\n",
+        hex::encode(Sha256::digest(&archive))
+    );
+    std::fs::write(&sums, format!("{}  board\n{line}", "0".repeat(64))).unwrap();
+    host.with_widget::<ImagerApp, _>(|app| {
+        app.apply_command(Command::Dropped(vec![sums.clone(), path.clone()]));
+    })
+    .unwrap();
+    settle(&mut host);
+    let source = host.state().source.unwrap();
+    assert_eq!(source.size, disk.len() as u64);
+    assert!(!source.installable && source.expected_sha256.is_none());
+    assert_eq!(
+        host.surface_mut::<ImagerApp>().status,
+        CATALOG.t("imager-checksum-matched")
+    );
+
+    for manifest in [
+        format!(
+            "{}  Tilo test.img.zst\n",
+            hex::encode(Sha256::digest(&disk))
+        ),
+        line.replace("Tilo test", "Other"),
+        line.repeat(2),
+        format!("{line}{}", " ".repeat(65536)),
+    ] {
+        std::fs::write(&sums, manifest).unwrap();
+        host.with_widget::<ImagerApp, _>(|app| {
+            app.apply_command(Command::Dropped(vec![path.clone(), sums.clone()]));
+        })
+        .unwrap();
+        settle(&mut host);
+        assert!(host.state().source.is_none());
+        assert!(host.surface_mut::<ImagerApp>().status_is_error);
+        assert!(host.surface_mut::<ImagerApp>().source_file.is_none());
+    }
+
     // A late worker answer after Cancel cannot replace the reviewed source.
     host.with_widget::<ImagerApp, _>(|app| {
         app.apply_command(Command::Dropped(vec![path.clone()]));

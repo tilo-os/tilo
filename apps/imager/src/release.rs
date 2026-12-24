@@ -877,7 +877,7 @@ impl HeldImage {
 
 // Local archives never enter the verified release cache.
 pub(crate) fn expand_local_image(
-    archive: File,
+    archive: impl Read,
     control: &DownloadControl,
     progress: impl FnMut(u64),
 ) -> io::Result<HeldImage> {
