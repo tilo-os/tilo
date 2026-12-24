@@ -12975,7 +12975,8 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
       try {
         const steps = Array.from({length:24}, (_, i) =>
           '<details class="w-disclosure dense"><summary class="w-disclosure-header">' +
-          '<span class="w-row-icon"></span>Step ' + i + '</summary></details>').join('');
+          '<span class="w-row-icon"></span>Step ' + i + '</summary>' +
+          '<div class="w-disclosure-body">Result ' + i + '</div></details>').join('');
         const scale = ${scale};
         const thread = '<div class="w-nav-main" style="width:390px;height:680px;flex:none">' +
           '<div class="w-docked" style="transform:scale(' + scale + ')"><div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
@@ -13066,6 +13067,28 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         await settle();
         const first = group.querySelector('.w-row-icon').closest('summary');
         if (top(first) < bottom(heading) - 1 || bottom(first) > bottom(pane)) throw Error('Reopening skipped the first step');
+        const inspected = group.querySelectorAll('.w-row-icon')[9].closest('summary');
+        inspected.click();
+        const output = inspected.parentElement.querySelector('.w-disclosure-body');
+        for (let i = 0; i < 60; i++) {
+          await frame();
+          if (Math.abs(bottom(inspected.parentElement) - bottom(output)) < 1) break;
+        }
+        const main = pane.closest('.w-nav-main');
+        main.style.height = '300px';
+        await frame();
+        await frame();
+        if (top(inspected) < top(pane) || bottom(output) > bottom(pane)) {
+          throw Error('Shortening the pane hid the step being read');
+        }
+        pane.dispatchEvent(new WheelEvent('wheel', {deltaY:-200}));
+        pane.scrollTop -= 200;
+        await frame();
+        const reading = pane.scrollTop;
+        main.style.height = '260px';
+        await frame();
+        await frame();
+        if (Math.abs(pane.scrollTop - reading) > 1) throw Error('Resizing undid a deliberate scroll');
       } finally { app.dispose(); style.remove(); }
     })()`);
   }

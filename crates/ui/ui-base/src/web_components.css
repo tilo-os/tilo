@@ -5234,6 +5234,28 @@ button.w-change-mark {
           background: var(--tilo-ground);
           border-radius: 0;
           box-shadow: 0 1px var(--tilo-border);
+          /* Soften a partially obscured step only while the heading
+             is pinned. Keep both the time and the action clickable. */
+          @supports (container-type: scroll-state) {
+            @media (forced-colors: none) and (prefers-contrast: no-preference) and (prefers-reduced-transparency: no-preference) {
+              container-type: scroll-state;
+              &::after {
+                content: "";
+                position: absolute;
+                inset: 100% 0 auto;
+                height: 10px;
+                background: linear-gradient(var(--tilo-ground), transparent);
+                pointer-events: none;
+                opacity: 0;
+                @media (prefers-reduced-motion: no-preference) {
+                  transition: opacity var(--tilo-fade, 120ms) ease;
+                }
+              }
+              @container scroll-state(stuck: top) {
+                &::after { opacity: 1; }
+              }
+            }
+          }
           @media (hover: hover) {
             &:hover:not(:has(> .w-disclosure-trail:hover)) {
               background-color: color-mix(in srgb, var(--tilo-accent) 6%, var(--tilo-ground));

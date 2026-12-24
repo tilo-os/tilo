@@ -10579,8 +10579,11 @@ export function mountTilolangApp({
             });
           }
         };
-        let activity;
-        const cancelJump = () => { opening = activity = null; };
+        let activity, inspectedStep;
+        const cancelJump = () => { opening = activity = inspectedStep = null; };
+        const scrollKey = event => {
+          if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) cancelJump();
+        };
         const go = event => {
           if (toggle && event.target.closest('.w-prompt-toggle') === toggle) {
             if (rail.hasAttribute('data-open')) closePrompts();
@@ -10647,11 +10650,10 @@ export function mountTilolangApp({
         // A turn near the composer may open almost entirely below the
         // fold. Reveal the first few steps, or the output of one step,
         // keeping the reply above them and any sticky title in view.
-        const revealActivity = () => {
-          const header = activity;
+        const revealActivity = (header, resizing = false) => {
           const group = header.parentElement;
           if (!group?.open || !list.contains(group)) {
-            activity = null;
+            activity = inspectedStep = null;
             return;
           }
           const body = group.querySelector(':scope > .w-disclosure-body');
@@ -10666,7 +10668,7 @@ export function mountTilolangApp({
           const top = parent && win.getComputedStyle(parent).position === 'sticky'
             ? Math.max(view.top, parent.getBoundingClientRect().bottom) : view.top;
           const distance = Math.min((box.top - top) / scale - 8, (box.bottom + preview - view.bottom) / scale + 8);
-          if (distance > 1) pane.scrollBy({top:distance, behavior:motion.matches ? 'smooth' : 'instant'});
+          if (distance > 1) pane.scrollBy({top:distance, behavior:!resizing && motion.matches ? 'smooth' : 'instant'});
         };
         // Opening history is a request to read here. Leave the heading
         // in place when there is already room to read the steps.
@@ -10674,7 +10676,7 @@ export function mountTilolangApp({
           opening = event.target.closest?.('[data-result-toggle][aria-expanded="false"]');
           const header = event.target.closest?.('.w-disclosure > summary');
           if (!header || event.target.closest('[data-stop-prop]')) return;
-          activity = null;
+          activity = inspectedStep = null;
           const group = header.parentElement;
           if (!group.open) {
             group.style.removeProperty('--activity-skip');
@@ -10682,6 +10684,7 @@ export function mountTilolangApp({
             state.pinned = false;
             if (header.closest('.w-msg[data-agent]') && group.querySelector('summary > .w-row-icon')) {
               activity = header;
+              if (header.querySelector(':scope > .w-row-icon')) inspectedStep = header;
             }
           } else if (win.getComputedStyle(header).position === 'sticky') {
             // Closing a long trace from its pinned heading should leave
@@ -10700,6 +10703,7 @@ export function mountTilolangApp({
         // visible even when a pinned (possibly wrapped) heading covers it.
         const revealStep = event => {
           if (activity && event.target !== activity) activity = null;
+          if (inspectedStep && !inspectedStep.parentElement?.contains(event.target)) inspectedStep = null;
           const group = event.target.closest?.('.w-msg[data-agent] > .w-col > .w-disclosure[open]');
           const header = group?.querySelector(':scope > summary');
           if (!header || header.contains(event.target) || win.getComputedStyle(header).position !== 'sticky') return;
@@ -10731,13 +10735,19 @@ export function mountTilolangApp({
           const unreadAppeared = height > h && jump?.dataset.show === 'unread' && height - h === jump.offsetHeight;
           const same = previousReply === reply && width === w && (height === h || unreadAppeared);
           if (!state.pinned && w && width !== w && !activity) restoreLine();
+          // A shorter pane (often the keyboard opening) can put the
+          // selected step below the composer. Keep its output in view
+          // without chasing the reader after a deliberate scroll.
+          const narrowed = width !== w || height > h;
           previousReply = reply;
           width = w;
           height = h;
           if (activity) {
             showJump();
-            revealActivity();
+            revealActivity(activity);
             if (activity) return;
+          } else if (inspectedStep && narrowed && !state.pinned && !selectedReply(pane)) {
+            revealActivity(inspectedStep, true);
           }
           // Collapsing history can bring the end into view without a scroll.
           if (!state.pinned) return track();
@@ -10770,6 +10780,7 @@ export function mountTilolangApp({
           rail?.removeEventListener('pointerout', resetPrompt);
           rail?.removeEventListener('focusout', resetPrompt);
           pane.removeEventListener('scroll', track);
+          pane.removeEventListener('keydown', scrollKey);
           pane.removeEventListener('wheel', cancelJump);
           pane.removeEventListener('pointerdown', cancelJump);
           list.removeEventListener('click', readHere, true);
@@ -10782,6 +10793,7 @@ export function mountTilolangApp({
         rail?.addEventListener('pointerout', resetPrompt);
         rail?.addEventListener('focusout', resetPrompt);
         pane.addEventListener('scroll', track, {passive: true});
+        pane.addEventListener('keydown', scrollKey);
         pane.addEventListener('wheel', cancelJump, {passive:true});
         pane.addEventListener('pointerdown', cancelJump, {passive:true});
         list.addEventListener('click', readHere, true);
