@@ -459,7 +459,10 @@ installer-hardware-reason-driver-bound-many = { $count } devices use a driver in
 
 installer-hardware-reason-hybrid-graphics = { $device } uses { $driver }; more than one graphics adapter is present.
 
-installer-hardware-reason-driver-missing = { $count } devices have no driver bound in the running system.
+installer-hardware-reason-driver-missing = { $count ->
+    [one] One device has no driver in use on this system.
+   *[other] { $count } devices have no driver in use on this system.
+}
 
 installer-hardware-reason-virtual-adapter = Only { $device } is present; it is a virtual display adapter.
 

@@ -341,10 +341,19 @@ fn sound(sys: &Path, out: &mut Vec<RawSoundCard>) {
 
 fn cameras(sys: &Path, out: &mut Vec<RawDevice>) {
     let mut seen = std::collections::BTreeSet::new();
+    let virtual_devices = sys.join("devices/virtual");
     for camera in entries(&sys.join("class/video4linux")) {
         let Some(fallback) = camera.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
+        // The remote camera feed is a loopback endpoint. It has no physical
+        // driver to check, and its user-visible name can match a real camera.
+        if camera
+            .canonicalize()
+            .is_ok_and(|path| path.starts_with(&virtual_devices))
+        {
+            continue;
+        }
         let name = read_trim(&camera.join("name")).unwrap_or_else(|| fallback.to_string());
         if !seen.insert(name.clone()) {
             continue;
