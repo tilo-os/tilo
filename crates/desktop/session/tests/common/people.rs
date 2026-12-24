@@ -880,7 +880,11 @@ pub fn two_devices_of_one_person_with_apps() -> (Site, Person, Device, Device) {
 /// not every app the development session serves.
 pub fn two_devices_of_one_person_running(apps: &[&str]) -> (Site, Person, Device, Device) {
     two_devices_of_one_person_installing(|device| {
-        crate::common::dev_apps::install_named(&device.store(), apps);
+        if SEED_APPS.get().is_some() {
+            device.install_named_apps(apps);
+        } else {
+            crate::common::dev_apps::install_named(&device.store(), apps);
+        }
     })
 }
 
@@ -895,6 +899,7 @@ fn two_devices_of_one_person_installing(
     // holds its keys: what a step does to them before then stays behind.
     if SEED_APPS.get().is_some() {
         for device in [&laptop, &phone] {
+            device.wait_showing(&site.workspace);
             device.wait_apps_kept();
         }
     }
@@ -2405,7 +2410,7 @@ impl Device {
             "--test-control",
             control.to_str().expect("a socket path"),
         ]);
-        if SEED_APPS.get().is_some() {
+        if SEED_APPS.get().is_some() && !self.seeds.get() {
             command.arg("--seed-apps");
         }
         command.args(&self.extra_args);
@@ -3247,8 +3252,16 @@ impl Device {
 
     /// What this device publishes as `resource`'s `action`, whoever publishes it.
     pub fn offered(&self, resource: &str, action: &str) -> Option<RemoteActionTarget> {
-        self.actions()
-            .iter()
+        Self::offered_in(&self.actions(), resource, action)
+    }
+
+    /// Find an action at the catalogue level where its resource is published.
+    pub fn offered_in(
+        rows: &[CatalogueRow],
+        resource: &str,
+        action: &str,
+    ) -> Option<RemoteActionTarget> {
+        rows.iter()
             .find(|row| {
                 row.action.as_ref().is_some_and(|offered| {
                     offered.address.resource == resource && offered.address.action == action
