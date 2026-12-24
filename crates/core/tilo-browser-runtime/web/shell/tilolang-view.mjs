@@ -906,6 +906,11 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     const skip = existing.style.getPropertyValue('--activity-skip');
     if (skip) next.style.setProperty('--activity-skip', skip);
   }
+  if (existing.tagName === 'TEXTAREA' && next.hasAttribute('data-field-cancel') &&
+      existing.dataset.k === next.dataset.k && existing.dataset.record === next.dataset.record) {
+    const room = existing.style.getPropertyValue('--revision-room');
+    if (room) next.style.setProperty('--revision-room', room);
+  }
   const nextNames = new Set(next.getAttributeNames());
   // The reader owns a native disclosure across streaming patches. When
   // the app supplies or releases control, apply its new state instead.
@@ -8716,16 +8721,21 @@ export function mountTilolangApp({
       !field.matches(':disabled,[readonly]') && !target.closest('[aria-readonly=true],[aria-disabled=true]'));
   });
 
-  // A wrapped comment or opening question can leave the caret visible
-  // but push the actions below the fold. Follow only the focused composer on
-  // resize, and never scroll an enclosing desktop or a docked chat.
+  const revisionField = '.w-msg textarea.w-rich-input[data-field-cancel]';
+  // Wrapping or opening the keyboard can push the actions below the fold.
+  // Follow the focused draft inside its own pane. A docked composer
+  // already has a reserved row outside the scrolling conversation.
   let releaseComposer;
   surface.addEventListener('focusin', event => {
     const field = event.target;
-    if (!field.matches?.(composerField)) return;
+    const revision = field.matches?.(revisionField);
+    if (!revision && !field.matches?.(composerField)) return;
     const docked = field.closest('.w-docked-foot');
-    const pane = docked ? null : field.closest('.w-scroll');
+    const pane = docked ? null : field.closest(revision ? '.w-docked-content, .w-scroll, .w-nav-content' : '.w-scroll');
     const row = field.parentElement;
+    // Keep the buttons clear of the fade at the transcript edge.
+    const inset = revision ? 22 : 8;
+    let previousHeight;
     releaseComposer?.();
     releaseComposer = followDraftEnd(field, {
       fitWidth: nativeSizing ? null : autogrowTextarea,
@@ -8733,12 +8743,30 @@ export function mountTilolangApp({
       reveal: pane ? revealRow : null,
     });
     function revealRow() {
-      const box = row.getBoundingClientRect(), view = pane.getBoundingClientRect();
+      const view = pane.getBoundingClientRect();
       const scale = view.height / pane.offsetHeight;
-      if (!scale || box.height > view.height || box.bottom <= view.top || box.top >= view.bottom) return;
-      const margin = Math.min(8 * scale, (view.height - box.height) / 2);
+      if (!scale || !pane.clientHeight) return;
+      const first = previousHeight === undefined;
+      const oldBottom = view.top + (previousHeight ?? pane.clientHeight) * scale;
+      previousHeight = pane.clientHeight;
+      // A phone keyboard can hide the entire edit. Size the writing area
+      // around Save and Cancel, even inside a zoomed conversation card.
+      if (revision) {
+        const controls = row.offsetHeight - field.offsetHeight;
+        const limit = Math.max(44, Math.min(180, pane.clientHeight - controls - 2 * inset)) + 'px';
+        if (field.style.getPropertyValue('--revision-room') !== limit) field.style.setProperty('--revision-room', limit);
+      }
+      const box = row.getBoundingClientRect();
+      // Leave a reader who scrolled away alone. On shrink check the old
+      // edge, before the keyboard took space away from the transcript.
+      if (box.height > view.height || (!(revision && first) &&
+          (box.bottom <= view.top || box.top >= (revision ? oldBottom : view.bottom)))) return;
+      const margin = Math.min(inset * scale, (view.height - box.height) / 2);
       const delta = Math.min(0, box.top - view.top - margin) + Math.max(0, box.bottom - view.bottom + margin);
-      if (Math.abs(delta) >= scale) pane.scrollBy({top:delta / scale, behavior:'instant'});
+      if (Math.abs(delta) < scale) return;
+      const smooth = revision && first && Math.abs(delta) < view.height &&
+        doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches;
+      pane.scrollBy({top:delta / scale, behavior:smooth ? 'smooth' : 'instant'});
     }
   });
 
@@ -8746,7 +8774,7 @@ export function mountTilolangApp({
     if (!ta || ta.hidden || ta.tagName !== 'TEXTAREA') return;
     // Let the browser wrap and shrink the composer, including on a pane resize.
     const documentBody = ta.matches('.w-block-editor[data-autogrow], textarea[data-single-line]');
-    if (nativeSizing && (documentBody || ta.matches('.w-docked-foot textarea.w-input, ' + composerField)) &&
+    if (nativeSizing && (documentBody || ta.matches('.w-docked-foot textarea.w-input, ' + composerField + ', ' + revisionField)) &&
         !ta.hasAttribute('data-autogrow-max') && !ta.hasAttribute('data-autogrow-min')) return;
     ta.style.height = 'auto';
     // Both opening and docked drafts have a pane-relative CSS maximum.

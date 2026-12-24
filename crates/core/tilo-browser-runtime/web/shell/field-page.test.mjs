@@ -13983,6 +13983,67 @@ test('streamed Assistant lines settle together and yield to the reader', async t
   }
 });
 
+test('an inline revision keeps its actions above the keyboard without chasing a reader', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  for (const reduced of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia', {
+      features:[{name:'prefers-reduced-motion',value:reduced?'reduce':'no-preference'}],
+    });
+    const result = await tab.evaluate(`(async()=>{
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      const style = document.createElement('style');
+      style.textContent = ${JSON.stringify(css)};
+      document.head.append(style);
+      let app;
+      await new Promise(onReady=>app=mountTilolangApp({container:document.body,
+        appDir:'apps/tl/assistant',appId:'so.tilo.assistant',onReady}));
+      const frame = () => new Promise(done=>requestAnimationFrame(done));
+      const render = edit => app.setReading('thread',
+        '<div class="w-docked" style="height:420px;width:360px;flex:none;transform:scale(.8);transform-origin:top left">' +
+        '<div class="w-docked-content"><div class="w-vlist" data-follow-end="true">' +
+        '<div style="height:740px;flex:none"></div><div class="w-list-item w-msg" data-k="prompt">' +
+        (edit ? '<div class="w-col"><textarea class="w-input w-rich-input" data-autogrow data-k="field" data-field-cancel autofocus>My question</textarea>' +
+          '<div class="w-row"><button class="w-btn">Cancel</button><button class="w-btn primary">Save</button></div></div>' :
+          '<button class="w-btn">Edit</button>') +
+        '</div><div style="height:800px;flex:none"></div></div></div>' +
+        '<div class="w-docked-foot"><textarea class="w-input w-rich-input" data-k="draft" data-submit>Next question</textarea></div></div>');
+      try {
+        render(false);
+        await frame(); await frame();
+        const pane = app.surface.querySelector('.w-docked-content');
+        const dock = pane.closest('.w-docked');
+        const original = pane.querySelector('button');
+        pane.scrollTop += (original.getBoundingClientRect().bottom-pane.getBoundingClientRect().bottom)/.8+4;
+        await frame(); await frame();
+        render(true);
+        const field = pane.querySelector('textarea');
+        const save = pane.querySelector('button.primary');
+        const visible = () => {
+          const view = pane.getBoundingClientRect(), box = field.getBoundingClientRect(), button = save.getBoundingClientRect();
+          return view.top <= box.top && box.bottom <= button.top && button.bottom <= view.bottom-6;
+        };
+        for(let n=0;n<60&&!visible();n++) await frame();
+        const opened = visible();
+        dock.style.height = '230px';
+        await frame(); await frame();
+        const shortened = visible();
+        field.value = 'The first version of the invitation. '.repeat(30);
+        field.setSelectionRange(field.value.length,field.value.length);
+        await frame(); await frame();
+        const fits = visible() && field.scrollHeight > field.clientHeight;
+        const focused = document.activeElement === field;
+        pane.scrollTop = 100;
+        await frame(); await frame();
+        dock.style.height = '215px';
+        await frame(); await frame();
+        return {opened,shortened,fits,focused,stayed:Math.abs(pane.scrollTop-100)<=1,
+          draft:dock.querySelector('.w-docked-foot textarea').value};
+      } finally {app.dispose();style.remove();}
+    })()`);
+    assert.deepEqual(result,{opened:true,shortened:true,fits:true,focused:true,stayed:true,draft:'Next question'});
+  }
+});
+
 test('opening a live Assistant result reveals its editor without losing the keyboard control', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   for (const reduced of [false, true]) {

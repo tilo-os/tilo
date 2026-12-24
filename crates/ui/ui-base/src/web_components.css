@@ -3746,7 +3746,10 @@ button.w-change-mark {
   line-height: 1.5;
   padding: 9px 12px;
   resize: none;
-  min-height: calc(2lh + 20px);
+  field-sizing: content;
+  flex: none;
+  min-height: min(calc(2lh + 20px), var(--revision-room, 180px));
+  max-height: var(--revision-room, 180px);
   margin-block-end: 4px;
   background: var(--tilo-ground);
   border-radius: var(--tilo-radius, 12px);
