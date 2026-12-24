@@ -956,6 +956,8 @@ def export_image(image, output, release, arch, *, work_dir=None, system=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
+    size = commands.add_parser('qcow2-size', help='check a standalone installer QCOW2 before conversion')
+    size.add_argument('image', type=Path)
     export = commands.add_parser('export', help='export the schema-2 bundle from a live installer disk (root)')
     export.add_argument('--image', required=True, type=Path, help='raw or qcow2 live installer disk')
     export.add_argument('--arch', required=True, choices=sorted(FALLBACK_LOADERS))
@@ -966,7 +968,10 @@ def main(argv=None):
     inspect.add_argument('--manifest', required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.command == 'export':
+        if args.command == 'qcow2-size':
+            with regular_file(args.image) as stream:
+                print(qcow_virtual_size(stream.read(112)))
+        elif args.command == 'export':
             manifest = export_image(args.image, args.output, args.release, args.arch, work_dir=args.work_dir)
             path = args.output / bundle_names(args.arch)['manifest']
             print(json.dumps({'status': 'exported', 'qualification': 'bootability_not_established',

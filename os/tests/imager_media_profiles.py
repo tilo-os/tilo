@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -180,7 +181,14 @@ class MediaProfilesTests(unittest.TestCase):
         self.packaging_fixture()
         arch = os.uname().machine
         disk = self.root / "disk.qcow2"
-        self.qcow.rename(disk)
+        # A standalone v3 header. The tiny converter below emits one raw sector
+        # per virtual sector, without carrying the QCOW2 header into the export.
+        header = bytearray(112)
+        struct.pack_into(">IIQIIQ", header, 0, 0x514649fb, 3, 0, 0, 16, 65536)
+        struct.pack_into(">II", header, 96, 4, 112)
+        disk.write_bytes(header)
+        converter = self.root / "bin/qemu-img"
+        converter.write_text('#!/bin/bash\nset -eu\ntruncate -s "$RAW_SIZE" "${@: -1}"\n')
         sidecar = self.generic_sidecar(arch, disk)
         digest = provenance.digest(disk)
         (self.root / "disk.qcow2.sha256").write_text(f"{digest}  disk.qcow2\n")
@@ -192,6 +200,8 @@ class MediaProfilesTests(unittest.TestCase):
         exporter = repo / "os/dev/export-internal-bundle.sh"
         exporter.write_text("""
 set -eu
+test "$1" = "${1%.img}.img"
+cmp "$1" "$1.zst"
 mkdir -p "$4/bundle"
 echo '{}' > "$4/internal-catalog-$2.json"
 if [[ -n $CHANGE ]]; then echo changed >> "$(dirname "$1")/$CHANGE"; fi
@@ -199,15 +209,23 @@ if [[ -n $CHANGE ]]; then echo changed >> "$(dirname "$1")/$CHANGE"; fi
         modprobe = self.root / "bin/modprobe"
         modprobe.write_text("#!/bin/sh\nexit 0\n")
         modprobe.chmod(0o755)
-        for change in ("", disk.name, f"tilo-installer-linux-{arch}.img.zst"):
-            with self.subTest(change=change):
+        mismatch = "do not match their own checksums"
+        for change, size, error in (
+            ("", 65536, None),
+            ("", 32768, "converted disk has the wrong size"),
+            (disk.name, 65536, mismatch),
+            (f"tilo-installer-linux-{arch}.img.zst", 65536, mismatch),
+        ):
+            with self.subTest(change=change, size=size):
                 result = subprocess.run(
                     ["bash", str(repo / "tools/ci/publish/installer-release-medium.sh"),
                      "--package", arch, str(self.root), str(self.assets)],
-                    env=self.env | {"CHANGE": change}, text=True, capture_output=True, timeout=15)
-                if change:
+                    env=self.env | {"CHANGE": change, "RAW_SIZE": str(size)},
+                    text=True, capture_output=True, timeout=15)
+                self.assertFalse(list(self.assets.glob("*.img")))
+                if error:
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("do not match their own checksums", result.stderr)
+                    self.assertIn(error, result.stderr)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -229,7 +247,8 @@ if [[ -n $CHANGE ]]; then echo changed >> "$(dirname "$1")/$CHANGE"; fi
             "apps/imager/packaging/compress-raw.sh",
             "apps/imager/packaging/build-release-catalog.sh",
             "apps/imager/packaging/media-provenance.py",
-            "os/dev/hardware_profile.py", "os/hardware/profiles/lenovo-83ed.json",
+            "os/dev/internal-bundle.py", "os/dev/hardware_profile.py",
+            "os/hardware/profiles/lenovo-83ed.json",
         ):
             target = checkout / relative
             target.parent.mkdir(parents=True, exist_ok=True)

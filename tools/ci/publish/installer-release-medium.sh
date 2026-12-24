@@ -117,13 +117,20 @@ if [ -n "${TILO_INSTALLER_TARGET_OCI:-}" ]; then
   # the internal bundle would package the same bytes again for a path that never reads them.
   printf 'offline target medium: the qcow2 is the artifact; no raw payload or internal bundle\n'
 else
+  # Check the QCOW2 before qemu-img opens it. The bundle exporter will see
+  # only the raw disk, so it cannot reject a backing file or external data.
+  virtual_size=$(python3 -I os/dev/internal-bundle.py qcow2-size "$out/disk.qcow2")
+  raw="$out/tilo-installer-linux-$arch.img"
+  bundle_work="$(mktemp -d "${TMPDIR:-/var/tmp}/tilo-internal-bundle.XXXXXX")"
+  trap 'rm -f -- "$raw"; rm -rf "$bundle_work"' EXIT
   started=$SECONDS
   TILO_INSTALLER_RELEASE_TAG=$release_tag TILO_INSTALLER_VERSION=$version \
     TILO_INSTALLER_CHANNEL=$channel \
-    bash apps/imager/packaging/package-install-medium.sh "$out/disk.qcow2" "$arch" "$out" \
+    bash apps/imager/packaging/package-install-medium.sh --keep-raw "$out/disk.qcow2" "$arch" "$out" \
     || die "the $arch release payload did not package"
   printf 'TILO_INSTALLER_MEDIUM_TIMING phase=package seconds=%s\n' "$((SECONDS - started))"
 
+  [[ $(stat -c %s "$raw") == "$virtual_size" ]] || die "converted disk has the wrong size"
   archive="tilo-installer-linux-$arch.img.zst"
   catalog="catalog-$arch.json"
   [[ -s $out/$archive && -s $out/$archive.sha256 && -s $out/$catalog ]] \
@@ -136,11 +143,10 @@ else
   (cd "$out" && sha256sum "$catalog") > "$out/$catalog.sha256"
 
   started=$SECONDS
-  bundle_work="$(mktemp -d "${TMPDIR:-/var/tmp}/tilo-internal-bundle.XXXXXX")"
-  trap 'rm -rf "$bundle_work"' EXIT
   TMPDIR=/var/tmp bash os/dev/export-internal-bundle.sh \
-    "$out/disk.qcow2" "$arch" "$release_tag" "$bundle_work/bundle-out" \
+    "$raw" "$arch" "$release_tag" "$bundle_work/bundle-out" \
     || die "the internal bundle did not export from the tested medium"
+  rm -f -- "$raw"
   mv "$bundle_work/bundle-out/bundle" "$out/bundle"
   mv "$bundle_work/bundle-out/internal-catalog-$arch.json" "$out/internal-catalog-$arch.json"
   rm -rf "$bundle_work"
