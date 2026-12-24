@@ -32,27 +32,33 @@ check_fit() {
   local fit=$1 selected compatible expected_board
   case "$board" in
     orangepi-5*) expected_board=xunlong,$board ;;
-    rock-5a|rock-5b|rock-5c|rock-5-itx) expected_board=radxa,$board ;;
+    rock-5a|rock-5c|rock-5-itx) expected_board=radxa,$board ;;
     nanopi-r6c|nanopi-r6s) expected_board=friendlyarm,$board ;;
     odroid-m2) expected_board=hardkernel,odroid-m2 ;;
     armsom-sige7) expected_board=armsom,sige7 ;;
     cm3588-nas) expected_board=friendlyarm,cm3588-nas ;;
     coolpi-4b) expected_board=coolpi,pi-4b ;;
     indiedroid-nova) expected_board=indiedroid,nova ;;
-    nanopc-t6|nanopc-t6-lts)
-      # SPL chooses between these two configurations using the hardware ID.
-      local node models
+    nanopc-t6|nanopc-t6-lts|rock-5b|rock-5b-plus|rock-5t)
+      # SPL selects a configuration from the shared FIT by hardware ID.
+      local node models expected_models
+      case "$board" in
+        nanopc-*) expected_models=$'friendlyarm,nanopc-t6\nfriendlyarm,nanopc-t6-lts' ;;
+        rock-*) expected_models=$'radxa,rock-5b\nradxa,rock-5b-plus\nradxa,rock-5t' ;;
+      esac
       models=$(
         fdtget -l "$fit" /configurations | while read -r node; do
           compatible=$(fdtget -t s "$fit" "/configurations/$node" compatible) || exit 1
           printf '%s\n' "${compatible%% *}"
         done | LC_ALL=C sort
       )
-      if [[ $models != $'friendlyarm,nanopc-t6\nfriendlyarm,nanopc-t6-lts' ]]; then
-        printf 'Expected both NanoPC-T6 models in %s, found %s\n' "$fit" "$models" >&2
+      if [[ $models != "$expected_models" ]]; then
+        printf 'Expected %s in %s, found %s\n' "$expected_models" "$fit" "$models" >&2
         return 1
       fi
-      return 0 ;;
+      # If identification fails, the Rock 5B is U-Boot’s fallback.
+      [[ $board == rock-* ]] || return 0
+      expected_board=radxa,rock-5b ;;
     orangepi-3b-v*) return 0 ;; # Both 3B revisions share a loader.
     *) echo "No FIT identity for $board" >&2; return 1 ;;
   esac

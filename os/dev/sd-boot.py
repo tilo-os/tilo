@@ -32,6 +32,8 @@ ROCKCHIP_BOARDS = {
     "armsom-sige7": "sige7-rk3588",
     "rock-5a": "rock5a-rk3588s",
     "rock-5b": "rock5b-rk3588",
+    "rock-5b-plus": "rock5b-rk3588",
+    "rock-5t": "rock5b-rk3588",
     "rock-5c": "rock-5c-rk3588s",
     "rock-5-itx": "rock-5-itx-rk3588",
     "cm3588-nas": "cm3588-nas-rk3588",

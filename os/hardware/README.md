@@ -985,6 +985,8 @@ qualification or production update channel.
 | [ArmSoM Sige7](https://tilo.so/docs/install/#disk=armsom-sige7) | `armsom-sige7` | RK3588 | `rk3588-armsom-sige7.dtb` |
 | [Radxa ROCK 5A](https://tilo.so/docs/install/#disk=rock-5a) | `rock-5a` | RK3588S | `rk3588s-rock-5a.dtb` |
 | [Radxa ROCK 5B](https://tilo.so/docs/install/#disk=rock-5b) | `rock-5b` | RK3588 | `rk3588-rock-5b.dtb` |
+| [Radxa ROCK 5B+](https://tilo.so/docs/install/#disk=rock-5b-plus) | `rock-5b-plus` | RK3588 | `rk3588-rock-5b-plus.dtb` |
+| [Radxa ROCK 5T](https://tilo.so/docs/install/#disk=rock-5t) | `rock-5t` | RK3588 | `rk3588-rock-5t.dtb` |
 | [Radxa ROCK 5C](https://tilo.so/docs/install/#disk=rock-5c) | `rock-5c` | RK3588S2 | `rk3588s-rock-5c.dtb` |
 | [Radxa ROCK 5 ITX](https://tilo.so/docs/install/#disk=rock-5-itx) | `rock-5-itx` | RK3588 | `rk3588-rock-5-itx.dtb` |
 | [FriendlyELEC CM3588 NAS](https://tilo.so/docs/install/#disk=cm3588-nas) | `cm3588-nas` | RK3588 | `rk3588-friendlyelec-cm3588-nas.dtb` |
@@ -1019,6 +1021,15 @@ select microSD. Restore the switch position after testing. On the
 [ArmSoM Sige7](https://docs.armsom.org/armsom-sige7), use the TF slot and
 leave eMMC intact. Neither disk is an eMMC installer.
 
+The [ROCK 5B and 5B+](https://docs.radxa.com/en/rock5/rock5b/getting-started/introduction)
+and the standard [ROCK 5T](https://docs.radxa.com/en/rock5/rock5t/getting-started/introduction)
+use one U-Boot build. It checks the memory type and board ID to select
+a boot configuration. Linux has a separate tree in each disk’s kernel
+image. Use the exact printed model, even when testing a second board
+with the same amount of RAM. The 5T Industrial uses the RK3588J.
+If you see **Industrial** or **RK3588J**, stop. The standard 5T disk
+is for the RK3588. Leave onboard storage intact and test from microSD.
+
 The [ROCK 5A](https://dl.radxa.com/rock5/5a/docs/radxa_rock5a_product_brief.pdf#page=5)
 and [ROCK 5C](https://docs.radxa.com/en/rock5/rock5c/getting-started/introduction)
 use different bootloaders even though both kernel filenames start with
@@ -1047,14 +1058,14 @@ There is no Orange Pi 5B image in this set.
    the board revision and RAM size alongside the boot results.
 
 For a quick loader build, run `t test os-rockchip-loader-rock-5b`
-or substitute the exact profile above. This compiles Trusted Firmware-A
+for all three models in the 5B family. This compiles Trusted Firmware-A
 and U-Boot on ARM64 and reads the boot configurations from the resulting
 image without waiting for the desktop build. Use `t test os-orangepi-boot`
 to check disk layout and rejection of mismatched images and loaders.
 
 Before installing the loader, Tilo checks the image profile and U-Boot’s
-default FIT board identifier. The shared NanoPC loader must contain both T6
-identifiers. SD export verifies the configuration
+default FIT board identifier. The shared loaders must contain all three Radxa
+identifiers or both NanoPC-T6 identifiers. SD export verifies the configuration
 and reads back both stages from the finished disk.
 
 ## Lenovo wireless verification

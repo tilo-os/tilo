@@ -313,8 +313,9 @@ checks the embedded device tree against the ARM64 kernel build and exports
 the compressed disk with its checksums. [Booting the matching board](../os/hardware/README.md#development-sd-images)
 is still necessary to check display, input and networking.
 
-The `development_boards` list in [layers.toml](../os/image/layers.toml)
-selects each model’s USB or SD export. The Lenovo 83ED and Orange Pi 3B v2.1
+The [development board list](../os/hardware/development.toml) selects the
+USB or SD export for each model. Adding a development board leaves the
+shared compiler and image layer recipes unchanged. The Lenovo 83ED and Orange Pi 3B v2.1
 channels refresh on idle workers. Other listed development builds run on
 demand with `publish-os-board-<board>` on main.
 
