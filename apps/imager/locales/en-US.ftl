@@ -227,7 +227,7 @@ installer-preview-ticket-label = One-time code
 installer-migrate-new-heading = Your first workspace
 installer-migrate-new-help = Choose the name people will see. Your identity stays on this system, so back it up before installing Tilo.
 installer-migrate-link-heading = Add this computer
-installer-migrate-ticket-help = On your other device, open Settings → Devices and access → Add a device. Paste the code here within 10 minutes. Keep it private.
+installer-migrate-ticket-help = On your other device, open Settings. Under Devices and access, choose Add a device. Paste the code here within 10 minutes. Keep it private.
 installer-migrate-later = Later
 
 installer-migrate-sign-in = Sign in

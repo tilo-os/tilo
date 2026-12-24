@@ -2160,7 +2160,7 @@ d-vj6ci6kd = Karte fehlender App
 
 d-agpwsfhm = Telefon
     .w-sign-in-to-tilo = Bei Tilo anmelden
-    .w-on-your-other-device-open-settings = Öffne auf deinem anderen Gerät Einstellungen → Geräte und Zugriff → Ein Gerät hinzufügen. Füge den Code innerhalb von 10 Minuten hier ein. Halte ihn geheim.
+    .w-on-your-other-device-open-settings = Öffne auf deinem anderen Gerät die Einstellungen. Wähle unter „Geräte und Zugriff“ die Option „Ein Gerät hinzufügen“. Füge den Code innerhalb von 10 Minuten hier ein. Halte ihn geheim.
     .w-not-signed-in = Nicht angemeldet
     .w-one-time-code = Einmalcode
     .w-tilo1 = tilo1…
