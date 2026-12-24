@@ -682,7 +682,12 @@ impl InstallerPreview {
             .push(Box::new(self.body(theme)));
         let narrow_migration =
             self.journey.page == Page::Migrate && self.rect.width() < self.profile_breakpoint;
-        if narrow_migration && self.room_for_illustration() && theme.text_scale <= 1.25 {
+        let disk_picker =
+            self.journey.page == Page::Storage && matches!(self.storage.plan, Some(Ok(_)));
+        if (narrow_migration || disk_picker)
+            && self.room_for_illustration()
+            && theme.text_scale <= 1.25
+        {
             content = content
                 .with_extra_top_padding(2.0 * theme.tokens.spacing.rhythm.get(Rhythm::Section));
         }
@@ -712,7 +717,9 @@ impl InstallerPreview {
             ));
         }
         let frame = GuidedPage::new(content).cursor(self.cursor);
-        let frame = if matches!(self.journey.page, Page::Devices | Page::Review) || narrow_migration
+        let frame = if matches!(self.journey.page, Page::Devices | Page::Review)
+            || narrow_migration
+            || disk_picker
         {
             // Keep the heading in place when a choice opens fields.
             frame

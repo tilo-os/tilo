@@ -859,6 +859,8 @@ installer-storage-drive = Disk { $drive }
 
 installer-storage-before = Allocated now
 installer-storage-after = During setup
+installer-storage-retained = Existing partitions
+installer-storage-unallocated = Unallocated
 installer-storage-allocation = Up to { $total } for Tilo
 installer-storage-reclaim = That includes up to { $temporary } for setup. After you sign in, Tilo can use that space for your files.
 installer-storage-total = Up to { $total } total, including { $temporary } for setup.

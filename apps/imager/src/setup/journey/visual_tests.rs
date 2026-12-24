@@ -231,7 +231,7 @@ const STORAGE_CONTROLS: &[&str] = &[
     "installer.next",
 ];
 
-fn open_disk_details(app: &mut TestHost, viewport: (u32, u32)) {
+fn open_disk_details(app: &mut TestHost, viewport: (u32, u32)) -> (f64, f64) {
     // At large text sizes the disk details can be below the fold. Keyboard
     // focus must reveal the whole button above the pinned navigation.
     let id = "installer.storage.details";
@@ -257,6 +257,7 @@ fn open_disk_details(app: &mut TestHost, viewport: (u32, u32)) {
         assert!(control(preview, "installer.storage.capacity").is_some());
     })
     .unwrap();
+    (point.x, point.y)
 }
 
 fn compact_storage_cases(mut check: impl FnMut((u32, u32), Theme, &str)) {
@@ -381,7 +382,7 @@ fn storage_at_compact_widths_when_the_minimum_does_not_fit() {
 
 #[test]
 fn disk_details_at_compact_widths() {
-    compact_storage_cases(|viewport, theme, _| {
+    compact_storage_cases(|viewport, theme, tag| {
         let mut app = TestHost::capture_at(Some("installer-storage"), viewport);
         app.harness().set_theme(theme.with_reduce_motion(true));
         app.settle();
@@ -389,7 +390,21 @@ fn disk_details_at_compact_widths() {
             inspect_controls(preview, STORAGE_CONTROLS, viewport);
         })
         .unwrap();
-        open_disk_details(&mut app, viewport);
+        let (x, y) = open_disk_details(&mut app, viewport);
+        paint_app(
+            &mut app,
+            "installer-storage-details",
+            &["installer.storage.details", "installer.next"],
+            viewport,
+            tag,
+        );
+        // A second click without moving the pointer must collapse the same section.
+        app.harness().click_at(x, y);
+        app.settle();
+        app.with_widget::<InstallerPreview, _>(|preview| {
+            assert!(control(preview, "installer.storage.capacity").is_none());
+        })
+        .unwrap();
     });
 }
 
