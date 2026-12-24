@@ -277,7 +277,10 @@ concurrently in separate profile directories. The thin apps and their shared
 runtime still resolve together. On x86-64 these two builds run in sequence.
 A third job, `os-release-recompile-chromium-{arch}`, uses the pinned CEF
 archive to rebuild the browser host and its Rust blocker in a fresh sandbox.
-All three bypass compiler caches. The browser joins the second set of apps
+All three bypass compiler caches. If only the installer changes, t can
+reuse the complete independent browser build. A change to its host source,
+blocker, SDK or build recipe triggers a fresh independent build.
+The browser joins the second set of apps
 at packaging time. The greeter joins the system programs at image assembly.
 The resulting image must match the first image’s digest.
 
