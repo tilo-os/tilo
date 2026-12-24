@@ -11,8 +11,8 @@ use tilo_ui_base::{tokens::Rhythm, tokens::TextRole};
 use tilo_ui_base::{widget::LabelPlacement, widget::Widget};
 use ui::{
     widget::Button, widget::ButtonRole, widget::Column, widget::Field, widget::ListRow,
-    widget::Row, widget::Section, widget::SectionHeader, widget::Text, widget::TextInput,
-    widget::TextInputKind,
+    widget::QrWidget, widget::Row, widget::Section, widget::SectionHeader, widget::Text,
+    widget::TextInput, widget::TextInputKind,
 };
 
 use super::{Commands, InstallerPreviewEffect};
@@ -638,6 +638,31 @@ impl Target {
         t("installer-preview-target-report-heading")
     }
 
+    // Only a public family link crosses devices. Never encode firmware
+    // strings or treat a development disk as a verified install target.
+    fn model_guide(&self, reason: &str) -> Option<Column> {
+        self.report()?;
+        let family = match reason {
+            "installer-preview-target-apple-silicon" => "os-mac",
+            "installer-preview-target-sd-board" => "os-sbc",
+            "installer-preview-target-snapdragon" | NO_IMAGE => "os-snapdragon",
+            _ => return None,
+        };
+        let url = format!("https://tilo.so/docs/install/?mode=os&family={family}");
+        let code = QrWidget::new(url.as_bytes())
+            .with_id("installer.target.guide-code")
+            .with_width_at_most(156)
+            .with_alt(url);
+        Some(
+            layout::stack()
+                .with_rhythm(Rhythm::Sibling)
+                .push(Box::new(Text::new(&t(
+                    "installer-preview-target-guide-hint",
+                ))))
+                .push(Box::new(code)),
+        )
+    }
+
     pub(super) fn page(&self, commands: &Commands) -> Column {
         let mut body = layout::stack().with_rhythm(Rhythm::Sibling);
         let media = self.media_destination();
@@ -647,8 +672,11 @@ impl Target {
                     .with_id("installer.target.media-unavailable")
                     .with_live(tilo_ui_base::a11y::Politeness::Polite),
             ));
+            if let Some(guide) = self.model_guide(reason) {
+                body = body.push(Box::new(guide));
+            }
         }
-        body = body.push(self.actions(commands, media.is_err()));
+        body = body.push(self.actions(commands));
         if let Some(error) = &self.error {
             body = body.push(Box::new(
                 Text::new(error)
@@ -767,7 +795,7 @@ impl Target {
         t(key)
     }
 
-    fn actions(&self, commands: &Commands, unavailable: bool) -> Box<dyn Widget> {
+    fn actions(&self, commands: &Commands) -> Box<dyn Widget> {
         let choose = commands.clone();
         let import = move || {
             choose
@@ -821,11 +849,7 @@ impl Target {
         }
         let mut row = Row::new().push(Box::new(
             Button::new("installer.target.import", &file)
-                .role(if unavailable {
-                    ButtonRole::Primary
-                } else {
-                    ButtonRole::Secondary
-                })
+                .role(ButtonRole::Secondary)
                 .with_enabled(!self.busy())
                 .on_click(import),
         ));

@@ -513,6 +513,7 @@ To inspect the installer without a disk build, choose a screen set.
 
 | What changed | Command | What to look for |
 | --- | --- | --- |
+| Hardware report | `t test imager-journey-screenshots --input screens=target` | Import a report for an unavailable target. Scan the guide on another device, then replace the report or enter a different model. |
 | Identity and backup | `t test imager-journey-screenshots --input screens=identity` | Follow both choices through sign-in or creation. Check the code field and backup shortcut at 320 pixels with double text size and at laptop width. |
 | Space picker | `t test imager-journey-screenshots --input screens=storage` | The maximum should be reachable and the size readable with enlarged text. |
 | Disk page after reboot | `t test imager-journey-screenshots --input screens=destination` | In both themes, check which system stays, how the selected space is divided and how to return to the existing system. |

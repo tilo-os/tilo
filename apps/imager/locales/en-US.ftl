@@ -306,7 +306,7 @@ installer-preview-target-import = Import hardware report…
 
 installer-preview-target-use-model = Enter manually
 
-installer-preview-target-replace = Choose another file…
+installer-preview-target-replace = Change report…
 
 installer-preview-target-report-heading = Hardware report
 
@@ -332,12 +332,13 @@ installer-preview-target-incomplete-detail = A manufacturer and model, plus a va
 
 installer-preview-target-blocking = A component needed for the desktop is unsupported on that computer. Resolve it there, import a new report, or name the model and continue without checked hardware.
 installer-preview-target-dedicated-media = This computer needs a model-specific image. Direct installation is unavailable for this model.
-installer-preview-target-sd-board = Guided installation is unavailable for this board. Check tilo.so/docs/install for a test SD image matching the exact model and revision.
+installer-preview-target-sd-board = Guided installation is unavailable for this board. Check the guide for a test image matching the board revision.
 installer-preview-target-snapdragon-architecture = This Snapdragon laptop needs ARM64. Select ARM64 or import a hardware report from the laptop.
 installer-preview-target-thinkpad-panel = The ThinkPad T14s (21N1) needs different boot files depending on the screen type. Check which screen is installed, then enter “lcd” or “oled” in the “Variant or board version” field.
 installer-preview-target-board-conflict = The board and model details do not match. Check the model and screen type or import a new hardware report.
-installer-preview-target-snapdragon = This Snapdragon computer needs its own boot files. No installer matches that model yet.
-installer-preview-target-apple-silicon = This Mac needs an Apple silicon installer. The ARM64 USB image won’t start it. You can still use Imager on a Mac to prepare a drive for another computer.
+installer-preview-target-snapdragon = Tilo needs boot files for this model. Check the Snapdragon guide for available images.
+installer-preview-target-apple-silicon = This Mac won’t boot the generic ARM64 USB drive. Check the Mac guide for external SSD tests if you already run Linux on this Mac.
+installer-preview-target-guide-hint = Scan or visit tilo.so/docs/install
 
 installer-preview-target-review-named = { $model }. Its drives, startup and protection are checked when it installs, before anything changes.
 

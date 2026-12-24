@@ -311,6 +311,19 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
         let root = app.harness().root_widget_mut();
         assert!(super::harness::control(root, "installer.target.media-unavailable").is_some());
         assert!(super::harness::control(root, "installer.next").is_none());
+        let root = app.harness().root_widget_mut();
+        let code = tilo_ui_base::widget::find_test_id_mut(root, "installer.target.guide-code")
+            .and_then(|w| w.as_any_mut())
+            .and_then(|w| w.downcast_mut::<ui::widget::QrWidget>())
+            .expect("the public family guide");
+        assert!(code.carries(b"https://tilo.so/docs/install/?mode=os&family=os-snapdragon"));
+        let rect = app.rect("installer.target.guide-code");
+        let (visible, _) =
+            super::harness::body_scroll_geometry(app.harness().root_widget_mut()).unwrap();
+        assert!(
+            visible.contains_rect(rect),
+            "guide {rect:?} outside {visible:?}"
+        );
         app.click("installer.target.use-model");
         assert!(app.view(|preview| preview.target.report().is_none()));
     }
