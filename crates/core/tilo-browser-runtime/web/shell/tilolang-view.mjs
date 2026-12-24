@@ -10584,7 +10584,7 @@ export function mountTilolangApp({
             });
           }
         };
-        let activity, inspectedStep;
+        let activity, inspectedStep, resizedWhileOpening;
         const cancelJump = () => { opening = activity = inspectedStep = null; };
         const scrollKey = event => {
           if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) cancelJump();
@@ -10711,6 +10711,7 @@ export function mountTilolangApp({
             state.pinned = false;
             if (header.closest('.w-msg[data-agent]') && group.querySelector('summary > .w-row-icon')) {
               activity = header;
+              resizedWhileOpening = false;
               if (header.querySelector(':scope > .w-row-icon')) inspectedStep = header;
             }
           } else if (win.getComputedStyle(header).position === 'sticky') {
@@ -10778,7 +10779,11 @@ export function mountTilolangApp({
           height = h;
           if (activity) {
             showJump();
-            revealActivity(activity);
+            // The disclosure may still be growing when the keyboard
+            // resizes the pane. Remember the resize until the result fits
+            // so we do not start a second glide as the keyboard settles.
+            resizedWhileOpening ||= narrowed;
+            revealActivity(activity, resizedWhileOpening);
             if (activity) return;
           } else if (inspectedStep && narrowed && !state.pinned && !selectedReply(pane)) {
             revealActivity(inspectedStep, true);

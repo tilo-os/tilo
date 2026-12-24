@@ -13087,14 +13087,16 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         if (Math.abs(top(inspected) - bottom(heading)) > 2) throw Error('Closing a result lost its step');
         output.style.removeProperty('min-height');
         pane.scrollTop += top(group) - top(pane);
-        inspected.click();
-        await settle(inspected.parentElement, inspected, output);
         const main = pane.closest('.w-nav-main');
+        // A keyboard resize can race the disclosure's own opening.
+        inspected.click();
+        if (scale < 1) await settle(inspected.parentElement, inspected, output);
         main.style.height = '300px';
+        await settle(inspected.parentElement, inspected, output);
         await frame();
         await frame();
         if (top(inspected) < top(pane) || bottom(output) > bottom(pane)) {
-          throw Error('Shortening the pane hid the step being read');
+          throw Error('Shortening the pane hid the step being read ' + [top(inspected), bottom(output), bottom(pane), pane.scrollTop]);
         }
         pane.dispatchEvent(new WheelEvent('wheel', {deltaY:-200}));
         pane.scrollTop -= 200;
