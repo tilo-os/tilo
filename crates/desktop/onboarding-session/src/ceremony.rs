@@ -1107,53 +1107,6 @@ impl Ceremony {
         clear_secret(&self.backup_confirmation, &self.epoch);
     }
 
-    /// Take the code the person typed into the nearby screen and redeem it.
-    /// A code this computer cannot use is
-    /// said here, without calling any device.
-    fn start_nearby_join(&mut self) {
-        if self.identity_dir.is_none() || self.session.identity.is_none() {
-            self.fail_nearby(crate::nearby::NearbyFailure::new(
-                crate::nearby::NearbyCause::Unavailable,
-            ));
-            return;
-        }
-        if self
-            .ticket
-            .lock()
-            .is_ok_and(|buffer| buffer.trim().is_empty())
-        {
-            self.error = Some(t("onboarding-nearby-ticket-empty"));
-            self.nearby_failure = None;
-            return;
-        }
-        // A code this computer cannot use is said here: nothing was attempted,
-        // so nothing is recorded and no device is called.
-        if let Err(failure) = self.typed_ticket() {
-            clear_secret(&self.ticket, &self.epoch);
-            self.fail_nearby(failure);
-            return;
-        }
-        self.redeem_nearby_code();
-    }
-
-    /// The code the person typed, with the rest of the line `tilo device add`
-    /// printed taken off, when it is a code this computer can use.
-    fn typed_ticket(&self) -> Result<Zeroizing<String>, crate::nearby::NearbyFailure> {
-        let typed = self
-            .ticket
-            .lock()
-            .ok()
-            .map(|buffer| Zeroizing::new(buffer.trim().to_owned()))
-            .unwrap_or_default();
-        let ticket = typed.strip_prefix("tilo login ").unwrap_or(&typed).trim();
-        if ticket.is_empty() || tilo_device_identity::login::Ticket::parse(ticket).is_err() {
-            return Err(crate::nearby::NearbyFailure::new(
-                crate::nearby::NearbyCause::Wrong,
-            ));
-        }
-        Ok(Zeroizing::new(ticket.to_owned()))
-    }
-
     fn fail_nearby(&mut self, failure: crate::nearby::NearbyFailure) {
         self.error = Some(failure.message());
         self.nearby_failure = Some(failure);
@@ -1166,7 +1119,18 @@ impl Ceremony {
     /// redeemed once, so this is the one step a restart can ask for again.
     /// One after it finds the joined identity and opens at the hand-off, or
     /// at the desktop when it came before that step was recorded.
-    fn redeem_nearby_code(&mut self) {
+    fn start_nearby_join(&mut self) {
+        // Consume the field before any refusal, even if this session cannot pair.
+        let typed = self
+            .ticket
+            .lock()
+            .map(|mut field| {
+                if !field.is_empty() {
+                    self.epoch.fetch_add(1, Ordering::AcqRel);
+                }
+                Zeroizing::new(std::mem::take(&mut *field))
+            })
+            .unwrap_or_default();
         let (Some(identity_dir), Some(system)) = (&self.identity_dir, &self.session.identity)
         else {
             self.fail_nearby(crate::nearby::NearbyFailure::new(
@@ -1174,17 +1138,16 @@ impl Ceremony {
             ));
             return;
         };
-        let ticket = match self.typed_ticket() {
-            Ok(ticket) => ticket,
-            Err(failure) => {
-                clear_secret(&self.ticket, &self.epoch);
-                self.fail_nearby(failure);
-                return;
-            }
-        };
-        clear_secret(&self.ticket, &self.epoch);
+        let line = typed.trim();
+        if line.is_empty() {
+            self.error = Some(t("onboarding-nearby-ticket-empty"));
+            self.nearby_failure = None;
+            return;
+        }
+        // Accept the whole line printed by `tilo device add` as well as the code.
+        let ticket = line.strip_prefix("tilo login ").unwrap_or(line).trim();
         match crate::nearby::NearbyJoin::start(
-            ticket.to_string(),
+            ticket,
             identity_dir,
             &system.paths,
             &self.session.device_label,

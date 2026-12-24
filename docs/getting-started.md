@@ -210,11 +210,33 @@ total and the partition sizes again on the review screen before installing.
 
 ## First login
 
-The first-login screen is part of the trusted desktop, not a web page or normal
-application. Create a new collaboration identity or connect this device using an
-existing recovery copy. If this is your first device, Tilo makes clear that the
-recovery copy is the only way to recover that identity after losing the machine.
-Store it separately before continuing.
+### I already use Tilo
+
+Choose **Use my existing Tilo identity** to return to your workspaces.
+You can sign in even if you don’t have a backup file.
+
+1. Choose **Use a code from another device** on the new computer.
+2. On a signed-in device, open **Settings**. Under **Devices and access**,
+   choose **Add a device**. Keep that device online.
+3. Enter the one-time code on the new computer within 10 minutes. Press
+   **Enter** or choose **Join**. Keep the code private. Anyone who has it
+   can sign in as you. If you already used a code in Imager, get a fresh one.
+4. When setup welcomes you back, choose **Pick up where you left off** to
+   see recent changes in Activity. If some records haven’t arrived yet,
+   check **Devices and access** for the device Tilo is waiting for.
+
+If you can’t reach another device, choose **Enter your recovery key** for
+your 24 words or **Restore from a backup** for your encrypted identity file
+and its passphrase. Both recover your identity. Your files still need to
+come from a device holding your workspace or a separate data backup.
+
+### This is my first device
+
+Choose **Create a new identity**. Write down your recovery key or save an
+encrypted identity backup on another drive. Keep the passphrase separately.
+If you lose your only device, you’ll need a way to recover this identity.
+
+### Explore the desktop
 
 The optional tour teaches the navigation model:
 

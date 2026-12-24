@@ -192,13 +192,14 @@ impl NearbyJoin {
     /// Redeem `ticket` and take the login up as this account's identity.
     ///
     /// # Errors
-    /// The thread that redeems it cannot be started.
+    /// The code is invalid or the thread that redeems it cannot be started.
     pub fn start(
-        ticket: String,
+        ticket: impl AsRef<str>,
         identity_dir: &Path,
         paths: &IdentityPaths,
         label: &str,
     ) -> Result<Self, NearbyFailure> {
+        let ticket = parse_ticket(ticket.as_ref())?;
         let (sender, outcome) = mpsc::channel();
         // Made on the loop's thread, so the outcome wakes the loop it is for.
         let wake = crate::services::loop_waker();
@@ -260,7 +261,8 @@ pub fn redeem_staged_ticket(identity_dir: &Path, paths: &IdentityPaths) -> Resul
     }
     let label = tilo_identity::provisioning::machine_label(Path::new("/")).unwrap_or_default();
     let cancelled = AtomicBool::new(false);
-    join(text.trim(), identity_dir, paths, &label, &cancelled)
+    parse_ticket(text.trim())
+        .and_then(|ticket| join(&ticket, identity_dir, paths, &label, &cancelled))
         .map_err(|error| format!("{error:?}"))?;
     if let Err(error) = std::fs::remove_file(STAGED_TICKET) {
         tracing::warn!(%error, "the ticket this computer joined with is still there");
@@ -268,16 +270,19 @@ pub fn redeem_staged_ticket(identity_dir: &Path, paths: &IdentityPaths) -> Resul
     Ok(true)
 }
 
+fn parse_ticket(code: &str) -> Result<Ticket, NearbyFailure> {
+    Ticket::parse(code).map_err(|_| NearbyFailure::new(NearbyCause::Wrong))
+}
+
 /// Redeem `ticket` on this computer's daemon and take the certificate it files
 /// up as the identity under `identity_dir`.
 fn join(
-    ticket: &str,
+    ticket: &Ticket,
     identity_dir: &Path,
     paths: &IdentityPaths,
     label: &str,
     cancelled: &AtomicBool,
 ) -> Result<MintedIdentity, NearbyFailure> {
-    let ticket = Ticket::parse(ticket).map_err(|_| NearbyFailure::new(NearbyCause::Wrong))?;
     // The daemon makes this computer's device key as it starts and keeps it: the login below is
     // the daemon's, and it certifies the key the daemon made.
     // The login directory, made private when this computer has none yet.
