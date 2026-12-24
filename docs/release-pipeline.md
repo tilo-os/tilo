@@ -414,6 +414,13 @@ After qualifying an individual laptop, publish its own signed series with
 Replace `BOARD` with the exact profile, including the panel on a ThinkPad.
 Record its receipt separately. Its generation belongs to that profile alone.
 
+A retry can finish a native child upload when the digest matches. Once the
+index generation or a board's commit or generation tag exists, the publisher
+checks the stored signatures, attestations and every requested tag before
+issuing a receipt. A missing tag or a newer `latest` stops the retry. Check
+the registry against the release digests before planning another attempt.
+Never move `latest` back to make an old release pass.
+
 The checks run `tools/ci/publish/os-release.sh` in stages:
 
 - The release image (os/image/build-layer.sh with `TILO_OS_FLAVOUR=release`) is the

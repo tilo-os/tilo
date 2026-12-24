@@ -68,6 +68,7 @@ elif args[0] == "inspect":
 '''
 FAKE_COSIGN = '''#!/bin/sh
 echo "cosign $*" >> "$FAKE_LOG"
+if [ "$1" = "$FAKE_REJECT" ]; then exit 1; fi
 case $1 in
   generate-key-pair) : > cosign.key; echo pub > cosign.pub ;;
   sign-blob) prev=; for a; do
@@ -364,11 +365,64 @@ class ScriptTests(unittest.TestCase):
         del self.env["TILO_PUBLISH_DRY_RUN"]
         self.env.update(REGISTRY_USER="test", REGISTRY_PASSWORD="test",
                         FAKE_LOOKUP_ERROR="registry access denied")
-        for tag in ("once:gen4", "resume:gen4-aarch64"):
+        for tag in ("once:gen4", "fixed:gen4", "resume:gen4-aarch64"):
             result = self.publish(f"release:{tag}", ref="tag:v1.2.3")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("registry access denied", result.stderr)
         self.assertNotIn("skopeo copy", self.log.read_text())
+
+    def test_board_release_retry_requires_the_signed_digest_under_every_name(self):
+        self.signed()
+        # Use the registry path with stand-ins so verification must query
+        # the stored signatures, even when the local signing outputs exist.
+        del self.env["TILO_PUBLISH_DRY_RUN"]
+        self.env.update(REGISTRY_USER="test", REGISTRY_PASSWORD="test")
+        (self.out / "generation").write_text("3")
+        (self.out / "bundle.json").write_text("{}")
+        statement = {"predicateType": "https://slsa.dev/provenance/v1",
+                     "subject": [{"digest": {"sha256": self.digest[7:]}}],
+                     "predicate": {"expectedReleaseDigest": self.digest}}
+        payload = base64.b64encode(json.dumps(statement, separators=(",", ":")).encode()).decode()
+        (self.out / "attestation.json").write_text(json.dumps({"payload": payload}, separators=(",", ":")))
+        (self.out / "attestation.bundle.json").write_text("{}")
+        state = Path(self.env["FAKE_STATE"])
+        receipt = self.out / "receipt.json"
+        board = "lenovo-21n1-lcd"
+        repo = "docker://r.example/img"
+        tags = [f"{board}-{COMMIT}", f"{board}-gen3", f"{board}-latest"]
+        complete = {f"{repo}:{tag}": str(self.out / "image.oci.tar") for tag in tags}
+        complete[f"{repo}@{self.digest}"] = str(self.out / "image.oci.tar")
+        other = self.tmp / "other.tar"
+        self.archive(other, b'{"architecture":"amd64"}')
+
+        def retry(rows, reject=""):
+            state.write_text(json.dumps(rows))
+            self.env["FAKE_REJECT"] = reject
+            result = self.publish(f"fixed:{board}-{{commit}}", f"fixed:{board}-gen{{generation}}",
+                                  tags[-1], ref="tag:vos-2026.12.24.3", channel="release")
+            self.assertEqual(json.loads(state.read_text()), rows)
+            self.assertNotIn("skopeo copy", self.log.read_text())
+            self.assertNotIn("cosign attach", self.log.read_text())
+            return result
+
+        for tag in tags:
+            for held in (None, str(other)):
+                with self.subTest(tag=tag, held=held):
+                    rows = complete.copy()
+                    if held is None:
+                        del rows[f"{repo}:{tag}"]
+                    else:
+                        rows[f"{repo}:{tag}"] = held
+                    self.assertNotEqual(retry(rows).returncode, 0)
+                    self.assertFalse(receipt.exists())
+        for reject in ("verify", "verify-attestation"):
+            self.assertNotEqual(retry(complete, reject).returncode, 0)
+            self.assertFalse(receipt.exists())
+        result = retry(complete)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.receipt()["tags"], tags)
+        self.assertTrue(self.receipt()["signed"])
+        self.assertTrue(self.receipt()["existing"])
 
     def test_os_release_resumes_only_the_same_native_image_before_moving_latest(self):
         repository = "registry.tilo.so/tilo/tilo"
@@ -418,8 +472,32 @@ class ScriptTests(unittest.TestCase):
                                 and "--preserve-digests" in line for line in copies), copies)
         self.assertTrue(any(line.endswith(":gen4-aarch64") and "--all" in line for line in copies))
 
-        # A conflicting index must fail even if both native images match.
+        # Repeating a completed release must verify every discovery name.
         published = state.read_bytes()
+        index_receipt = root / "index/receipt.json"
+        index_receipt.unlink()
+        result = publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        verified = json.loads(index_receipt.read_text())
+        self.assertEqual(verified["tags"], ["gen4", "1.2.3", "latest"])
+        self.assertTrue(verified["existing"])
+        self.assertTrue(verified["signed"])
+        self.assertEqual(state.read_bytes(), published)
+
+        # If latest has moved on, a retry of this tag must leave it alone.
+        index_receipt.unlink()
+        rows = json.loads(published)
+        latest = next(key for key in rows if key.endswith(":latest"))
+        rows[latest] = next(value for key, value in rows.items() if key.endswith(":gen4-aarch64"))
+        state.write_text(json.dumps(rows))
+        result = publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(":latest holds", result.stderr)
+        self.assertEqual(json.loads(state.read_text()), rows)
+        self.assertFalse(index_receipt.exists())
+
+        # A conflicting index must fail even if both native images match.
+        state.write_bytes(published)
         stage("index", "other")
         result = publish()
         self.assertNotEqual(result.returncode, 0)
