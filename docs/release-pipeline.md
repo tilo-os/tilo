@@ -322,6 +322,18 @@ shared compiler and image layer recipes unchanged. The Lenovo 83ED and Orange Pi
 channels refresh on idle workers. Other listed development builds run on
 demand with `publish-os-board-<board>` on main.
 
+The [disk publisher](../tools/ci/publish/board-download.sh) keeps two
+versions under `tilo-vm-disk-latest`, `aarch64-<board>` and
+`aarch64-<board>-alt`. The install guide selects the highest `generation`
+(number and source commit), written after all files including `revision`.
+Before the first rotation it uses the original version. If an upload fails,
+retry the job. It replaces only the inactive version.
+
+An immutable claim at `tilo-vm-disk-lock/aarch64-<board>/revision` prevents
+concurrent writers. If a publisher was killed before cleanup, check its
+commit and confirm in `t jobs` that no publisher for that board is running
+before removing the stale lock version from Forgejo.
+
 Paired Macs take a separate path through the 16 KiB kernel and
 `os-apple-base-aarch64`. The [Mac development list](../os/hardware/apple-usb.toml)
 feeds the same disk exporter and development publisher. For an M1 Mac mini,

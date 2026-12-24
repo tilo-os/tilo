@@ -321,9 +321,8 @@ a 16 GiB disk. Set `board` to the profile in the matching table.
 
 In a new empty directory on Linux, set `board` to the matching profile.
 For example, run `board=orangepi-3b-v2-1` for the v2.1 board. Then run this
-block in Bash with curl, awk, zstd and GNU coreutils installed. During a
-channel update the first request can take several minutes while the new
-files arrive. Allow space for both the archive and the expanded image.
+block in Bash with curl, awk, zstd and GNU coreutils installed. The commands select
+the newest complete download. Allow space for the archive and expanded image.
 On filesystems that support sparse files, `--sparse` skips writing empty
 blocks. Your destination drive still needs to fit the full image.
 
@@ -332,7 +331,17 @@ blocks. Your destination drive still needs to fit the full image.
   set -eu
   base="https://code.tilo.so/api/packages/tilo/generic/tilo-vm-disk-latest/aarch64-${board:?choose a board first}"
   image="tilo-dev-$board.img"
-  curl -fsSL --retry 10 --retry-all-errors --retry-max-time 600 -o revision "$base/revision"
+  newest=0
+  for url in "$base" "$base-alt"; do
+    status=$(curl -sS --retry 3 -o generation -w '%{http_code}' "$url/generation")
+    [[ $status != 404 ]] || continue
+    [[ $status == 200 && $(<generation) =~ ^([1-9][0-9]{0,14})\ ([0-9a-f]{40})$ ]] || exit 1
+    if (( BASH_REMATCH[1] > newest )); then
+      newest=${BASH_REMATCH[1]}
+      base=$url
+    fi
+  done
+  curl -fsSL --retry 3 -o revision "$base/revision"
   for file in SHA256SUMS "$image.sha256" "$image.zst"; do
     curl -fSL -o "$file" "$base/$file"
   done

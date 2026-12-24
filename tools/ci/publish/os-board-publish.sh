@@ -8,7 +8,7 @@
 #
 # Pushes registry.tilo.so/tilo/tilo-vm:main-<commit7>-BOARD, which `tilo-vm vm upgrade --from
 # sha:<commit>` takes for that board, and moves tilo-vm:BOARD-ci, the board's dev channel, to it.
-# Then replaces the disk in the generic package tilo-vm-disk-latest/aarch64-BOARD
+# Then rotates the two generic packages aarch64-BOARD and aarch64-BOARD-alt
 # (QCOW2, verified raw archive, checksums and boot files’ sources). Both move only forward
 # along main: when the commit they name now is this one's ancestor. Logs in with an identity token for
 # registry.tilo.so (oci-publish.sh); the disk goes up with TILO_PACKAGES_TOKEN.
@@ -39,6 +39,7 @@ export LC_ALL=C
 files=()
 for path in "$media"/*; do
   name=${path##*/}
+  [[ $name != generation ]] || die "generation is reserved for the publisher"
   [[ -f $path && ! -L $path && $name =~ ^[a-zA-Z0-9._-]+$ ]] || die "invalid media file: $name"
   [[ $name == SHA256SUMS ]] || files+=("$name")
 done
@@ -56,49 +57,11 @@ current=$(skopeo inspect --format '{{index .Labels "org.opencontainers.image.rev
 moves_forward "$current" && tags+=("$moving")
 bash "$here/oci-publish.sh" dev "$repository" "$out" "${tags[@]}"
 
-latest=https://code.tilo.so/api/packages/tilo/generic/tilo-vm-disk-latest/aarch64-$board
-staged=$scratch/board-disk
-mkdir -p "$staged"
-# Write revision last so readers only see a complete set of files.
-: > "$staged/uploads.tsv"
-stage() {
-  local path=$1 name=$2
-  if [[ -n ${TILO_PUBLISH_DRY_RUN:-} ]]; then
-    local dest=$TILO_PUBLISH_DRY_RUN/packages/aarch64-$board
-    mkdir -p "$dest"
-    cp "$path" "$dest/$name"
-  else
-    printf '%s\t%s\n' "$path" "$latest/$name" >> "$staged/uploads.tsv"
-  fi
-}
-stage "$out/disk/disk.qcow2" "$disk"
-for name in "${files[@]}" SHA256SUMS; do
-  [[ $name == revision ]] || stage "$media/$name" "$name"
-done
 if [[ -n ${TILO_PUBLISH_DRY_RUN:-} ]]; then
-  stage "$media/revision" revision
+  dest=$TILO_PUBLISH_DRY_RUN/packages/aarch64-$board
+  mkdir -p "$dest"
+  cp "$out/disk/disk.qcow2" "$dest/$disk"
+  cp "$media"/* "$dest/"
   exit 0
 fi
-[[ -n ${TILO_PACKAGES_TOKEN:-} ]] || die 'TILO_PACKAGES_TOKEN is required: the check needs secrets = ["TILO_PACKAGES_TOKEN"]'
-code=$(curl -sS --retry 3 -o "$staged/current" -w '%{http_code}' "$latest/revision")
-case $code in
-  200)
-    current=$(<"$staged/current")
-    [[ $current =~ ^[0-9a-f]{40}$ ]] || die "invalid revision at $latest"
-    moves_forward "$current" || exit 0
-    ;;
-  404) ;;
-  *) die "could not check $latest/revision (HTTP $code)" ;;
-esac
-auth=(-H "Authorization: token $TILO_PACKAGES_TOKEN")
-code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "${auth[@]}" "$latest")
-[[ $code == 204 || $code == 404 ]] || die "could not replace $latest (HTTP $code)"
-upload() {
-  TILO_PACKAGE_TOKEN=$TILO_PACKAGES_TOKEN TILO_PACKAGE_UPLOAD_WORKERS=2 \
-    bash "$repo_root/tools/upload_immutable_packages.sh" "$staged/uploads.tsv"
-}
-upload
-: > "$staged/uploads.tsv"
-stage "$media/revision" revision
-upload
-echo "$latest/$raw.zst ($T_COMMIT)"
+bash "$here/board-download.sh" "$board" "$out/disk/disk.qcow2" "$media"
