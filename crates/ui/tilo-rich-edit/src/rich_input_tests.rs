@@ -73,6 +73,31 @@ tilo_test_env::scenario! {
     /// Each phase was a test of its own and builds its own fixture.
     fn a_rich_input_takes_references_mentions_values_and_submit;
 
+    phase an_inline_editor_requests_focus_once_and_escape_leaves_the_completion_first;
+    {
+        let edits = tilo_ui_base::Intents::default();
+        let cancels = tilo_ui_base::Intents::default();
+        let props = || RichInputProps {
+            autofocus: true,
+            cancel: Event::View(Intent::new(&cancels, "revision", "cancel")),
+            ..RichInputProps::default()
+        };
+        let mut editor = RichInput::from_props("revision", props());
+        assert_eq!(Widget::wants_focus(&editor).as_deref(), Some("revision"));
+        assert_eq!(Widget::take_focus_request(&mut editor).as_deref(), Some("revision"));
+        assert!(editor.set_props(props()));
+        assert!(Widget::take_focus_request(&mut editor).is_none());
+        let mut input = field(&edits);
+        input.line.inner_mut().set_cancel_event(props().cancel);
+        type_text(&mut input, "see #rel");
+        let escape = tilo_ui_base::synthetic_input::named_key(winit::keyboard::NamedKey::Escape);
+        dispatch(&mut input, &escape);
+        assert!(cancels.take().is_empty());
+        assert_eq!(input.line.value(), "see #rel");
+        dispatch(&mut input, &escape);
+        assert_eq!(cancels.take().len(), 1);
+    }
+
     phase a_picked_reference_goes_in_as_a_reference_with_how_it_reads;
     {
         let _settled = tilo_ui_base::motion::testing::settled();
@@ -141,7 +166,7 @@ tilo_test_env::scenario! {
                 person(&MemberId::agent("planner", "u_bo"), "Planner"),
             ],
             format: None,
-            submit: Event::None,
+            ..RichInputProps::default()
         };
         assert!(input.set_props(given), "the people change in place");
         let presence = PresenceCtx::default();

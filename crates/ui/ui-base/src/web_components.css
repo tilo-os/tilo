@@ -3739,6 +3739,18 @@ button.w-change-mark {
     font-size: 14px;
   }
 }
+/* Keep the message's reading size while revising it. The editor already
+   grows with the text and then scrolls inside the conversation. */
+.w-msg textarea.w-rich-input[data-field-cancel] {
+  font-size: 16px;
+  line-height: 1.5;
+  padding: 9px 12px;
+  resize: none;
+  min-height: calc(2lh + 20px);
+  margin-block-end: 4px;
+  background: var(--tilo-ground);
+  border-radius: var(--tilo-radius, 12px);
+}
 /* Give a thread preview room for its avatar, two lines and date.
    Below that width the preview wraps beneath the reply count. */
 .w-msg .w-row:has(> .w-chip) > .w-row:has(> .w-avatar + .w-text.multiline) {

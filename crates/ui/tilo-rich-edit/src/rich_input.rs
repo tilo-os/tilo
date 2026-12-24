@@ -50,6 +50,11 @@ pub struct RichInputProps {
     /// and Shift+Enter breaks the line.
     #[component(event)]
     pub submit: Event,
+    /// Request the keyboard once when the editor appears.
+    pub autofocus: bool,
+    /// Escape dismisses the draft after any completion drawer closes.
+    #[component(event(value = String))]
+    pub cancel: Event,
 }
 
 impl Default for RichInputProps {
@@ -62,6 +67,8 @@ impl Default for RichInputProps {
             speakers: Vec::new(),
             people: Vec::new(),
             submit: Event::None,
+            autofocus: false,
+            cancel: Event::None,
         }
     }
 }
@@ -453,6 +460,8 @@ impl Described for RichInput {
             speakers,
             people,
             submit,
+            autofocus,
+            cancel,
         } = props;
         let placeholder = placeholder.unwrap_or_default();
         let name = if value.name.is_empty() {
@@ -467,6 +476,10 @@ impl Described for RichInput {
         input.line.inner_mut().set_disabled(!enabled);
         input.line.inner_mut().set_accessible_name(&name);
         input.submit_with(submit);
+        input.line.inner_mut().set_cancel_event(cancel);
+        if autofocus && enabled {
+            input.line.inner_mut().request_focus();
+        }
         input
     }
 
@@ -481,6 +494,8 @@ impl Described for RichInput {
             speakers,
             people,
             submit,
+            autofocus: _,
+            cancel,
         } = props;
         let placeholder = placeholder.unwrap_or_default();
         let name = if value.name.is_empty() {
@@ -498,6 +513,7 @@ impl Described for RichInput {
         self.line.inner_mut().set_placeholder(&placeholder);
         self.line.inner_mut().set_disabled(!enabled);
         self.submit_with(submit);
+        self.line.inner_mut().set_cancel_event(cancel);
         if self.asked_format != format {
             self.asked_format = format;
             if enabled && let Some(command) = self.asked_format.as_deref() {
@@ -535,6 +551,19 @@ impl Decorator for RichInput {
     /// the keyboard with, and sends its edits for.
     fn test_id(&self) -> Option<&str> {
         Some(self.key.as_str())
+    }
+
+    // The inner text input handles the request, but the composition host
+    // addresses the rich field by its own key.
+    fn wants_focus(&self) -> Option<String> {
+        Widget::wants_focus(self.line.inner()).map(|_| self.key.clone())
+    }
+
+    fn take_focus_request(&mut self) -> Option<String> {
+        self.line
+            .inner_mut()
+            .take_focus_request()
+            .map(|_| self.key.clone())
     }
 
     fn sync(

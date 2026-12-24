@@ -14345,6 +14345,45 @@ test('inline text fields cancel in place and return to their own button', async 
   assert.deepEqual(await tab.evaluate('cancelled'), [['title','draft'],['instructions','draft']]);
 });
 
+test('Escape from a message revision returns to its own action sheet trigger', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    let editing;
+    function draw() {
+      const row = key => '<div class="w-list-item w-msg" data-k="' + key + '">' +
+        (editing === key
+          ? '<textarea class="w-input w-rich-input" data-k="revise" data-a="edit" data-field-cancel autofocus>Original</textarea>'
+          : '<div class="w-msg-head"><button class="w-msg-more">More</button></div>' +
+            '<div class="w-hover-toolbar"><button data-k="' + key + '-edit" data-ev="press">Edit</button></div>') +
+        '</div>';
+      return JSON.stringify({ok:true,handle:1,body:row('first') + row('second')});
+    }
+    export function web_open_app() { return draw(); }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.event === 'press') editing = cmd.key.split('-')[0];
+      if (cmd.event === 'cancel') { window.cancelled = cmd.value; editing = null; }
+      return draw();
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/chat', appId:'so.tilo.chat', onReady}));
+    pane.surface.querySelector('[data-k="second"] .w-msg-more').click();
+  })()`);
+  await tab.evaluate(`pane.surface.querySelector(':popover-open [data-k="second-edit"]').click()`);
+  assert.equal(await tab.evaluate('document.activeElement.dataset.k'), 'revise');
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Escape'});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Escape'});
+  assert.deepEqual(await tab.evaluate(`[window.cancelled, document.activeElement.matches('.w-msg-more'),
+    document.activeElement.closest('.w-msg')?.dataset.k]`), ['Original', true, 'second']);
+});
+
 test('Calendar quick entry cancels just its draft and submits separate lines', async t => {
   const tab = await fixture(t, `
     export default function init() {}

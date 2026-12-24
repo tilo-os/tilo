@@ -11400,7 +11400,7 @@ export function mountTilolangApp({
     const active = doc.activeElement;
     // Inline editors replace their opener. Keep its action identity in the
     // local container only, so two panels can edit the same record.
-    const region = gesture?.closest?.('.w-swapped, .w-card-body');
+    const region = gesture?.closest?.('.w-msg, .w-swapped, .w-card-body');
     const origin = region && gesture.matches('button[data-k]') && openerKey(gesture);
     const finishTree = drawer && gesture && beforeTreeChoice(gesture);
     const finishModal = modal || features.has('w-modal-backdrop') || features.has('data-panel-dismiss')
@@ -13075,13 +13075,18 @@ export function mountTilolangApp({
       if (ev.repeat) return;
       const prior = fieldOrigins.get(field);
       const result = sendWebCmd({kind:'fire', level:field.dataset.lvl || 'root',
-        key:field.dataset.k, event:'cancel'});
+        key:field.dataset.k, event:'cancel', value:field.matches('.w-rich-input') ? field.value : undefined});
       if (!result?.ok) return;
       if (field.hasAttribute('data-entry-cancel') && !field.value && field === doc.activeElement) field.blur();
       if (prior && !field.isConnected && doc.activeElement === doc.body && surface.contains(prior.region)) {
         const trigger = [...prior.region.querySelectorAll('button[data-k]:enabled')]
           .find(button => openerKey(button) === prior.origin);
-        trigger?.focus({preventScroll:true});
+        // Touch and narrow panes put the action in a closed sheet.
+        // Return to the same message's visible menu in that case.
+        const target = trigger && !trigger.getClientRects().length && prior.region.matches('.w-msg')
+          ? prior.region.querySelector(':scope > .w-msg-head > .w-msg-more, :scope > .w-msg-more')
+          : trigger;
+        target?.focus({preventScroll:true});
       }
       return;
     }

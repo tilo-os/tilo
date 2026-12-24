@@ -7875,12 +7875,22 @@
           "type": {
             "list": "actor"
           }
+        },
+        {
+          "name": "autofocus",
+          "doc": "Request the keyboard once when the editor appears.",
+          "type": "bool"
         }
       ],
       "events": [
         {
           "name": "submit",
           "doc": "Enter was pressed: what was written is done (a message is sent); with it, Enter sends and Shift+Enter breaks the line."
+        },
+        {
+          "name": "cancel",
+          "doc": "Escape dismisses the draft after any completion drawer closes.",
+          "value": "text"
         }
       ],
       "bindings": [

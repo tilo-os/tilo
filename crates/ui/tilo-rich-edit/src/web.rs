@@ -624,6 +624,12 @@ impl WebRender for RichInput {
             "<textarea class=\"w-input w-rich-input\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\" data-submit=\"1\"",
         );
         ctx.write_key_attr(out);
+        if props.autofocus && props.enabled {
+            out.push_str(" autofocus");
+        }
+        if ctx.has_event("cancel") {
+            out.push_str(" data-field-cancel");
+        }
         if let Some(command) = props.format {
             let _ = write!(out, " data-rich-format=\"{}\"", escape(&command));
         }
