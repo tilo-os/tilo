@@ -10424,13 +10424,14 @@ async function runningDock(t) {
       container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
     }));
     window.show = (apps, label='Notes') => {
-      const tile = (id, name, key=id) => '<div class="w-layer" data-k="'+key+'"><div class="w-magnify tiled" data-dock-art="'+id+'" style="--grow:.6">' +
+      const tile = (id, name, key=id, keyed=false) => '<div class="w-layer" data-k="'+key+'"><div class="w-magnify tiled" ' +
+        (keyed ? 'data-k="app/'+key+'" ' : '') + 'data-dock-art="'+id+'" style="--grow:.6">' +
         '<button class="w-btn tile large icon-only" aria-label="'+name+'"><svg class="tile-mark" viewBox="0 0 24 24"></svg></button></div></div>';
       app.setReading('desktop','<div class="w-row" style="width:580px;justify-content:center;margin-top:150px">' +
         '<div class="w-chrome-body rounded" data-glass data-edge="bottom"><div class="w-scroll strip across">' +
         '<div class="w-row" style="gap:0">' + tile('notes',label) + tile('mail','Mail') +
         (apps.length ? '<div class="w-drawing" data-k="resize" data-drag-start style="width:16px;height:44px"></div>' : '') +
-        apps.map((name,i)=>tile(name,name,'slot'+i)).join('') + '</div></div></div></div>');
+        apps.map((name,i)=>typeof name === 'string' ? tile(name,name,'slot'+i) : tile(name.art,name.id,name.id,true)).join('') + '</div></div></div></div>');
     };
     show([]);
     window.pin = document.querySelector('[aria-label=Notes]');
@@ -10448,6 +10449,40 @@ async function runningDock(t) {
   })()`);
   return tab;
 }
+
+test('running dock apps with the same artwork enter and leave in their own slots', async t => {
+  const tab = await runningDock(t);
+  await tab.evaluate(`(() => {
+    const files = {id:'Files',art:'folder'}, archive = {id:'Archive',art:'folder'};
+    const face = name => document.querySelector('[aria-label='+name+']');
+    const pose = ms => {
+      for (const a of document.getAnimations()) { a.pause(); a.currentTime = ms; }
+    };
+    show([files]);
+    for (const a of document.getAnimations()) a.finish();
+    const original = face('Files').getBoundingClientRect();
+    show([archive,files]);
+    pose(0);
+    const added = face('Archive');
+    const width = () => added.firstElementChild.getBoundingClientRect().width;
+    const small = width();
+    if (Math.abs(face('Files').getBoundingClientRect().x-original.x)>1) throw Error('Files switched slots');
+    pose(80);
+    const midway = width();
+    pose(190);
+    if (!(small < midway && midway < width() && added.getBoundingClientRect().width === original.width)) {
+      throw Error('The artwork should grow inside a full-size target '+[small,midway,width()]);
+    }
+    const retiring = added.firstElementChild.getBoundingClientRect();
+    show([files]);
+    pose(0);
+    const ghost = document.querySelector('.ts-tl-host > .app-tile[inert] > svg');
+    if (!ghost || Math.abs(ghost.getBoundingClientRect().x-retiring.x)>1 || face('Archive')) {
+      throw Error('The closed app must leave its own artwork behind');
+    }
+    app.dispose();
+  })()`);
+});
 
 test('glass follows a reversing dock and a closed app leaves only its artwork', async t => {
   const tab = await runningDock(t);

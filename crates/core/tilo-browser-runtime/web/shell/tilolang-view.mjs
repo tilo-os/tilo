@@ -5158,11 +5158,13 @@ function windowFlights(surface, send) {
   const entrances = new Map();
   const slidingLanes = new Map();
   const departures = new Set();
-  // Running apps are a computed list, keyed by position. Follow their
-  // artwork across a splice. Pins and restore targets have their own keys.
-  function runningArt(layer) {
+  // Two apps can share an icon. Follow the view's stable key, falling
+  // back to the artwork only for tiles without a key.
+  const tileKey = tile => tile.dataset.k || tile.dataset.dockArt;
+  function runningKey(layer) {
     if (layer.parentElement.hasAttribute('data-run-item')) return;
-    return layer.querySelector(':scope > .w-magnify.tiled:not([data-landing])')?.dataset.dockArt;
+    const tile = layer.querySelector(':scope > .w-magnify.tiled:not([data-landing])');
+    return tile && tileKey(tile);
   }
   // Only keep the painted mark. The button, action and accessibility node
   // leave immediately, even if the app was still growing into its slot.
@@ -5206,7 +5208,7 @@ function windowFlights(surface, send) {
   }
   function clearSlides(keepEntrances = false) {
     if (!keepEntrances) {
-      for (const motion of entrances.values()) motion.cancel();
+      for (const parts of entrances.values()) for (const motion of parts) motion.cancel();
       entrances.clear();
     }
     for (const motion of departures) {
@@ -5234,10 +5236,9 @@ function windowFlights(surface, send) {
       const before = surface.querySelectorAll('.w-magnify'), after = next.querySelectorAll('.w-magnify');
       const pin = tile => tile.parentElement?.parentElement?.dataset.runItem;
       if (before.length === after.length && (dropping || [...before].every((tile,i) =>
-        pin(tile) === pin(after[i]) && tile.dataset.dockArt === after[i].dataset.dockArt))) return;
+        pin(tile) === pin(after[i]) && tileKey(tile) === tileKey(after[i])))) return;
     }
-    const incomingArt = new Set(Array.from(next.querySelectorAll('[data-dock-art]'),
-      tile => tile.dataset.dockArt));
+    const incomingKeys = new Set(Array.from(next.querySelectorAll('[data-dock-art]'), tileKey));
     for (const lane of surface.querySelectorAll('.w-chrome-body.rounded .w-scroll.strip')) {
       // A scrolling lane has its own reveal motion. Don't compete with it.
       const span = lane.classList.contains('across') ? 'offsetWidth' : 'offsetHeight';
@@ -5245,11 +5246,11 @@ function windowFlights(surface, send) {
       const boxes = new Map();
       const leaving = [];
       for (const layer of lane.querySelectorAll(shelfItems)) {
-        const art = runningArt(layer);
-        const key = art || layer;
+        const running = runningKey(layer);
+        const key = running || layer;
         if (!boxes.has(key)) boxes.set(key, []);
         boxes.get(key).push(layer.getBoundingClientRect());
-        if (art && !incomingArt.has(art)) {
+        if (running && !incomingKeys.has(running)) {
           const icon = retiringIcon(layer);
           if (icon) leaving.push(icon);
         }
@@ -5306,7 +5307,7 @@ function windowFlights(surface, send) {
       if (!surface.contains(lane) || !lane[span] || lane.firstElementChild?.[span] > lane[span]) continue;
       const moves = [];
       for (const layer of lane.querySelectorAll(shelfItems)) {
-        const prior = boxes.get(runningArt(layer) || layer)?.shift();
+        const prior = boxes.get(runningKey(layer) || layer)?.shift();
         const preview = layer.querySelector(':scope > .w-magnify[data-landing]');
         if (!prior) {
           if (preview) moves.push({layer});
@@ -5354,8 +5355,16 @@ function windowFlights(surface, send) {
           const fade = layer.matches('.w-drawing')
             ? layer.animate([{opacity:0}, {opacity:1}], {delay:60, duration:120, fill:'backwards'})
             : layer.animate([{opacity:0}, {opacity:1}], {duration:190, easing:'ease-in-out'});
-          entrances.set(layer, fade);
-          fade.oncancel = fade.onfinish = () => entrances.delete(layer);
+          // Grow only the painted face. The button, pointer wave and
+          // next layout all keep using the full slot during the entrance.
+          const tile = layer.querySelector(':scope > .w-magnify.tiled:not([data-landing])');
+          const parts = [fade];
+          if (tile) parts.push(...animateDockArt(tile, {scale:['.18','1']},
+            {duration:190, easing:'cubic-bezier(.32,0,.18,1)', composite:'add'}));
+          entrances.set(layer, parts);
+          fade.oncancel = fade.onfinish = () => {
+            if (entrances.get(layer) === parts) entrances.delete(layer);
+          };
           continue;
         }
         // Packed rows spend horizontal padding. Scale by the cross axis
@@ -5538,8 +5547,11 @@ function windowFlights(surface, send) {
         if (start && frame.animate) restore(frame, start);
       }
     }
-    for (const [layer, motion] of entrances) {
-      if (!surface.contains(layer)) motion.cancel();
+    for (const [layer, parts] of entrances) {
+      if (!surface.contains(layer)) {
+        for (const motion of parts) motion.cancel();
+        entrances.delete(layer);
+      }
     }
     for (const lane of slidingLanes.keys()) lane.dataset.sliding = '';
     if (slots.size) settleShelf();
