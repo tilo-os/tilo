@@ -19,7 +19,7 @@ Back up the computer. If this is your only signed-in Tilo device,
 [save your identity backup](#keep-your-workspace) on a separate drive.
 You’ll need it to reopen your workspaces after erasing this computer.
 
-For a Windows dual boot, save the BitLocker recovery key,
+For a Windows dual boot **from USB**, save the BitLocker recovery key,
 turn off Fast Startup, and use Windows Disk Management to shrink Windows. Leave
 at least **35 GiB unallocated** in one region. Tilo creates a 2 GiB EFI System
 Partition, a 1 GiB boot partition and an encrypted root of at least 32 GiB. It intentionally does not
@@ -380,6 +380,13 @@ starts it once through `BootNext`. Before the greeter starts,
 mounts that ESP read-only, and publishes `/EFI/tilo-staging/handoff.json` to
 the installer only if the handoff names that same ESP. The live root grows to
 its partition first, so the download is only the used size of the installer.
+
+Before staging, [check the disk preview](getting-started.md#reading-the-usb-free-installation-preview).
+On a test disk where the default size would shrink the current system but
+a smaller installation fits, verify the suggestion keeps all partitions
+unchanged. Increase the size until the preview shows a resize. Choose the
+smaller size under **Avoid resizing** and confirm on the review screen
+that the installer will leave the existing partitions unchanged.
 
 After the restart, **Install Tilo alongside Windows** or **Install Tilo
 alongside Linux** shows the selected drive. Check the space against the
