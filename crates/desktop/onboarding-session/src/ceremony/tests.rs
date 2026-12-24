@@ -528,7 +528,13 @@ tilo_test_env::scenario! {
         );
         assert_eq!(resumed.page().screen, Screen::Done);
         assert_eq!(resumed.page().step(), Step::Ready);
-        settled(&mut resumed, OnboardingEffect::Finish);
+        assert_eq!(resumed.page().reading(false)["joined"], true);
+        settled(&mut resumed, OnboardingEffect::choose("activity"));
+        assert_eq!(
+            resumed.take_then_open(),
+            Some(Destination::App("so.tilo.activity"))
+        );
+        assert_eq!(resumed.take_then_open(), None);
         assert!(resumed.finished(), "{:?}", resumed.page().progress_error);
         assert!(!progress::unfinished(&account.paths));
     }
