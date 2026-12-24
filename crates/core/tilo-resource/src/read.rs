@@ -13,10 +13,9 @@ pub const TYPE: &str = "tilo.resource.read";
 
 /// What `state` reads as to a view of another language that does not run its
 /// app: the record's JSON ([`Model::to_json`]) with each collection a list of
-/// its items, their ids dropped, and each keyed collection a list of its
-/// values. A reading names no item by id — the surface's fields are the item's
-/// — so what a view reads it as is what the runtime hands it (a runtime's
-/// `set_reading`).
+/// its items and each keyed collection a list of its values. Keep a record's
+/// collection id beside its fields so a view can name it in a later action,
+/// even after another item moves into its place. An explicit id field wins.
 #[must_use]
 pub fn reading<R: Resource>(state: &R::State) -> serde_json::Value {
     let (Some(shape), Some(json)) = (R::shape(), R::state_json(state)) else {
@@ -46,8 +45,14 @@ fn projected(shape: &crate::Shape, json: &serde_json::Value) -> serde_json::Valu
             let items = entries
                 .iter()
                 .map(|entry| {
-                    let item = entry.get(JSON_ENTRY_VALUE).unwrap_or(entry);
-                    projected(inner, item)
+                    let Some(item) = entry.get(JSON_ENTRY_VALUE) else {
+                        return projected(inner, entry);
+                    };
+                    let mut record = projected(inner, item);
+                    if let (Some(fields), Some(id)) = (record.as_object_mut(), entry.get("id")) {
+                        fields.entry("id").or_insert_with(|| id.clone());
+                    }
+                    record
                 })
                 .collect();
             serde_json::Value::Array(items)

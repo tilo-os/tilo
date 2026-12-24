@@ -46,3 +46,23 @@ tilo_test_env::scenario! {
         assert!(refused.is_err(), "a reading of another shape is refused");
     }
 }
+
+#[test]
+fn a_view_can_act_on_a_card_from_its_reading_after_the_list_moves() {
+    use crate::golden_path::Stage;
+    use tilo_resource::Id;
+
+    let mut board = Replica::<Board>::new().in_app("so.tilo.model", "Model");
+    board.apply(Board::ADD_CARD.with("One")).unwrap();
+    board.apply(Board::ADD_CARD.with("Two")).unwrap();
+    let reading = tilo_resource::read::reading::<Board>(&board.state().unwrap());
+    let card = &reading["cards"][1];
+    assert_eq!(card["text"], "Two");
+    let id = Id::from_raw(card["id"].as_str().unwrap());
+    board.apply(Board::MOVE_CARD.with((id.clone(), 0))).unwrap();
+    board.apply(Board::ADVANCE.with(id.clone())).unwrap();
+    let state = board.state().unwrap();
+    let advanced = state.cards.get(&id).unwrap();
+    assert_eq!(advanced.text, "Two");
+    assert_eq!(advanced.stage, Stage::Doing);
+}
