@@ -116,7 +116,10 @@ catalog contains only one panel, setup must never choose it by elimination.
 Confirm the panel with Lenovo before entering LCD or OLED.
 
 On the laptop itself, an architecture-only internal bundle must leave the
-disk, firmware and Windows startup settings untouched. To inspect the
+disk, firmware and Windows startup settings untouched. On a ThinkPad T14s
+21N1 without a detected panel, the check should explain the LCD and OLED
+choice without asking you to edit the scan. Scan the code and confirm
+that the Snapdragon guide opens without selecting a disk. To inspect the
 compact check screen in both themes, run
 `t test imager-journey-screenshots --input screens=check`.
 

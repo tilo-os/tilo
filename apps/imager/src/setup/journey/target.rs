@@ -21,8 +21,36 @@ use crate::release::{T14S_LCD, T14S_OLED, XPS_9345, YOGA_7X};
 use crate::setup::strings::{t, t_args};
 use crate::setup::support_report_view::model_label;
 
-const PANEL_NEEDED: &str = "installer-preview-target-thinkpad-panel";
+pub(super) const DEDICATED_MEDIA: &str = "installer-preview-target-dedicated-media";
+pub(super) const CHECK_PANEL: &str = "installer-preview-check-thinkpad-panel";
+pub(super) const PANEL_NEEDED: &str = "installer-preview-target-thinkpad-panel";
 const NO_IMAGE: &str = "installer-preview-target-payload-missing";
+
+// Only a public family link crosses devices. Never encode firmware
+// strings or treat a development disk as a verified install target.
+pub(super) fn model_guide(reason: &str) -> Option<Column> {
+    let family = match reason {
+        "installer-preview-target-apple-silicon" => "os-mac",
+        "installer-preview-target-sd-board" => "os-sbc",
+        "installer-preview-target-snapdragon" | NO_IMAGE | DEDICATED_MEDIA | CHECK_PANEL => {
+            "os-snapdragon"
+        }
+        _ => return None,
+    };
+    let url = format!("https://tilo.so/docs/install/?mode=os&family={family}");
+    let code = QrWidget::new(url.as_bytes())
+        .with_id("installer.target.guide-code")
+        .with_width_at_most(156)
+        .with_alt(url);
+    Some(
+        layout::stack()
+            .with_rhythm(Rhythm::Sibling)
+            .push(Box::new(Text::new(&t(
+                "installer-preview-target-guide-hint",
+            ))))
+            .push(Box::new(code)),
+    )
+}
 
 const FIELD_IDS: [(&str, &str); 5] = [
     ("manufacturer", "installer.target.manufacturer"),
@@ -638,31 +666,6 @@ impl Target {
         t("installer-preview-target-report-heading")
     }
 
-    // Only a public family link crosses devices. Never encode firmware
-    // strings or treat a development disk as a verified install target.
-    fn model_guide(&self, reason: &str) -> Option<Column> {
-        self.report()?;
-        let family = match reason {
-            "installer-preview-target-apple-silicon" => "os-mac",
-            "installer-preview-target-sd-board" => "os-sbc",
-            "installer-preview-target-snapdragon" | NO_IMAGE => "os-snapdragon",
-            _ => return None,
-        };
-        let url = format!("https://tilo.so/docs/install/?mode=os&family={family}");
-        let code = QrWidget::new(url.as_bytes())
-            .with_id("installer.target.guide-code")
-            .with_width_at_most(156)
-            .with_alt(url);
-        Some(
-            layout::stack()
-                .with_rhythm(Rhythm::Sibling)
-                .push(Box::new(Text::new(&t(
-                    "installer-preview-target-guide-hint",
-                ))))
-                .push(Box::new(code)),
-        )
-    }
-
     pub(super) fn page(&self, commands: &Commands) -> Column {
         let mut body = layout::stack().with_rhythm(Rhythm::Sibling);
         let media = self.media_destination();
@@ -672,7 +675,9 @@ impl Target {
                     .with_id("installer.target.media-unavailable")
                     .with_live(tilo_ui_base::a11y::Politeness::Polite),
             ));
-            if let Some(guide) = self.model_guide(reason) {
+            if self.report().is_some()
+                && let Some(guide) = model_guide(reason)
+            {
                 body = body.push(Box::new(guide));
             }
         }

@@ -166,19 +166,25 @@ pub(crate) fn sections(report: &HardwareReport, placement: Placement) -> Vec<Box
 pub(crate) fn review_sections(
     report: &HardwareReport,
     state: &ui::widget::DisclosureState,
+    placement: Placement,
 ) -> Vec<Box<dyn Widget>> {
-    let placement = Placement::LiveMedium;
     let mut sections = findings(report, placement);
     let mut details = layout::stack().push(Box::new(identity_section(report, placement)));
     for section in inventory(report) {
         details = details.push(section);
     }
-    let mut row =
-        ui::widget::DisclosureRow::new(t("installer-hardware-this-computer"), Box::new(details))
-            .icon(Icon::Monitor)
-            .with_id("installer.review.hardware")
-            .with_state(state);
-    if let Some(model) = model_label(report) {
+    let title = if placement == Placement::ThisComputer {
+        t("installer-preview-target-report-heading")
+    } else {
+        t("installer-hardware-this-computer")
+    };
+    let mut row = ui::widget::DisclosureRow::new(title, Box::new(details))
+        .icon(Icon::Monitor)
+        .with_id("installer.review.hardware")
+        .with_state(state);
+    if placement == Placement::LiveMedium
+        && let Some(model) = model_label(report)
+    {
         row = row.secondary(model);
     }
     sections.push(Box::new(row));
@@ -210,6 +216,7 @@ fn identity_section(report: &HardwareReport, placement: Placement) -> Section {
             model_name(report).unwrap_or_else(|| t("installer-hardware-unknown-model")),
         )
         .icon(Icon::Monitor)
+        .two_line_title()
         .secondary(source_label(report.identity.source, placement))
         .two_line_secondary(),
     )];
@@ -267,7 +274,7 @@ fn identity_section(report: &HardwareReport, placement: Placement) -> Section {
     )
 }
 
-fn model_name(report: &HardwareReport) -> Option<String> {
+pub(super) fn model_name(report: &HardwareReport) -> Option<String> {
     let identity = &report.identity;
     let parts = [identity.manufacturer.as_deref(), identity.model.as_deref()]
         .into_iter()

@@ -331,7 +331,8 @@ installer-preview-target-incomplete = Name a specific model or import a report f
 installer-preview-target-incomplete-detail = A manufacturer and model, plus a variant, board or SKU, are needed, or a report from the other computer.
 
 installer-preview-target-blocking = A component needed for the desktop is unsupported on that computer. Resolve it there, import a new report, or name the model and continue without checked hardware.
-installer-preview-target-dedicated-media = This computer needs a model-specific image. Direct installation is unavailable for this model.
+installer-preview-target-dedicated-media = Direct installation isn’t available. Check the guide for a USB image for this model.
+installer-preview-check-thinkpad-panel = Check whether your ThinkPad T14s (21N1) has an LCD or OLED screen. Each needs a different USB image.
 installer-preview-target-sd-board = Guided installation is unavailable for this board. Check the guide for a test image matching the board revision.
 installer-preview-target-snapdragon-architecture = This Snapdragon laptop needs ARM64. Select ARM64 or import a hardware report from the laptop.
 installer-preview-target-thinkpad-panel = The ThinkPad T14s (21N1) needs different boot files depending on the screen type. Check which screen is installed, then enter “lcd” or “oled” in the “Variant or board version” field.

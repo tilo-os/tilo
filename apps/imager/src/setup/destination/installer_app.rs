@@ -2894,6 +2894,7 @@ impl InstallerApp {
             Some(report) => children.extend(crate::setup::support_report_view::review_sections(
                 report,
                 &self.hardware_details,
+                crate::setup::support_report_view::Placement::LiveMedium,
             )),
             None => children.push(crate::setup::support_report_view::unavailable()),
         }

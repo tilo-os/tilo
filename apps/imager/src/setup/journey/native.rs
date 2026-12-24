@@ -64,6 +64,7 @@ pub(super) struct NativeSetup {
     pub(super) notice: Option<String>,
     check_facts: Option<HostFacts>,
     pub(super) support_report: Option<SupportReport>,
+    pub(super) hardware_details: ui::widget::DisclosureState,
     pub(super) desktop_flow: DesktopFlow,
     pub(super) internal_download_flow: Option<InternalDownloadFlow>,
     pub(super) internal_download_error: Option<String>,
@@ -122,6 +123,7 @@ impl NativeSetup {
             notice: None,
             check_facts: None,
             support_report: None,
+            hardware_details: ui::widget::DisclosureState::new(),
             desktop_flow: fixture_desktop_flow(platform.desktop_session),
             internal_download_flow,
             internal_download_error,
@@ -687,14 +689,15 @@ impl NativeSetup {
 
     // Internal releases are architecture-only. Even an available dedicated
     // USB image cannot make that generic payload boot on a board.
-    fn internal_media_blocker(&self) -> Option<&'static str> {
+    pub(super) fn internal_media_blocker(&self) -> Option<&'static str> {
         let report = self.support_report.as_ref()?;
         match super::target::report_profile(report) {
             Ok("generic") if report.blocks_install() => {
                 Some("imager-desktop-unsupported-component")
             }
             Ok("generic") => None,
-            Ok(_) => Some("installer-preview-target-dedicated-media"),
+            Ok(_) => Some(super::target::DEDICATED_MEDIA),
+            Err(super::target::PANEL_NEEDED) => Some(super::target::CHECK_PANEL),
             Err(reason) => Some(reason),
         }
     }

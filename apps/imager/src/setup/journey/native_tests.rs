@@ -905,6 +905,7 @@ tilo_test_env::scenario! {
         let surface = ("Microsoft Corporation", "Surface Pro 11 (LCD)", "LCD");
         let dedicated = "installer-preview-target-dedicated-media";
         for ((vendor, model, variant), reason, blockers, theme, name) in [
+            (("Lenovo", "21N1", "Snapdragon X Elite"), "installer-preview-check-thinkpad-panel", vec![], Theme::dark(), "check-panel"),
             (surface, "installer-preview-target-snapdragon", vec![], Theme::light(), "surface-lcd"),
             (dell, dedicated, vec![], Theme::light(), "check-light"),
             (dell, dedicated, vec![Blocker::SecureBootOn, Blocker::Hibernation], Theme::dark(), "check-dark"),
@@ -937,6 +938,7 @@ tilo_test_env::scenario! {
             app.harness().set_theme(theme.with_reduce_motion(true));
             app.settle();
             super::super::visual_review_tests::evidence(app.harness(), name);
+            super::super::harness::assert_model_guide(app.harness().root_widget_mut(), "os-snapdragon");
 
             assert!(internal_effect(&mut app, &InstallerPreviewEffect::InternalFirmwareSettings).is_err());
             assert!(internal_effect(&mut app, &InstallerPreviewEffect::InternalDisableFastStartup).is_err());

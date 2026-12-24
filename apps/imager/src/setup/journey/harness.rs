@@ -218,6 +218,22 @@ pub(super) fn paint_app(
     }
 }
 
+/// Check the whole code is scannable and only contains a public guide link.
+pub(super) fn assert_model_guide(root: &mut dyn Widget, family: &str) {
+    let (viewport, _) = body_scroll_geometry(root).unwrap();
+    let code = tilo_ui_base::widget::find_test_id_mut(root, "installer.target.guide-code")
+        .and_then(|w| w.as_any_mut())
+        .and_then(|w| w.downcast_mut::<ui::widget::QrWidget>())
+        .expect("a guide for the detected hardware");
+    let link = format!("https://tilo.so/docs/install/?mode=os&family={family}");
+    assert!(code.carries(link.as_bytes()));
+    let rect = code.get_rect();
+    assert!(
+        viewport.contains_rect(rect),
+        "guide {rect:?} outside {viewport:?}"
+    );
+}
+
 /// The scroll view holding the page's body: its visible rectangle and whether its content overflows.
 pub(super) fn body_scroll_geometry(root: &mut dyn Widget) -> Option<(vello::kurbo::Rect, bool)> {
     if let Some(scroll) = root

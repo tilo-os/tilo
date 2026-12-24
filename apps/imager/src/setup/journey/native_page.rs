@@ -57,13 +57,30 @@ impl InstallerPreview {
 impl NativeSetup {
     pub(super) fn body(&self, commands: &Commands) -> Column {
         if self.handoff == Handoff::Check {
+            let guide = self.internal_media_blocker().and_then(target::model_guide);
+            let heading = guide
+                .as_ref()
+                .and(self.support_report.as_ref())
+                .and_then(support_report_view::model_name)
+                .unwrap_or_else(|| t("imager-setup-check-title"));
             let mut body = layout::stack()
                 .push(Box::new(
-                    Text::new(&t("imager-setup-check-title")).with_role(TextRole::LargeTitle),
+                    Text::new(&heading).with_role(TextRole::LargeTitle),
                 ))
                 .push(Box::new(
                     Text::new(&self.internal_readiness_text()).with_live(Politeness::Polite),
                 ));
+            if let (Some(guide), Some(report)) = (guide, &self.support_report) {
+                body = body.push(Box::new(guide));
+                for section in support_report_view::review_sections(
+                    report,
+                    &self.hardware_details,
+                    Placement::ThisComputer,
+                ) {
+                    body = body.push(section);
+                }
+                return body;
+            }
             if self.internal_install.can_prepare_host()
                 && !self.internal_install.blockers().is_empty()
             {
@@ -160,7 +177,12 @@ impl NativeSetup {
         };
         match self.handoff {
             Handoff::Check if !self.check_ready() => nav.push(Box::new(
-                self.recheck_button(commands).role(ButtonRole::Primary),
+                self.recheck_button(commands)
+                    .role(if self.internal_media_blocker().is_some() {
+                        ButtonRole::Secondary
+                    } else {
+                        ButtonRole::Primary
+                    }),
             )),
             Handoff::Check => nav.push(primary(
                 "setup.check.continue",
