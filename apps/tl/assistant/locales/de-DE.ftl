@@ -122,17 +122,19 @@ d-fvxwz3bz = Anweisungen aktualisieren
 d-s47uejnf = Frage zur Einrichtung
     .w-show-me-how-to-back-up = Zeig mir, wie ich meine Identität sichere, prüfe, wer importierte Dateien sehen kann, Konten verbinde und ein weiteres Gerät hinzufüge. Lass Dateien und Einstellungen unverändert.
 
-d-k3y3wvcj = Fenster
-    .w-help-me-set-up-tilo = Hilf mir, Tilo einzurichten
-    .w-couldn-t-load-models = Modelle konnten nicht geladen werden
-    .w-models-api-keys = Modelle und API-Schlüssel
-    .w-assistant = Assistent
+d-wesumyeb = Einrichtungshilfen
     .w-set-up-your-workspace = Arbeitsbereich einrichten
     .w-close-guide = Anleitung schließen
     .w-devices-and-backup = Geräte und Sicherung
     .w-people-and-access = Personen und Zugriff
     .w-bring-files-over = Dateien übernehmen
     .w-connect-accounts = Konten verbinden
+
+d-k3y3wvcj = Fenster
+    .w-help-me-set-up-tilo = Hilf mir, Tilo einzurichten
+    .w-couldn-t-load-models = Modelle konnten nicht geladen werden
+    .w-models-api-keys = Modelle und API-Schlüssel
+    .w-assistant = Assistent
     .w-what-would-you-like-to-do = Was möchtest du tun?
     .w-ask-anything = Stell eine Frage
     .w-models-keys = Modelle und Schlüssel

@@ -458,6 +458,7 @@ view window(a: Assistant) {
                     ag,
                     who,
                     main_draft,
+                    guide,
                     place,
                     selected_skill,
                     renaming_thread,
@@ -550,6 +551,7 @@ view workspace_view(
     ag: workspace.Agent,
     who: Actor,
     main_draft: State<RichText>,
+    guide: State<Bool>,
     place: State<Text>,
     selected_skill: State<Option<chat.Skill>>,
     renaming_thread: State<Option<chat.Thread>>,
@@ -1121,6 +1123,7 @@ view workspace_view(
                         live_jobs,
                         place,
                         main_draft,
+                        guide,
                         renaming_thread,
                         rename_draft,
                         false,
@@ -1136,6 +1139,7 @@ view workspace_view(
                     live_jobs,
                     place,
                     main_draft,
+                    guide,
                     renaming_thread,
                     rename_draft,
                     false,
@@ -1150,6 +1154,7 @@ view workspace_view(
                     live_jobs,
                     place,
                     main_draft,
+                    guide,
                     renaming_thread,
                     rename_draft,
                     true,
@@ -1164,6 +1169,7 @@ view workspace_view(
                     live_jobs,
                     place,
                     main_draft,
+                    guide,
                     renaming_thread,
                     rename_draft,
                     false,
@@ -2155,12 +2161,34 @@ fn setup_question() -> Text {
 
 /// Fill the same editable question before and after connecting a model.
 /// Sending it or assigning it as a workspace task is a separate decision.
-view setup_starter(draft: State<RichText>, reveal: Option<Action> = .none) {
+view setup_starter(draft: State<RichText>, guide: State<Bool>) {
     if draft.is_empty() {
         ui.Button("Help me set up Tilo", icon: .list_checks, role: .plain) {
-            on press: {
-                let fill: Action = set(draft, RichText(setup_question()))
-                if let show = reveal { show.then(fill) } else { fill }
+            on press: set(guide, true).then(set(draft, RichText(setup_question())))
+        }
+    }
+}
+
+view setup_tools(close: Action) {
+    stack(gap: .related) {
+        row(align: .center, gap: .related) {
+            ui.Text("Set up your workspace", role: .title, fill: 1.0)
+            ui.Button("Close guide", icon: .x, icon_only: true, role: .plain) {
+                on press: close
+            }
+        }
+        stack(gap: .none) {
+            ui.ListRow("Devices and backup", icon: .monitor_smartphone, mark: .arrow_up_right) {
+                on activate: session.open_settings(link: "settings://devices_sync")
+            }
+            ui.ListRow("People and access", icon: .users, mark: .arrow_up_right) {
+                on activate: session.open_settings(link: "settings://workspace")
+            }
+            ui.ListRow("Bring files over", icon: .hard_drive, mark: .arrow_up_right) {
+                on activate: session.open_app(app: "so.tilo.migrate")
+            }
+            ui.ListRow("Connect accounts", icon: .mail, mark: .arrow_up_right) {
+                on activate: session.open_settings(link: "settings://accounts")
             }
         }
     }
@@ -2182,34 +2210,7 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders, guid
             stack(gap: .group, padding: .related, align: .center, fill) {
                 stack(gap: .group, align: .stretch, max: 1rem * (space.width - 4.0).min(40.0)) {
                     if guide {
-                        row(align: .center, gap: .related) {
-                            ui.Text("Set up your workspace", role: .title, fill: 1.0)
-                            ui.Button("Close guide", icon: .x, icon_only: true, role: .plain) {
-                                on press: set(guide, false).then(set(dismissed, true))
-                            }
-                        }
-                        stack(gap: .none) {
-                            ui.ListRow(
-                                "Devices and backup",
-                                icon: .monitor_smartphone,
-                                mark: .arrow_up_right,
-                            ) {
-                                on activate: session.open_settings(link: "settings://devices_sync")
-                            }
-                            ui.ListRow("People and access", icon: .users, mark: .arrow_up_right) {
-                                on activate: session.open_settings(link: "settings://workspace")
-                            }
-                            ui.ListRow(
-                                "Bring files over",
-                                icon: .hard_drive,
-                                mark: .arrow_up_right,
-                            ) {
-                                on activate: session.open_app(app: "so.tilo.migrate")
-                            }
-                            ui.ListRow("Connect accounts", icon: .mail, mark: .arrow_up_right) {
-                                on activate: session.open_settings(link: "settings://accounts")
-                            }
-                        }
+                        setup_tools(set(guide, false).then(set(dismissed, true)))
                     } else {
                         // Use the same heading with the picker open or closed so
                         // the draft stays in place. Short panes omit the artwork.
@@ -2257,7 +2258,7 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders, guid
                     // Keep the first line under the caret as typing clears the suggestion.
                     if not guide {
                         row(height: 48dp, align: .center, distribute: .center) {
-                            setup_starter(draft, reveal: .some(set(guide, true)))
+                            setup_starter(draft, guide)
                         }
                     }
                     if trouble != "" {
@@ -2287,6 +2288,7 @@ view conversation(
     live_jobs: List<workspace.Agent>,
     place: State<Text>,
     typed: State<RichText>,
+    guide: State<Bool>,
     renaming_thread: State<Option<chat.Thread>>,
     rename_draft: State<Text>,
     archived_view: Bool = false,
@@ -2316,7 +2318,8 @@ view conversation(
         and not archived_view
         and ag.state != .paused
         and renaming_thread == .none
-    ui.Docked(centre: opening) {
+    let guiding = said.is_empty() and thread == .none and guide
+    ui.Docked(centre: opening and not guiding) {
         foot: {
             if archived_view {
                 if let t = thread {
@@ -2402,7 +2405,16 @@ view conversation(
                     ui.Rule()
                 }
             }
-            if said.is_empty() {
+            if guiding {
+                ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
+                    stack(padding: .related, align: .center, fill) {
+                        stack(max: 1rem * (space.width - 2.0).min(28.0)) {
+                            setup_tools(set(guide, false))
+                            setup_starter(typed, guide)
+                        }
+                    }
+                }
+            } else if said.is_empty() {
                 welcome(
                     a,
                     who,
@@ -2410,6 +2422,7 @@ view conversation(
                     live_jobs,
                     place,
                     typed,
+                    guide,
                     not archived_view and ag.state != .paused,
                     set(pending_timed_out, "").then(set(pending_scope, scope)),
                 )
@@ -3346,6 +3359,7 @@ view welcome(
     live_jobs: List<workspace.Agent>,
     place: State<Text>,
     typed: State<RichText>,
+    guide: State<Bool>,
     can_send: Bool,
     sent: Action,
 ) {
@@ -3396,7 +3410,7 @@ view welcome(
                 }
             }
             if can_send {
-                ideas(a, thread, sent, typed, decisions.is_empty() and reviews.is_empty())
+                ideas(a, thread, sent, typed, guide, decisions.is_empty() and reviews.is_empty())
             }
         }
     }
@@ -3427,6 +3441,7 @@ view ideas(
     thread: Option<chat.Thread>,
     sent: Action,
     typed: State<RichText>,
+    guide: State<Bool>,
     idle: Bool,
 ) {
     let brief = if let summary = history.history.summary {
@@ -3435,7 +3450,7 @@ view ideas(
     let skill = chat.conversations.skills.find(s -> s.name.trim() != "")
     // Keep the editable setup prompt separate from one-click sends.
     if idle and thread == .none and brief == .none and skill == .none {
-        setup_starter(typed)
+        setup_starter(typed, guide)
     }
     if let b = brief {
         suggestion(a, thread, std.say("Catch me up on {b.title}"), .recent, sent)
