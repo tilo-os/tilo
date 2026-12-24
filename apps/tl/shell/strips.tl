@@ -2291,6 +2291,23 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
                 }
             }
         }
+        for screen in device.windows.other_screens {
+            ui.MenuItem(
+                screen.label,
+                group: "Move to display",
+                disabled: screen.reason != .none,
+                description: screen.reason,
+            ) {
+                on choose: session.move_tab(
+                    keep: false,
+                    tab: w.key,
+                    device: screen.device,
+                    display: screen.output,
+                    strip: .none,
+                    workspace: .none,
+                )
+            }
+        }
         for r in layout.rows.filter(r -> r.workspace == w.workspace_key and r.key != row_of(w)) {
             ui.MenuItem("Move to {r.name}") {
                 on choose: session.move(the_place(w.key), row: the_row(r.key))

@@ -10,8 +10,21 @@ use tilo_session_core::desktop::state::DesktopHandle;
 
 pub use tilo_device_surfaces::windows::{
     Author, Bar, BarAction, BarNotice, BarReaction, BarReactions, BarView, BarViews, Ended, Find,
-    Window, WindowDisplay, WindowFace, Windows,
+    RemoteDisplay, Window, WindowDisplay, WindowFace, Windows,
 };
+
+/// A caller listing windows does not generally get the person's device keys.
+pub(crate) fn other_screens(handle: &DesktopHandle, app: &str) -> Vec<RemoteDisplay> {
+    if app != tilo_session_core::shell::SHELL_APP {
+        return Vec::new();
+    }
+    handle.screen_choices(|screen, row| RemoteDisplay {
+        device: screen.device.clone(),
+        output: screen.output.clone(),
+        label: row.label,
+        reason: row.reason,
+    })
+}
 
 /// What a window with no title is called.
 fn untitled() -> String {
@@ -718,6 +731,30 @@ fn opens_tabs(handle: &DesktopHandle, tab: &Tab, elsewhere: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_screens_follow_reachability_only_for_the_shell() {
+        use tilo_session_core::desktop::state::window_menu::OtherScreen;
+        use tilo_session_core::shell::SHELL_APP;
+
+        let handle = DesktopHandle::new(layout_of(vec![]), 5);
+        let mut screen = OtherScreen {
+            device: "ab".repeat(32),
+            device_name: "Phone".into(),
+            output: "internal".into(),
+            name: "Display".into(),
+            online: false,
+        };
+        handle.set_other_screens(vec![screen.clone()]);
+        assert!(other_screens(&handle, "").is_empty());
+        assert!(other_screens(&handle, "so.tilo.notes").is_empty());
+        assert!(other_screens(&handle, SHELL_APP)[0].reason.is_some());
+        let offline = handle.other_screens_revision();
+        screen.online = true;
+        handle.set_other_screens(vec![screen]);
+        assert_ne!(handle.other_screens_revision(), offline);
+        assert!(other_screens(&handle, SHELL_APP)[0].reason.is_none());
+    }
 
     /// A layout of one workspace holding `tiles` as one place each, in one strip.
     fn layout_of(tiles: Vec<TileContent>) -> Layout {

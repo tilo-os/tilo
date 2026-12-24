@@ -820,7 +820,12 @@ impl DeviceLists {
             ),
             // A window's shape is the compositor's too: a resize changes the place a view
             // picturing it takes, without the tree moving.
-            (self.handle.window_sizes_revision(), 0, 0, false),
+            (
+                self.handle.window_sizes_revision(),
+                self.handle.other_screens_revision(),
+                0,
+                false,
+            ),
             (
                 self.tray.as_ref().map_or(0, |tray| tray.revision()),
                 // Each item's badge is its app's unread count: an arrival or a change of the
@@ -863,6 +868,7 @@ impl DeviceLists {
                     .handle
                     .read(|tree| self.windows_reaching(tree, tilo_clock::now())),
                 displays: self.handle.read(crate::windows::displays),
+                other_screens: crate::windows::other_screens(&self.handle, app),
             })),
             TRAY_RESOURCE => Some(reading(&Tray {
                 items: self.tray_items(),

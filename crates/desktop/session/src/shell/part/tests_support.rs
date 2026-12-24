@@ -113,7 +113,9 @@ pub(super) fn publish_notices(link: &SessionLink, notices: &serde_json::Value) {
 /// `given` as rows of `T`, each with every field the device writes: what a row leaves out reads
 /// as `T`'s default does, so a field the device adds reaches every fixture. A field `T` has no
 /// longer fails here, where the fixture names it, rather than as a view that cannot be shown.
-fn rows<T: Default + serde::Serialize>(given: &serde_json::Value) -> Vec<serde_json::Value> {
+pub(super) fn rows<T: Default + serde::Serialize>(
+    given: &serde_json::Value,
+) -> Vec<serde_json::Value> {
     let serde_json::Value::Object(nothing) =
         serde_json::to_value(T::default()).expect("a row writes as JSON")
     else {
