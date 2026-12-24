@@ -322,7 +322,7 @@ html, body {
    next drag event. Keep the draft readable across both composer layouts. */
 .w-docked:has(> .w-docked-foot[data-file-drop]) {
   position: relative;
-  &::after {
+  &::before {
     content: "";
     pointer-events: none;
     position: absolute;
@@ -2252,8 +2252,17 @@ html, body {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
 }
-/* One immediate action should only respond within its visible outline.
-   Keep the space on either side clear of the send target. */
+/* The composer stays under the caret as its starters fade away. Keep
+   the space reserved so clearing a draft brings them back in place. */
+.w-docked[data-centre] > .w-docked-content .w-empty.inline + .w-col > .w-btn.plain[data-fill]:disabled {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade, 120ms) ease, visibility 0s var(--tilo-fade, 120ms);
+  }
+}
+/* Only the visible outline of a lone starter accepts a press. */
 .w-nav-main .w-docked-content:has(+ .w-docked-foot textarea.w-rich-input)
   .w-empty.inline + .w-col > .w-btn.plain[data-fill]:only-child {
   width: fit-content;

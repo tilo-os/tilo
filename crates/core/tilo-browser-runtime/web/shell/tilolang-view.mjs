@@ -8457,6 +8457,12 @@ export function mountTilolangApp({
       const reply = control.matches('.w-msg [data-icon="reply"]');
       const dismiss = control.matches('.w-docked-foot .w-quote [data-ev="dismiss"]');
       const dock = (reply || dismiss) && control.closest('.w-docked');
+      // A starter edits the first question. Keep the gesture local to its
+      // own composer and leave navigation and incoming draft changes alone.
+      const starter = control.matches('.w-empty.inline + .w-col > button.plain[data-fill]')
+        && control.closest('.w-docked[data-centre]');
+      const draft = starter && starter.querySelector(':scope > .w-docked-foot textarea.w-rich-input[data-submit]:read-write');
+      const inserting = draft && !draft.value;
       if (cmd.event === 'choose' && control.closest('.w-toolbar .w-menu-popup') && paragraphSelection) {
         const {control:editor, origin} = paragraphSelection;
         if (sameSession(paragraphSelection) && surface.contains(editor) && editor.dataset.k === origin.key
@@ -8467,6 +8473,10 @@ export function mountTilolangApp({
         }
       }
       const result = sendWebCmd(cmd, {submitted, gesture:control});
+      if (result?.ok && inserting && draft.isConnected && draft.value) {
+        draft.focus({preventScroll:true});
+        draft.setSelectionRange(draft.value.length, draft.value.length);
+      }
       if (result?.ok && dock?.isConnected) {
         const foot = dock.querySelector(':scope > .w-docked-foot');
         if (foot && !!foot.querySelector('.w-quote') === reply) {

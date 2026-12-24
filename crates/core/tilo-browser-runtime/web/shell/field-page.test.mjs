@@ -13462,7 +13462,44 @@ test('Assistant uses the full draft width and keeps Send beside the tools throug
   })()`);
 });
 
-test('a lone Assistant send target stays close to its label below the draft as the keyboard opens', async t => {
+test('choosing a starter leaves the caret after the editable question without moving the draft', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    const page = value => JSON.stringify({ok:true,handle:1,pressed:[],body:
+      '<main class="w-nav-main" style="height:640px;width:360px"><div class="w-docked" data-centre>' +
+      '<div class="w-docked-content"><div class="w-col"><div class="w-col">' +
+      '<div class="w-empty inline introduction">Welcome</div><div class="w-col">' +
+      '<button class="w-btn large plain" data-fill data-a="fire" data-ev="press" data-k="start" ' +
+      (value ? 'disabled' : '') + '>Catch up</button></div></div></div></div>' +
+      '<div class="w-docked-foot"><textarea class="w-input w-rich-input" data-a="edit" data-submit data-k="draft">' +
+      value + '</textarea></div></div></main>'});
+    export function web_open_app() { return page(''); }
+    export function web_act(_, raw) {
+      return JSON.parse(raw).key === 'start' ? page('Catch me up') : '{"ok":true}';
+    }
+    export function web_close_app() {}
+  `);
+  const state = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant',appId:'so.tilo.assistant',onReady}));
+    const field = document.querySelector('textarea');
+    const button = document.querySelector('button[data-k=start]');
+    const settle = () => document.getAnimations().forEach(a => a.finish());
+    settle();
+    const top = field.getBoundingClientRect().top;
+    button.focus();
+    button.click();
+    settle();
+    return [field.value, field.selectionStart, field.selectionEnd, field === document.activeElement,
+      Math.abs(field.getBoundingClientRect().top - top) < 1, getComputedStyle(button).visibility];
+  })()`);
+  assert.deepEqual(state, ['Catch me up',11,11,true,true,'hidden']);
+});
+
+test('a lone Assistant starter stays close to its label below the draft as the keyboard opens', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:840, height:720, deviceScaleFactor:1, mobile:false});
   await tab.evaluate(`(async () => {
@@ -13475,7 +13512,7 @@ test('a lone Assistant send target stays close to its label below the draft as t
       '<div class="w-empty inline introduction"><div class="w-empty-icon"></div>' +
       '<div class="w-empty-title">What can I do for you?</div></div><div class="w-col">' +
       '<button class="w-btn large plain" data-fill><svg class="tilo-glyph"></svg>' +
-      '<span>Send “Use the Release Notes skill”</span></button></div></div></div></div>' +
+      '<span>Use the Release Notes skill</span></button></div></div></div></div>' +
       '<div class="w-docked-foot"><textarea class="w-input w-rich-input" rows="1" data-submit>Draft</textarea>' +
       '<div class="w-row"><button class="w-btn">Model</button></div></div></div></main>');
     const pane = app.surface.querySelector('main'), button = pane.querySelector('[data-fill]');
@@ -13497,7 +13534,7 @@ test('a lone Assistant send target stays close to its label below the draft as t
         }
         if (width === 800 && (r.width > rect(button.querySelector('span')).width + 80 ||
             button.contains(document.elementFromPoint(box.right-80,r.top+20)))) {
-          throw Error('Blank space beside the prompt can send a message');
+          throw Error('Blank space beside the prompt accepts a press');
         }
         if (previous?.height === height+1 && Math.abs(draft.top-previous.top) > 3) {
           throw Error('Draft jumped at '+[width,height]);

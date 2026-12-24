@@ -274,7 +274,7 @@ fn setup_opens_an_unsent_draft_even_when_a_skill_replaces_the_starter() {
     let chat = ada.host.root_of(CHAT_APP).unwrap();
     let before = ada.read(&chat, "channels");
     let mut open = window(&ada);
-    let suggestion = "Send “Use the Planning skill”";
+    let suggestion = "Use the Planning skill";
     assert_shows(&mut open, suggestion);
     let place = SETUP_HELP.strip_prefix("show-").unwrap();
     assert!(open.show_place(place).unwrap());
@@ -653,7 +653,7 @@ fn select(view: &mut ViewInstance, label: &str) {
 }
 
 #[test]
-fn a_workspace_skill_starts_the_selected_chat_and_tracks_the_reply() {
+fn a_workspace_skill_prepares_an_editable_question_in_the_selected_chat() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     models(&ada, true);
     agents(&ada, true);
@@ -667,11 +667,21 @@ fn a_workspace_skill_starts_the_selected_chat_and_tracks_the_reply() {
     );
     let mut open = window(&ada);
     let prompt = "Use the Release Notes skill";
-    let send = format!("Send “{prompt}”");
-    assert_shows(&mut open, &send);
+    let start = button_in(&mut open, prompt);
+    open.fire(&start, "press").unwrap();
+    open.poll_patches().unwrap();
+    let main = key_of(&open, "ui.RichInput");
+    assert_eq!(
+        open.bound_value(&main),
+        Some(Value::Rich(RichValue::from_text(prompt)))
+    );
+    let original = "Keep my main draft";
+    open.edit(&main, &Value::Rich(RichValue::from_text(original)))
+        .unwrap();
+    open.poll_patches().unwrap();
     assert!(!shown(&mut open).iter().any(|s| s == "Help me set up Tilo"));
     select(&mut open, "New chat");
-    let start = button_in(&mut open, &send);
+    let start = button_in(&mut open, prompt);
     assert!(
         !shown(&mut open)
             .iter()
@@ -683,13 +693,31 @@ fn a_workspace_skill_starts_the_selected_chat_and_tracks_the_reply() {
         panic!("the assistant has a thread list");
     };
     let thread = target(threads.first().unwrap());
-    assert_eq!(ada.read(&thread, "name"), Value::text(prompt));
+    assert!(matches!(ada.read(&thread, "messages"), Value::List(messages) if messages.is_empty()));
+    let input = key_of(&open, "ui.RichInput");
+    assert_eq!(
+        open.bound_value(&input),
+        Some(Value::Rich(RichValue::from_text(prompt)))
+    );
+    let edited = "Use the Release Notes skill for June";
+    open.edit(&input, &Value::Rich(RichValue::from_text(edited)))
+        .unwrap();
+    open.poll_patches().unwrap();
+    open.fire(&input, "submit").unwrap();
+    open.poll_patches().unwrap();
+    assert_eq!(ada.read(&thread, "name"), Value::text(edited));
     assert!(matches!(ada.read(&thread, "messages"), Value::List(messages) if messages.len() == 1));
     assert_shows(&mut open, "Waiting for a reply");
     assert!(
         !shown(&mut open)
             .iter()
             .any(|text| text.starts_with("Thinking"))
+    );
+    select(&mut open, "Main chat");
+    let main = key_of(&open, "ui.RichInput");
+    assert_eq!(
+        open.bound_value(&main),
+        Some(Value::Rich(RichValue::from_text(original)))
     );
 }
 

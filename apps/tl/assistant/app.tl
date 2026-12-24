@@ -2420,7 +2420,6 @@ view conversation(
                 }
             } else if said.is_empty() {
                 welcome(
-                    a,
                     who,
                     thread,
                     live_jobs,
@@ -2428,7 +2427,6 @@ view conversation(
                     typed,
                     guide,
                     not archived_view and ag.state != .paused,
-                    set(pending_timed_out, "").then(set(pending_scope, scope)),
                 )
             } else {
                 transcript(
@@ -3346,9 +3344,8 @@ view working_hint(
     }
 }
 
-/// Review requests open the work directly. Only the conversation starters send a message.
+/// Reviews open the work directly. Starters prepare an editable first message.
 view welcome(
-    a: Assistant,
     who: Actor,
     thread: Option<chat.Thread>,
     live_jobs: List<workspace.Agent>,
@@ -3356,7 +3353,6 @@ view welcome(
     typed: State<RichText>,
     guide: State<Bool>,
     can_send: Bool,
-    sent: Action,
 ) {
     let roomy = space.height >= 30.0
     stack(gap: .related, align: .center, fill) {
@@ -3405,7 +3401,7 @@ view welcome(
                 }
             }
             if can_send {
-                ideas(a, thread, sent, typed, guide, decisions.is_empty() and reviews.is_empty())
+                ideas(thread, typed, guide, decisions.is_empty() and reviews.is_empty())
             }
         }
     }
@@ -3417,41 +3413,45 @@ enum SuggestionKind {
 }
 
 view suggestion(
-    a: Assistant,
     thread: Option<chat.Thread>,
+    typed: State<RichText>,
     prompt: Text,
     kind: SuggestionKind,
-    sent: Action,
 ) {
-    ui.Button("Send “{prompt}”", icon: kind.icon(), size: .large, role: .plain, fill) {
-        on press: if let t = thread {
-            ask_in_thread(a, t, RichText(prompt)).then(sent)
-        } else { ask(a, RichText(prompt)).then(sent) }
+    // Keep the space under the greeting stable as the person types.
+    let draft = if let t = thread {
+        chat.draft_for(chat.conversations, t, invoker)
+    } else { .none }
+    let empty = if let d = draft { d.body.is_empty() } else { thread == .none and typed.is_empty() }
+    ui.Button(
+        prompt,
+        icon: kind.icon(),
+        size: .large,
+        role: .plain,
+        enabled: empty,
+        description: "Add to draft",
+        fill,
+    ) {
+        on press: if let d = draft {
+            chat.insert_formatting(d, prompt)
+        } else { set(typed, RichText(prompt)) }
     }
 }
 
 /// Offer only work already present in this workspace.
-view ideas(
-    a: Assistant,
-    thread: Option<chat.Thread>,
-    sent: Action,
-    typed: State<RichText>,
-    guide: State<Bool>,
-    idle: Bool,
-) {
+view ideas(thread: Option<chat.Thread>, typed: State<RichText>, guide: State<Bool>, idle: Bool) {
     let brief = if let summary = history.history.summary {
         summary.briefs.find(b -> b.title.trim() != "")
     } else { .none }
     let skill = chat.conversations.skills.find(s -> s.name.trim() != "")
-    // Keep the editable setup prompt separate from one-click sends.
     if idle and thread == .none and brief == .none and skill == .none {
         setup_starter(typed, guide)
     }
     if let b = brief {
-        suggestion(a, thread, std.say("Catch me up on {b.title}"), .recent, sent)
+        suggestion(thread, typed, std.say("Catch me up on {b.title}"), .recent)
     }
     if let s = skill {
-        suggestion(a, thread, std.say("Use the {s.name} skill"), .skill, sent)
+        suggestion(thread, typed, std.say("Use the {s.name} skill"), .skill)
     }
 }
 

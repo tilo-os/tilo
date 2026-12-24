@@ -281,6 +281,7 @@ d-k3y3wvcj = Fenster
     .w-chat-title = Titel des Chats
     .w-what-can-i-do-for-you = Was kann ich für dich tun?
     .w-review = „{ $task }“ prüfen
+    .w-add-to-draft = Zum Entwurf hinzufügen
     .w-use-the-skill-2 = Nutze die Fähigkeit { $name }
     .w-up-next = Als Nächstes
     .w-agents = Agenten
@@ -340,9 +341,6 @@ d-byxs7gw6 = Neuer Chat
     .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
 
 d-byxs7gw6-title = Titel
-
-d-es6ow2lg = Vorschlag
-    .w-send = „{ $prompt }“ senden
 
 d-hvjkch3s = Neuer Chat
 
