@@ -301,12 +301,25 @@ impl Record {
         order.iter().copied().find(|s| !self.is_done(*s))
     }
 
+    pub(in crate::setup) fn removal_started(&self) -> bool {
+        Step::REMOVE.iter().any(|s| self.state(*s).is_some())
+    }
+
+    /// Only the one-time boot choice may still be missing. The helper
+    /// rechecks the recorded images and firmware before setting it.
+    pub(in crate::setup) fn armable_bundle(&self) -> Option<&RecordedBundle> {
+        if self.removal_started()
+            || !matches!(self.resume_point(&Step::STAGE), None | Some(Step::BootNext))
+        {
+            return None;
+        }
+        self.bundle.as_ref()
+    }
+
     pub fn status(&self) -> RecordStatus {
         if Step::REMOVE.iter().all(|s| self.is_done(*s)) {
             RecordStatus::Removed
-        } else if Step::REMOVE.iter().all(|s| self.state(*s).is_none())
-            && Step::STAGE.iter().all(|s| self.is_done(*s))
-        {
+        } else if !self.removal_started() && Step::STAGE.iter().all(|s| self.is_done(*s)) {
             RecordStatus::Staged
         } else {
             RecordStatus::InProgress

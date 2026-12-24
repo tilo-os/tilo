@@ -1546,6 +1546,19 @@ fn journey_a_refused_full_os_install_opens_firmware_settings_disables_fast_start
     assert!(battery.fakes.commands.lock().unwrap().is_empty());
 }
 
+fn recovery_preview(app: &mut TestHost, name: &str) {
+    if std::env::var_os("TILO_UI_SCREENSHOT_DIR").is_none() {
+        return;
+    }
+    use tilo_ui_base::theme::Theme;
+    for (scheme, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
+        app.harness().resize((320, 568)).unwrap();
+        app.harness().set_theme(theme.with_reduce_motion(true));
+        app.settle();
+        super::super::visual_review_tests::evidence(app.harness(), &format!("{name}-{scheme}"));
+    }
+}
+
 #[test]
 fn journey_a_failed_internal_install_retries_the_unfinished_operation_to_a_staged_install() {
     let bytes = internal_bundle::tests::manifest();
@@ -1553,13 +1566,40 @@ fn journey_a_failed_internal_install_retries_the_unfinished_operation_to_a_stage
         crate::setup::staging::probe::Blocker::PendingOperation,
     ]);
     fakes.records = vec![install_flow::tests::record("op-1")];
-    let runtime = queued_runtime(
+    let mut runtime = queued_runtime(
         &fakes,
         vec![
             vec![install_flow::tests::finished(false, Some("boot-next-busy"))],
             vec![install_flow::tests::finished(true, None)],
         ],
     );
+    // The helper finishes writing the installer but cannot choose it for
+    // the next boot. Only a fresh read of its record can reveal that.
+    let launches = Arc::clone(&fakes.launches);
+    runtime.pending_records = Arc::new(move || {
+        use crate::backend::staging::protocol::Step;
+        use crate::setup::staging::record::{RecordedBundle, RecordedComponent};
+        let mut record = install_flow::tests::record("op-1");
+        if !launches.lock().unwrap().is_empty() {
+            let component = RecordedComponent {
+                byte_size: 4096,
+                sha256: "a".repeat(64),
+                filesystem_uuid: None,
+            };
+            record.bundle = Some(RecordedBundle {
+                esp: component.clone(),
+                root: component,
+            });
+            for step in Step::STAGE {
+                if step == Step::BootNext {
+                    record.failed(step, "boot-next-busy");
+                } else {
+                    record.done(step, serde_json::Map::new());
+                }
+            }
+        }
+        vec![record]
+    });
     let mut hosted = mount(setup_fixture_in(
         Handoff::Install,
         release_server(&bytes),
@@ -1573,6 +1613,7 @@ fn journey_a_failed_internal_install_retries_the_unfinished_operation_to_a_stage
     internal_effect(app, &InstallerPreviewEffect::StartInternalDownload).unwrap();
     wait_download(app, &["ready"]);
     assert_eq!(internal_value(app)["pending_operation"], "op-1");
+    assert_eq!(internal_value(app)["availability"]["retry"], false);
     internal_effect(
         app,
         &InstallerPreviewEffect::InstallInternal {
@@ -1581,9 +1622,14 @@ fn journey_a_failed_internal_install_retries_the_unfinished_operation_to_a_stage
     )
     .unwrap();
     wait_run(app, "failed");
+    tilo_test_env::wait_until("the refreshed record to offer a boot retry", || {
+        internal_value(app)["availability"]["retry"] == true
+    });
     let failed = internal_value(app);
     assert_eq!(failed["failure"], "boot-next-busy");
-    assert_eq!(failed["availability"]["retry"], true);
+    app.harness()
+        .expect(&SemanticExpectation::named("setup.internal.retry").enabled(true))
+        .unwrap();
     app.harness()
         .expect(
             &SemanticExpectation::named("setup.internal.run").name_contains(internal_sentence(
@@ -1592,6 +1638,7 @@ fn journey_a_failed_internal_install_retries_the_unfinished_operation_to_a_stage
         )
         .unwrap();
 
+    recovery_preview(app, "retry-boot");
     internal_effect(
         app,
         &InstallerPreviewEffect::RetryInternal {
@@ -1639,11 +1686,7 @@ fn journey_an_unfinished_windows_install_can_be_removed_without_a_release() {
     for action in ["install", "start_download", "retry"] {
         assert_eq!(state["availability"][action], false, "{action}");
     }
-    for (id, enabled) in [
-        ("installer.back", true),
-        ("setup.internal.remove", true),
-        ("setup.internal.retry", false),
-    ] {
+    for (id, enabled) in [("installer.back", true), ("setup.internal.remove", true)] {
         app.harness()
             .expect(&SemanticExpectation::named(id).enabled(enabled))
             .unwrap();
@@ -1670,6 +1713,39 @@ fn journey_an_unfinished_windows_install_can_be_removed_without_a_release() {
 }
 
 #[test]
+fn journey_an_interrupted_removal_only_offers_to_finish_removing() {
+    use crate::backend::staging::protocol::Step;
+    use crate::setup::staging::probe::Blocker;
+    let mut fakes = install_flow::tests::Fakes::new(vec![Blocker::PendingOperation]);
+    let mut record = install_flow::tests::record("op-1");
+    record.intend(Step::RemoveRoot, serde_json::Map::new());
+    fakes.records = vec![record];
+    let mut hosted = mount(setup_fixture(
+        release_server(&internal_bundle::tests::manifest()),
+        fakes,
+        HostOs::Linux,
+        4,
+    ));
+    let app = &mut hosted.app;
+    internal_effect(app, &InstallerPreviewEffect::StartInternalDownload).unwrap();
+    wait_download(app, &["ready"]);
+    let state = internal_value(app);
+    assert_eq!(state["availability"]["install"], false);
+    assert_eq!(state["availability"]["retry"], false);
+    assert_eq!(state["availability"]["remove"], true);
+    assert!(
+        internal_effect(
+            app,
+            &InstallerPreviewEffect::InstallInternal {
+                reviewed: String::new(),
+            }
+        )
+        .is_err()
+    );
+    assert!(hosted.fakes.launches.lock().unwrap().is_empty());
+}
+
+#[test]
 fn journey_an_unfinished_internal_install_is_removed_and_its_space_returned() {
     use crate::setup::staging::probe::Blocker;
     let bytes = internal_bundle::tests::manifest();
@@ -1683,12 +1759,21 @@ fn journey_an_unfinished_internal_install_is_removed_and_its_space_returned() {
     ));
     let app = &mut hosted.app;
 
-    app.harness()
-        .expect(&SemanticExpectation::named("setup.internal.retry").enabled(true))
-        .unwrap();
+    assert!(
+        app.harness()
+            .expect(&SemanticExpectation::named("setup.internal.retry"))
+            .is_err()
+    );
+    assert!(
+        app.effect(&InstallerPreviewEffect::RetryInternal {
+            operation_id: "op-1".into(),
+        })
+        .is_err()
+    );
     app.harness()
         .expect(&SemanticExpectation::named("setup.internal.remove").enabled(true))
         .unwrap();
+    recovery_preview(app, "unfinished-write");
     let stale = app
         .effect(&InstallerPreviewEffect::RemoveInternal {
             operation_id: "op-0".into(),
