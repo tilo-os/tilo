@@ -17,6 +17,13 @@ or board revision below. **Copy setup link** shares only the model and revision.
 On the computer writing the disk, open that link and check the archive.
 Save the startup and recovery instructions before taking the test device offline.
 
+If Imager shows a QR code after reading your report, scan it with your
+phone. The code links to the Mac, Snapdragon or single-board computer
+section. It contains no hardware report or serial number. You can also
+open [the guide](https://tilo.so/docs/install/?mode=os) and select
+**Open Imager report**. Your browser reads the file locally.
+Check the exact model and revision before choosing any disk.
+
 ## Write a downloaded test image
 
 Choose the exact model and board revision first. Check the downloaded
