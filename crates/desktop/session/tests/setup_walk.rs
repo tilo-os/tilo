@@ -645,7 +645,7 @@ fn the_nearby_page_says_why_a_join_did_not_start() {
         .expect("the code field must be masked and labelled");
     click(
         &mut session,
-        ((field.x0 + field.x1) / 2.0, (field.y0 + field.y1) / 2.0),
+        (field.x0.midpoint(field.x1), field.y0.midpoint(field.y1)),
     );
     type_text(&mut session, "   ");
     key(&mut session, crate::common::KEY_ENTER);
