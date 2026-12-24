@@ -2664,7 +2664,7 @@ fn check_running_apps(scenario: &str, launcher_only: bool) {
             let early = teal_at(48);
             let later = teal_at(96);
             assert!(
-                early > 0 && later > early * 2,
+                early > 0 && later > early.saturating_mul(2),
                 "Tasks ink {early} then {later}"
             );
         }
