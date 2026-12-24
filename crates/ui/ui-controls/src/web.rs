@@ -183,7 +183,22 @@ impl WebRender for Button {
                 });
             }
         }
-        if let Some(weight) = fill_weight(ctx) {
+        // A labelled bar action uses the same provider mark as the model
+        // picker. Share the style attribute with the layout's fill weight.
+        let weight = fill_weight(ctx);
+        let ink = if props.role == Some(ButtonRole::Bar) && !props.icon_only {
+            props.icon.and_then(|icon| icon.provider_ink(ctx.theme()))
+        } else {
+            None
+        };
+        if let Some([r, g, b]) = ink {
+            let _ = write!(out, r#" style="--provider-ink:rgb({r} {g} {b})"#);
+            if let Some(weight) = weight {
+                let _ = write!(out, r#";--button-fill:{weight}" data-fill"#);
+            } else {
+                out.push('"');
+            }
+        } else if let Some(weight) = weight {
             let _ = write!(out, " style=\"--button-fill:{weight}\" data-fill");
         }
         if enabled {

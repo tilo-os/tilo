@@ -382,6 +382,44 @@ mod tests {
     }
 
     #[test]
+    fn a_centred_prompt_keeps_its_margins_as_the_keyboard_opens() {
+        use crate::widget::arrange::{Align, Stack};
+        use crate::widget::scrollable::test_support::host_solve;
+        use tilo_ui_base::tokens::Rhythm;
+        use tilo_ui_base::widget::Spacer;
+
+        for persistent in [false, true] {
+            let body = Stack::stack().push(Box::new(Spacer::fixed(240.)));
+            let prompt = Stack::stack()
+                .fill_width()
+                .align(Align::Center)
+                .padding(Rhythm::Section)
+                .push(Box::new(body));
+            let mut scroll = Scrollable::from_props(
+                "prompt",
+                ScrollProps {
+                    fill_height: true,
+                    centre: true,
+                    shows_bar: persistent,
+                    content: Some(Box::new(prompt)),
+                    ..Default::default()
+                },
+            );
+            let mut layout = |height| {
+                host_solve(&mut scroll, 320., height);
+                let body = scroll.children()[0].children()[0].get_rect();
+                let centred = (body.center().x - scroll.get_rect().center().x).abs() < 1.;
+                assert_eq!(centred, !persistent, "{body:?}");
+                if height < 240. {
+                    assert!(scroll.vertical_track().unwrap().x0 > body.x1);
+                }
+                (body.x0, body.x1)
+            };
+            assert_eq!(layout(480.), layout(180.));
+        }
+    }
+
+    #[test]
     fn a_document_stays_centred_when_its_scrollbar_appears() {
         use crate::widget::arrange::{Page, Stack};
         use crate::widget::scrollable::test_support::host_solve;

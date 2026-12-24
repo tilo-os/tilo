@@ -1232,13 +1232,13 @@ for (const fallback of [false, true]) {
       await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
         appDir:'apps/tl/assistant', appId:'so.tilo.assistant', onReady}));
       const tools = ${fallback}
-        ? '<button class="w-btn plain">Models &amp; keys</button><div class="w-spacer"></div><button class="w-btn primary">Start chat</button>'
+        ? '<button class="w-btn plain" style="--provider-ink:rgb(181 75 29)"><svg class="tilo-glyph" fill="currentColor" width="16" height="16"></svg><span>Claude Sonnet 4 Extended Context</span></button><div class="w-spacer"></div><button class="w-btn primary">Start chat</button>'
         : '<button class="w-btn plain">Choose a model</button>';
       const greeting = ${fallback}
         ? '<div class="w-empty inline introduction"><div class="w-empty-icon"></div><div class="w-empty-title">What would you like to do?</div></div>'
         : '<div class="w-row"><h2 class="w-text role-title">What would you like to do?</h2></div>';
       app.setReading('draft', '<div class="w-nav-content"><div class="w-scroll fill" style="width:560px;height:520px;overflow:auto;flex:none">' +
-        '<div class="w-col" style="padding:10px"><div class="w-col" style="gap:min(24px,var(--block-gap-limit,24px))">' +
+        '<div class="w-col" style="padding:16px"><div class="w-col" style="gap:min(24px,var(--block-gap-limit,24px))">' +
         greeting +
         '<section class="w-card"><div class="w-card-body"><textarea rows="1" class="w-input w-rich-input" data-submit data-autogrow></textarea>' +
         '<div class="w-row" style="flex-wrap:wrap;padding:10px;gap:10px">' + tools + '</div></div></section>' +
@@ -1258,6 +1258,13 @@ for (const fallback of [false, true]) {
         throw Error('The suggested question needs a full touch target');
       pane.style.width = '280px';
       pane.style.height = '163px';
+      if (${fallback}) {
+        const mark = pane.querySelector('.w-card svg'), label = mark.parentElement.querySelector('span');
+        if (mark.getBoundingClientRect().width < 14 || getComputedStyle(mark).color !== 'rgb(181, 75, 29)' ||
+            label.clientWidth < 36 || label.scrollWidth <= label.clientWidth ||
+            Math.abs(button.getBoundingClientRect().top - mark.parentElement.getBoundingClientRect().top) > 1)
+          throw Error('Model should truncate beside Start chat with a visible provider mark '+[label.clientWidth,label.scrollWidth,getComputedStyle(mark).color]);
+      }
       if (!visible() || starter.getBoundingClientRect().bottom > pane.getBoundingClientRect().bottom)
         throw Error('The suggestion should fit above the keyboard');
       pane.style.height = '114px';

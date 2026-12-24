@@ -2222,18 +2222,19 @@ impl Widget for Scrollable {
             current.padding.bottom != none,
         );
         let content = *styles.laid(child);
-        // A document page already leaves a clear margin on both sides.
+        // A document or padded, centred stack leaves a clear margin on both sides.
         // Share the trailing one with the overlay track, even before the
         // page overflows, so typing never moves the column or rewraps it.
         // Keep the separate lane for persistent bars and linked footers.
-        let column = self.stable_vertical_gutter
-            && !self.axis_has_horizontal()
+        let stable_column = self.stable_vertical_gutter && !self.axis_has_horizontal();
+        let column = stable_column
             && content.padding.right > 0.0
             && self
                 .child
                 .as_ref()
                 .is_some_and(|child| child.readable_column().is_some());
-        let shares_margin = column
+        let shares_margin = (column
+            || (stable_column && self.centre && content.padding.left >= self.content_gutter))
             && self.overlay
             && self.gutter_probe.is_none()
             && content.padding.right >= self.content_gutter;

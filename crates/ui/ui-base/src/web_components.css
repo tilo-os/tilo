@@ -1902,8 +1902,17 @@ html, body {
     border-radius: 999px; min-height: 38px; padding-inline: 14px;
     @media (pointer: coarse) { min-height: 44px; }
   }
+  & > .w-row:has(> .w-btn.plain > span):has(> .w-btn.primary) {
+    flex-wrap: nowrap !important;
+    & > .w-btn.primary { flex: none; }
+  }
   & > .w-row > .w-btn.plain {
     background: var(--tilo-hover);
+    &:has(+ .w-spacer) {
+      flex: 0 1 auto; min-width: 0;
+      & > .tilo-glyph { flex: none; }
+      & > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    }
     &:hover { background: var(--tilo-selected); }
     &:only-child { flex-direction: row-reverse; }
   }
@@ -1913,7 +1922,7 @@ html, body {
 @container opening-draft (width < 380px) {
   .w-card-body > textarea.w-rich-input[data-submit] + .w-row:has(> .w-btn.primary) {
     padding-inline: 0 !important;
-    & > .w-spacer, & > .w-btn.plain > .tilo-glyph { display: none; }
+    & > .w-spacer, & > .w-btn.plain > .tilo-glyph:not([fill="currentColor"]) { display: none; }
     & > .w-btn { padding-inline: 10px; }
     & > .w-btn.primary { margin-inline-start: auto; }
   }
@@ -4482,7 +4491,7 @@ button.w-change-mark {
   & > .tilo-glyph { width: var(--row-mark, 20px); height: var(--row-mark, 20px); flex: none; }
 }
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
-  :is(.w-row-icon, .w-icon, .w-btn[aria-haspopup="dialog"]:enabled) > .tilo-glyph[fill="currentColor"] {
+  :is(.w-row-icon, .w-icon, .w-btn[aria-haspopup="dialog"]:enabled, .w-btn.plain:enabled) > .tilo-glyph[fill="currentColor"] {
     color: var(--provider-ink, inherit);
   }
 }
