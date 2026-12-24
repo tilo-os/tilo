@@ -145,6 +145,8 @@ check_bundle "$work/raw-bundle" raw
 ok 'raw source image unchanged'
 
 qemu-img convert -f raw -O qcow2 "$disk" "$work/live.qcow2"
+[ "$(python3 "$exporter" qcow2-size "$work/live.qcow2")" = "$(stat -c %s "$disk")" ] \
+  || fail 'standalone QCOW2 virtual size differs from the source disk'
 python3 "$exporter" export --image "$work/live.qcow2" --arch x86_64 --release fixture-export \
   --output "$work/qcow2-bundle" >/dev/null || fail 'qcow2 export failed'
 check_bundle "$work/qcow2-bundle" qcow2

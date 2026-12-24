@@ -28,7 +28,10 @@ case "$channel" in
   *) printf 'installer channel must be stable or rehearsal\n' >&2; exit 2 ;;
 esac
 
-input="${1:?usage: package-install-medium.sh INSTALLER.qcow2 ARCH [OUT]}"
+# The release exports the internal bundle from this same conversion.
+keep_raw=false
+if [[ ${1:-} == --keep-raw ]]; then keep_raw=true; shift; fi
+input="${1:?usage: package-install-medium.sh [--keep-raw] INSTALLER.qcow2 ARCH [OUT]}"
 arch="${2:?missing architecture}"
 out="${3:-dist/tilo-installer}"
 profile="${TILO_HARDWARE_PROFILE:-generic}"
@@ -51,7 +54,7 @@ image_sha256="$(bash "$(dirname "${BASH_SOURCE[0]}")/compress-raw.sh" "$raw" "$a
 archive_sha256="$(sha256sum "$archive" | awk '{print $1}')"
 archive_size="$(stat -c %s "$archive")"
 printf '%s  %s\n' "$archive_sha256" "${archive##*/}" >"$archive.sha256"
-rm -f "$raw"
+if ! "$keep_raw"; then rm -f "$raw"; fi
 
 jq -n \
   --arg name 'Tilo' \
