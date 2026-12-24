@@ -326,3 +326,52 @@ fn view_shape(instance: &Instance) -> String {
     shape(&tree, 0, &mut out);
     out.join("\n")
 }
+
+#[test]
+fn a_phone_can_create_the_first_tag_without_leaving_the_note() {
+    let (mut instance, mut driver) = opened();
+    driver.relayout_at(NARROW).unwrap();
+    exchange(&mut instance, &mut driver);
+    let tap = |instance: &mut Instance, driver: &mut Driver, name: &str| {
+        assert!(
+            press(instance, driver, name),
+            "missing {name}: {:?}",
+            labels(driver)
+        );
+    };
+    tap(&mut instance, &mut driver, "New note");
+    tap(&mut instance, &mut driver, "Tag note");
+    for name in ["Add tag", "Cancel"] {
+        let (left, top, right, bottom) = drawn(&driver, name).unwrap();
+        assert!(left >= 0.0 && right <= f64::from(NARROW.0));
+        assert!(top >= 0.0 && bottom <= f64::from(NARROW.1));
+    }
+    driver.type_text("Discard");
+    exchange(&mut instance, &mut driver);
+    let fields = crate::common::drawn_names(&driver);
+    assert!(
+        fields
+            .iter()
+            .any(|(name, value)| name == "Tag name" && value.as_deref() == Some("Discard")),
+        "{fields:?}"
+    );
+    driver.key("Escape");
+    exchange(&mut instance, &mut driver);
+    tap(&mut instance, &mut driver, "Tag note");
+    driver.type_text("Garden");
+    exchange(&mut instance, &mut driver);
+    driver.key("Enter");
+    exchange(&mut instance, &mut driver);
+    assert!(shown(&driver, "Garden"), "{:?}", labels(&driver));
+    tap(&mut instance, &mut driver, "Tag");
+    tap(&mut instance, &mut driver, "New tag");
+    driver.type_text("Plants");
+    exchange(&mut instance, &mut driver);
+    tap(&mut instance, &mut driver, "Add tag");
+    for tag in ["Garden", "Plants"] {
+        assert!(shown(&driver, tag), "{:?}", labels(&driver));
+    }
+    driver.key("Escape");
+    exchange(&mut instance, &mut driver);
+    assert!(shown(&driver, "Untitled"), "{:?}", labels(&driver));
+}

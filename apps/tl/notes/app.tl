@@ -2027,6 +2027,11 @@ fn refused_pictures(n: Note) -> List<Text> {
 
 /// Keep each date and its label together when the facts wrap.
 view note_details(n: Note) {
+    state tagging: Option<Note> = .none
+    state draft: Text = ""
+    let start = set(draft, "").then(set(tagging, .some(n)))
+    let close = set(tagging, .none).then(set(draft, ""))
+    let apply = tag(n, draft).then(close)
     let nb = root Notebook
     let made = created(n)?.at
     let edited = updated(n)?.at
@@ -2042,85 +2047,130 @@ view note_details(n: Note) {
     // A page another service held before this notebook arrived here when it was imported: its
     // arrival is a move, which the line says rather than naming it a day it was written.
     let made_said = if n.service == "" { "Created" } else { "Moved here" }
-    // A wrapped line of controls can sit close to the facts without
-    // running the date and the word count together.
-    row(gap: if space.compact { .tight } else { .sibling }, align: .center, wrap: true) {
-        row(gap: .sibling, align: .center, wrap: true) {
-            if n.pinned and made == .none {
-                ui.Icon(.pin, size: .small, secondary: true)
+    let entering = tagging == .some(n)
+    ui.Swapped(shown: "{entering}", motion: .brisk) {
+        if entering {
+            row(gap: .tight, align: .center, max: 28rem) {
+                ui.TextInput(bind: draft, placeholder: "Tag name", autofocus: true, fill) {
+                    on submit: if draft.trim() != "" { apply } else { set(draft, "") }
+                    on cancel: close
+                }
+                ui.Button(
+                    "Add tag",
+                    icon: .check,
+                    icon_only: true,
+                    role: .primary,
+                    enabled: draft.trim() != "",
+                    description: "Enter a tag name",
+                ) {
+                    on press: apply
+                }
+                ui.Button("Cancel", icon: .x, icon_only: true, role: .plain) {
+                    on press: close
+                }
             }
-            // When it was made — and, for a page brought here from another service, when it
-            // arrived — then when it was written since; who made it is the window's History's
-            // to say.
-            if let at = made {
-                row(gap: .tight, align: .center) {
-                    if n.pinned {
+        } else {
+            // A wrapped line of controls can sit close to the facts without
+            // running the date and the word count together.
+            row(gap: if space.compact { .tight } else { .sibling }, align: .center, wrap: true) {
+                row(gap: .sibling, align: .center, wrap: true) {
+                    if n.pinned and made == .none {
                         ui.Icon(.pin, size: .small, secondary: true)
                     }
-                    text(made_said, role: .caption, secondary: true)
-                    ui.Time(at, role: .caption, secondary: true)
-                }
-            }
-            if shows_edited {
-                if let at = edited {
-                    row(gap: .tight) {
-                        text("Edited", role: .caption, secondary: true)
-                        ui.Time(at, role: .caption, secondary: true)
-                    }
-                }
-            }
-            if tasks_total > 0 {
-                row(gap: .tight, align: .center) {
-                    ui.ProgressRing(tasks_done.to_float() / tasks_total.to_float(), size: .small)
-                    text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
-                }
-            }
-            // A note nobody has written yet holds no words to count.
-            if count > 0 {
-                let mins = (count + 199) / 200
-                if count == 1 {
-                    text("1 word", role: .caption, secondary: true)
-                } else {
-                    text("{count} words", role: .caption, secondary: true)
-                    if count >= 200 {
+                    // When it was made — and, for a page brought here from another service, when it
+                    // arrived — then when it was written since; who made it is the window's History's
+                    // to say.
+                    if let at = made {
                         row(gap: .tight, align: .center) {
-                            ui.Icon(.clock, size: .small, secondary: true)
-                            text("{mins} min read", role: .caption, secondary: true)
+                            if n.pinned {
+                                ui.Icon(.pin, size: .small, secondary: true)
+                            }
+                            text(made_said, role: .caption, secondary: true)
+                            ui.Time(at, role: .caption, secondary: true)
                         }
                     }
-                }
-            }
-        }
-        // Keep the tags and their controls together when the facts leave
-        // only part of a line. A longer set of tags can still wrap inside.
-        row(gap: .related, align: .center, wrap: true) {
-            if not n.tags.is_empty() or not nb.tags.is_empty() {
-                for t in n.tags {
-                    // A tag deleted from the notebook is carried by no note any more.
-                    if nb.tags.any(x -> x.name == t) {
-                        ui.Chip(t) {
-                            on remove: untag(n, t)
+                    if shows_edited {
+                        if let at = edited {
+                            row(gap: .tight) {
+                                text("Edited", role: .caption, secondary: true)
+                                ui.Time(at, role: .caption, secondary: true)
+                            }
                         }
                     }
-                }
-                if not nb.tags.is_empty() {
-                    ui.MenuButton("Tag", icon: .tag, size: .small, role: .plain) {
-                        for t in nb.tags {
-                            ui.MenuItem(t.name, checked: n.tags.contains(t.name)) {
-                                on choose: if n.tags.contains(t.name) {
-                                    untag(n, t.name)
-                                } else { tag(n, t.name) }
+                    if tasks_total > 0 {
+                        row(gap: .tight, align: .center) {
+                            ui.ProgressRing(
+                                tasks_done.to_float() / tasks_total.to_float(),
+                                size: .small,
+                            )
+                            text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
+                        }
+                    }
+                    // On a phone, give short checklists room for progress and
+                    // actions. Longer documents still show their reading time.
+                    if count > 0 and (tasks_total == 0 or not space.compact or count >= 200) {
+                        let mins = (count + 199) / 200
+                        if count == 1 {
+                            text("1 word", role: .caption, secondary: true)
+                        } else {
+                            text("{count} words", role: .caption, secondary: true)
+                            if count >= 200 {
+                                row(gap: .tight, align: .center) {
+                                    ui.Icon(.clock, size: .small, secondary: true)
+                                    text("{mins} min read", role: .caption, secondary: true)
+                                }
                             }
                         }
                     }
                 }
+                // Keep the tags and their controls together when the facts leave
+                // only part of a line. A longer set of tags can still wrap inside.
+                row(gap: .related, align: .center, wrap: true) {
+                    for t in n.tags {
+                        // A deleted tag no longer belongs to any note.
+                        if nb.tags.any(x -> x.name == t) {
+                            ui.Chip(t) {
+                                on remove: untag(n, t)
+                            }
+                        }
+                    }
+                    if nb.tags.is_empty() {
+                        ui.Button(
+                            "Tag note",
+                            icon: .tag,
+                            icon_only: true,
+                            role: .plain,
+                            size: .small,
+                        ) {
+                            on press: start
+                        }
+                    } else {
+                        ui.MenuButton("Tag", icon: .tag, size: .small, role: .plain) {
+                            ui.MenuItem("New tag", icon: .plus) {
+                                on choose: start
+                            }
+                            ui.MenuSeparator()
+                            for t in nb.tags {
+                                ui.MenuItem(t.name, checked: n.tags.contains(t.name)) {
+                                    on choose: if n.tags.contains(t.name) {
+                                        untag(n, t.name)
+                                    } else { tag(n, t.name) }
+                                }
+                            }
+                        }
+                    }
+                    ui.Reactions(reactions: n.reactions) {
+                        on toggle(e): react(n, e)
+                    }
+                }
+                if n.reacted != "" {
+                    text(
+                        "Reacted in the native Notes: {n.reacted}",
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
             }
-            ui.Reactions(reactions: n.reactions) {
-                on toggle(e): react(n, e)
-            }
-        }
-        if n.reacted != "" {
-            text("Reacted in the native Notes: {n.reacted}", role: .caption, secondary: true)
         }
     }
 }

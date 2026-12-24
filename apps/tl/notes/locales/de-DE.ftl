@@ -280,6 +280,12 @@ d-6wqou47w = Notizeditor
     .w-from-by = Von { $service }, von { $by }
 
 d-nki6assy = Notizangaben
+    .w-tag-note = Notiz verschlagworten
+    .w-new-tag = Neues Schlagwort
+    .w-tag-name = Name des Schlagworts
+    .w-add-tag = Schlagwort hinzufügen
+    .w-enter-a-tag-name = Gib ein Schlagwort ein
+    .w-cancel = Abbrechen
     .w-reacted-in-the-native-notes = In der nativen Notizen-App reagiert: { $reacted }
     .w-tag = Schlagwort
     .w-created = Erstellt
