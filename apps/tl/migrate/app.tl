@@ -6,7 +6,6 @@ app so.tilo.migrate "Migrations" (
 )
 
 use so.tilo.migrate.engine as engine
-use so.tilo.browser as web
 use so.tilo.device as device
 use so.tilo.session as session
 use tilo.accounts as accounts
@@ -841,6 +840,13 @@ view migration_body(g: Migration) {
                 // A drive can hold both files and browser profiles. Link each
                 // result to the app that received it, even on a partial import.
                 stack(gap: .tight) {
+                    // Ask the workspace to open Browser's published root. Importing
+                    // the package here would ship Browser and its dependencies again.
+                    // Browser's app.ids fixes these view ids. Open beside the root
+                    // so a running browser keeps its page and private windows intact.
+                    let library = resource("tl:so.tilo.browser:root-hh26i3w2", of: host.Resource)
+                    let bookmarks_view = "om3gate3"
+                    let history_view = "j3nozwyy"
                     for c in g.brought {
                         if c.kind == "files" {
                             ui.ListRow(
@@ -858,7 +864,11 @@ view migration_body(g: Migration) {
                                 meta: "{c.count}",
                                 mark: .arrow_up_right,
                             ) {
-                                on activate: open(web.browser, view: web.saved_bookmarks)
+                                on activate: session.open(
+                                    library,
+                                    view: bookmarks_view,
+                                    beside: library.id(),
+                                )
                             }
                         } else if c.kind == "pages of history" {
                             ui.ListRow(
@@ -867,7 +877,11 @@ view migration_body(g: Migration) {
                                 meta: "{c.count}",
                                 mark: .arrow_up_right,
                             ) {
-                                on activate: open(web.browser, view: web.browsing_history)
+                                on activate: session.open(
+                                    library,
+                                    view: history_view,
+                                    beside: library.id(),
+                                )
                             }
                         } else if c.kind == "sign-ins" {
                             ui.ListRow(
