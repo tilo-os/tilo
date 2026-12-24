@@ -645,23 +645,27 @@ view migration_page(g: Migration) {
                 and g.unavailable == ""
             if not picking_drive and g.state != .complete {
                 stack(gap: .related) {
-                    if g.source == "browsers" and g.state == .reviewed {
-                        text("Choose browser data", role: .title)
-                        if g.handle != "" {
-                            text(g.handle, role: .caption, secondary: true)
-                        }
-                    } else {
-                        text(g.title, role: .title)
-                    }
+                    let reviewing_browser = g.source == "browsers" and g.state == .reviewed
+                    text(
+                        if reviewing_browser { "Choose browser data" } else { g.title },
+                        role: .title,
+                    )
                     if g.unavailable == "" {
                         let destination = if let gov = workspace.access.governance {
                             gov.name
                         } else { "" }
                         row(gap: .related, align: .center, wrap: true) {
                             text(
-                                if destination == "" {
+                                if reviewing_browser {
+                                    if destination == "" {
+                                        "Your selection will be copied to this workspace."
+                                    } else {
+                                        "Your selection will be copied to {destination}."
+                                    }
+                                } else if destination == "" {
                                     "This workspace"
                                 } else { "Workspace: {destination}" },
+                                secondary: reviewing_browser,
                             )
                             ui.Link("settings://workspace", label: "People and access")
                         }
@@ -1091,10 +1095,11 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
         } else if not can_sign_in {
             if let a = mailbox {
                 let ready = a.enabled
+                    and a.services.mail
                     and not a.paused
                     and (a.status == .connected or a.status == .syncing)
                 ui.ListRow(
-                    if not a.enabled {
+                    if not a.enabled or not a.services.mail {
                         "Mail is turned off"
                     } else if a.paused {
                         "Mail sync paused"
