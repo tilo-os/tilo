@@ -22038,8 +22038,10 @@ test('Assistant accepts drops and pasted screenshots without replacing text or o
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:
+      '<aside>Other chats</aside><div class="w-docked" data-centre>' +
+      '<div class="w-docked-content">New chat</div>' +
       '<div class="w-docked-foot"><textarea class="w-rich-input" data-submit="1">My draft</textarea>' +
-      '<button data-icon="paperclip" data-a="fire" data-k="attach" data-ev="press">Attach</button></div>'}); }
+      '<button data-icon="paperclip" data-a="fire" data-k="attach" data-ev="press">Attach</button></div></div>'}); }
     export function web_gesture(_, raw) {
       if (JSON.parse(raw).key !== 'attach') return '{"ok":false}';
       return JSON.stringify({ok:true,picker:{id:'pick',multiple:true,accept:['text/plain','image/png']}});
@@ -22076,17 +22078,36 @@ test('Assistant accepts drops and pasted screenshots without replacing text or o
   assert.deepEqual(await tab.evaluate('answers'), []);
   const dir = mkdtempSync(join(tmpdir(),'tilo-draft-'));
   t.after(() => rmSync(dir,{recursive:true,force:true}));
-  const drag = async names => {
+  const drag = async (names, position = point, cancel = false) => {
     const files = names.map(name => join(dir,name));
     for (const file of files) writeFileSync(file,'abc');
     const data = {items:[],files,dragOperationsMask:1};
-    for (const type of ['dragEnter','dragOver','drop']) {
-      await tab.send('Input.dispatchDragEvent',{type,...point,data});
-      if (type === 'dragOver') assert.ok(await tab.evaluate('!!document.querySelector("[data-file-drop]")'));
+    for (const type of ['dragEnter','dragOver',cancel ? 'dragCancel' : 'drop']) {
+      await tab.send('Input.dispatchDragEvent',{type,...position,data});
+      if (type === 'dragOver') assert.equal(await tab.evaluate('!!field.closest("[data-file-drop]")'), position !== outside);
     }
   };
+  const [outside, history] = await tab.evaluate(`['aside','.w-docked-content'].map(selector => {
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return {x:r.left+8,y:r.top+8};
+  })`);
   await drag(['skip.mp4']);
-  await drag(['one.txt','two.txt']);
+  await drag(['private.txt'],outside,true);
+  await drag(['cancelled.txt'],history,true);
+  await tab.waitFor('!document.querySelector("[data-file-drop]")');
+  assert.deepEqual(await tab.evaluate('answers'), [[]]);
+  await tab.evaluate(`(() => {
+    const dock = field.closest('.w-docked');
+    dock.removeAttribute('data-centre');
+    dock.firstElementChild.innerHTML = '<div data-follow-end="true">Previous answer</div>';
+  })()`);
+  // A new conversation can replace the draft between dragover and drop.
+  await tab.evaluate(`document.addEventListener('drop', () => {
+    field.closest('.w-docked-foot').querySelector('button').dataset.record = 'another-thread';
+  }, {capture:true,once:true})`);
+  await drag(['stale.txt'],history);
+  assert.deepEqual(await tab.evaluate('answers'), [[]]);
+  await drag(['one.txt','two.txt'],history);
   assert.deepEqual(await tab.evaluate('[answers,messages.length,pickers,field.value,!!document.querySelector("[data-file-drop]")]'),
     [[[],['one.txt','two.txt']],1,0,'My draft',false]);
   const paste = async expression => {

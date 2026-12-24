@@ -13330,8 +13330,19 @@ export function mountTilolangApp({
       if (resolvedAppId !== 'so.tilo.assistant' && resolvedAppId !== 'so.tilo.chat') return;
       if (!ev.isTrusted || ev.defaultPrevented || disposed || !client?.uploadFile ||
           !engine?.mod.web_gesture || handle == null) return;
-      const foot = ev.target.closest?.('.w-docked-foot');
-      if (!foot || foot.closest('[inert],[hidden]') || surface.querySelector('.w-modal-backdrop')) return;
+      if (ev.target.closest?.('[inert],[hidden],.w-popover-body,[data-panel-layer]') ||
+          surface.querySelector('.w-modal-backdrop')) return;
+      const region = ev.target.closest?.('.w-docked-foot,.w-docked');
+      let foot = region;
+      if (region?.matches('.w-docked')) {
+        // Only the conversation under the pointer can offer its draft.
+        // A split document, nested editor or sidebar keeps its own drops.
+        if (ev.type === 'paste' || ev.target.closest('input,textarea,[contenteditable],.w-drop-target')) return;
+        foot = region.querySelector(':scope > .w-docked-foot');
+        if (!region.hasAttribute('data-centre') &&
+            !foot?.matches(':is(.w-conversation,.w-docked-content):has([data-follow-end]) + .w-docked-foot')) return;
+      }
+      if (!foot || foot.closest('[inert],[hidden]')) return;
       const fields = foot.querySelectorAll(draftSelector);
       if (fields.length !== 1 || !fields[0].getClientRects().length) return;
       if (ev.type === 'paste' && (ev.target !== fields[0] || doc.activeElement !== ev.target)) return;
@@ -13344,6 +13355,7 @@ export function mountTilolangApp({
       const control = attachmentTarget(ev);
       if (!control) return;
       ev.preventDefault();
+      if (ev.type === 'drop' && (control !== offered || control.dataset.record !== record)) return;
       if (picking) return onToast('Finish the current upload first.');
       const result = JSON.parse(engine.mod.web_gesture(handle, JSON.stringify({
         kind:'fire', event:'press', key:control.dataset.k, level:control.dataset.lvl || 'root',
@@ -13352,9 +13364,16 @@ export function mountTilolangApp({
       void chooseFiles(result.picker, control, [...transfer.files]);
     }
     surface.addEventListener('paste', receiveFiles);
-    let highlighted;
-    function highlight(box) {
-      if (highlighted === box) return;
+    let highlighted, offered, record, expiry;
+    function highlight(control) {
+      // A cancelled external drag can stop sending dragover without a
+      // final dragleave. Expire only this pane's transient feedback.
+      clearTimeout(expiry);
+      if (control) expiry = setTimeout(() => highlight(null), 1200);
+      offered = control;
+      record = control?.dataset.record;
+      const box = control?.closest('.w-docked-foot');
+      if (highlighted === box && (!box || box.hasAttribute('data-file-drop'))) return;
       highlighted?.removeAttribute('data-file-drop');
       highlighted = box;
       box?.setAttribute('data-file-drop', '');
@@ -13365,14 +13384,14 @@ export function mountTilolangApp({
       if (!control) return highlight(null);
       ev.preventDefault();
       ev.dataTransfer.dropEffect = picking ? 'none' : 'copy';
-      highlight(picking ? null : control.closest('.w-docked-foot'));
+      highlight(picking ? null : control);
     });
     surface.addEventListener('dragleave', ev => {
-      if (!highlighted?.contains(ev.relatedTarget)) highlight(null);
+      const pane = highlighted?.closest('.w-docked') ?? highlighted;
+      if (!pane?.contains(ev.relatedTarget)) highlight(null);
     });
     surface.addEventListener('drop', ev => {
-      highlight(null);
-      receiveFiles(ev);
+      try { receiveFiles(ev); } finally { highlight(null); }
     });
   }
 

@@ -318,13 +318,33 @@ html, body {
     }
   }
 }
-/* Keep the caret and draft visible while targeting either composer layout. */
+/* Frame the receiving pane without moving its text or intercepting the
+   next drag event. Keep the draft readable across both composer layouts. */
+.w-docked:has(> .w-docked-foot[data-file-drop]) {
+  position: relative;
+  &::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    z-index: 3;
+    inset: 5px;
+    border: 2px solid var(--tilo-focus);
+    border-radius: 20px;
+    background: color-mix(in srgb, var(--tilo-focus) 5%, transparent);
+    @media (prefers-reduced-motion: no-preference) {
+      animation: tilo-drop-in var(--tilo-move, 180ms) var(--tilo-settle, ease-out) both;
+    }
+    @media (forced-colors: active) { border-color: Highlight; }
+  }
+}
+@keyframes tilo-drop-in {
+  from { opacity: 0; scale: 1.015; }
+}
 .w-docked-foot[data-file-drop] {
   & .w-col:has(> .w-row + .w-row):has(> .w-row > textarea.w-rich-input),
   & .w-row:has(> .w-btn[data-icon="paperclip"] + textarea.w-rich-input) {
-    outline: 2px dashed var(--tilo-focus);
-    outline-offset: 2px;
-    box-shadow: 0 0 0 6px color-mix(in srgb, var(--tilo-focus) 12%, transparent);
+    border-color: var(--tilo-focus);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--tilo-focus) 12%, transparent);
   }
   & .w-btn[data-icon="paperclip"] {
     color: var(--tilo-accent-ink);
