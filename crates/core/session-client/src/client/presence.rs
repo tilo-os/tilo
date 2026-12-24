@@ -574,6 +574,16 @@ impl Presence {
             .map(|held| held.ws)
     }
 
+    /// Whether any live workspace hears this publisher. This says nothing about ownership.
+    #[must_use]
+    pub fn device_present(&self, publisher: [u8; 32]) -> bool {
+        self.present
+            .borrow()
+            .workspaces
+            .iter()
+            .any(|held| held.board.present(publisher).is_some())
+    }
+
     /// The devices heard in `workspace` beside this one, by publisher and the name each device goes
     /// by: what shows which device a window of the workspace runs on.
     #[must_use]
