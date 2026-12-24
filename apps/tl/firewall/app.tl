@@ -867,9 +867,14 @@ view window(f: Firewall) {
     on show dropped "Dropped traffic" (icon: .shield_alert): set(section, "dropped")
     let shown_kind = if let zone = zone_shown(f, chosen) { zone.kind } else { "" }
     let title = if shown_kind == "" { "Firewall" } else { zone_title(shown_kind) }
-    ui.NavShell(content_kind: .page, title: title, sidebar_title: "Firewall") {
+    ui.NavShell(
+        content_kind: .page,
+        title: title,
+        sidebar_title: "Firewall",
+        content_key: shown_kind,
+    ) {
         sidebar: {
-            stack {
+            if not f.zones.is_empty() {
                 ui.NavList(selected: shown_kind) {
                     ui.NavSection("Zones") {
                         for zone in zones_ordered(f) {
@@ -1030,6 +1035,15 @@ view window(f: Firewall) {
 view unavailable(f: Firewall, now: device.Firewall) {
     if now.pending.contains("refresh") {
         ui.StatusLine("Reading device rules", status: .active)
+    } else if let issue = now.read_error {
+        ui.EmptyState(
+            "Firewalld isn't available",
+            message: issue,
+            icon: .shield_alert,
+            action: "Try again",
+        ) {
+            on act: device.refresh(device.firewall)
+        }
     } else if now.serving and not now.zones.is_empty() {
         ui.EmptyState(
             "Use this device's rules?",
@@ -1042,11 +1056,7 @@ view unavailable(f: Firewall, now: device.Firewall) {
     } else {
         ui.EmptyState(
             "Read device rules",
-            message: if let problem = now.read_error {
-                problem
-            } else {
-                "You may need an administrator password to read the firewall rules."
-            },
+            message: "You may need an administrator password to read the firewall rules.",
             icon: .shield,
             action: "Read rules",
         ) {

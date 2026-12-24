@@ -347,7 +347,12 @@ view window(c: Containers) {
     on show images "Images" (key: "2", icon: .layers): set(place, "images")
     on show volumes "Volumes" (key: "3", icon: .hard_drive): set(place, "volumes")
     on show distrobox "Distroboxes" (key: "4", icon: .terminal): set(place, "distrobox")
-    ui.NavShell(content_kind: .page, title: place_label(place), sidebar_title: "Containers") {
+    ui.NavShell(
+        content_kind: .page,
+        title: place_label(place),
+        content_key: place,
+        sidebar_title: "Containers",
+    ) {
         sidebar: {
             stack {
                 ui.NavList(selected: place) {
@@ -500,22 +505,36 @@ view containers_page(
 /// The chosen container: what it is, its verbs, and one detail tab.
 view container_detail(item: device.Container, tab: State<Text>, confirm: State<Text>) {
     ui.Scroll(label: "Container details", fill_height: true) {
-        stack(gap: .group, padding: .group) {
-            ui.ObjectHeader(item.name, caption: item.image, icon: .box)
-            row(gap: .tight, align: .center, wrap: true) {
-                ui.Badge(
-                    state_words(item.state),
-                    tone: if item.state == .running {
-                        .success
-                    } else if item.state == .paused or item.state == .restarting {
-                        .warning
-                    } else if item.state == .dead { .danger } else { .neutral },
-                )
-                ui.Text(item.status_detail, role: .caption, secondary: true)
-                spacer
-                lifecycle_buttons(item)
-                ui.Button("Delete", icon: .trash, role: .destructive) {
-                    on press: set(confirm, "container:{item.id}")
+        stack(
+            gap: if space.compact { .related } else { .group },
+            padding: if space.compact { .sibling } else { .group },
+        ) {
+            stack(gap: .tight) {
+                row(gap: .related, align: .center) {
+                    ui.Text(item.name, role: .heading, fill, lines: 2, truncate)
+                    ui.Badge(
+                        state_words(item.state),
+                        tone: if item.state == .running {
+                            .success
+                        } else if item.state == .paused or item.state == .restarting {
+                            .warning
+                        } else if item.state == .dead { .danger } else { .neutral },
+                    )
+                }
+                ui.Text(item.image, role: .caption, secondary: true)
+                if item.status_detail != "" {
+                    ui.Text(item.status_detail, role: .caption, secondary: true)
+                }
+                row(
+                    gap: if space.compact { .related } else { .group },
+                    align: .center,
+                    wrap: true,
+                ) {
+                    lifecycle_buttons(item)
+                    spacer
+                    ui.Button("Remove", icon: .trash, icon_only: true, role: .plain) {
+                        on press: set(confirm, "container:{item.id}")
+                    }
                 }
             }
             ui.ViewTabs(selected: tab_index(tab), label: "Detail") {
@@ -541,20 +560,20 @@ view container_detail(item: device.Container, tab: State<Text>, confirm: State<T
 /// The verbs a container's state allows.
 view lifecycle_buttons(item: device.Container) {
     if item.state == .running {
-        ui.Button("Stop", icon: .square) {
+        ui.Button("Stop", icon: .square, role: .plain) {
             on press: device.stop(device.containers, container: item.id)
         }
-        ui.Button("Restart", icon: .rotate_cw) {
+        ui.Button("Restart", icon: .rotate_cw, role: .plain) {
             on press: device.restart(device.containers, container: item.id)
         }
-        ui.Button("Pause", icon: .pause) {
+        ui.Button("Pause", icon: .pause, role: .plain) {
             on press: device.pause(device.containers, container: item.id)
         }
     } else if item.state == .paused {
-        ui.Button("Resume", icon: .play) {
+        ui.Button("Resume", icon: .play, role: .plain) {
             on press: device.unpause(device.containers, container: item.id)
         }
-        ui.Button("Stop", icon: .square) {
+        ui.Button("Stop", icon: .square, role: .plain) {
             on press: device.stop(device.containers, container: item.id)
         }
     } else {
@@ -793,7 +812,7 @@ view images_page(c: Containers, engine_now: device.Containers, prompt: State<Tex
                                             on press: set(prompt, "tag:{reference_of(image)}")
                                         }
                                         ui.Button(
-                                            "Delete",
+                                            "Remove",
                                             icon: .trash,
                                             icon_only: true,
                                             role: .destructive,
@@ -850,7 +869,7 @@ view volumes_page(c: Containers, engine_now: device.Containers, prompt: State<Te
                             ) {
                                 trailing: {
                                     ui.Button(
-                                        "Delete",
+                                        "Remove",
                                         icon: .trash,
                                         icon_only: true,
                                         role: .destructive,

@@ -431,6 +431,8 @@ d-okktoj56 = Fenster
     .w-reading-device-rules = Geräteregeln werden gelesen
 
 d-vc4u4tnw = Geräteregeln
+    .w-firewalld-isn-t-available = firewalld ist nicht verfügbar
+    .w-try-again = Erneut versuchen
     .w-reading-device-rules = Geräteregeln werden gelesen
     .w-use-this-device-s-rules = Regeln dieses Geräts verwenden?
     .w-copy-the-firewall-rules-into-this = Kopiere die Firewall-Regeln in diesen Arbeitsbereich, damit seine Mitglieder sie sehen können.

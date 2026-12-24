@@ -74,13 +74,16 @@ fn reading() -> ResourceRef {
     ResourceRef::parse_id("firewall", "so.tilo.device#Firewall").expect("a resource id")
 }
 
-fn installed(reading_json: &str) -> Pane {
-    let app = Pane::install(&me(), SOURCE)
+fn before_import(reading_json: &str) -> Pane {
+    Pane::install(&me(), SOURCE)
         .delegating()
         .reading(&reading(), reading_json)
-        .rooted("Firewall");
-    // Opening the app reads this device's firewalld into an empty configuration.
-    let _ = app.try_call("import_device", vec![app.root_value()]);
+        .rooted("Firewall")
+}
+
+fn installed(reading_json: &str) -> Pane {
+    let app = before_import(reading_json);
+    app.call("import_device", vec![app.root_value()]);
     app
 }
 
@@ -259,10 +262,16 @@ fn the_zone_page_reads_the_active_zone_and_its_details() {
 }
 
 #[test]
-fn opening_brings_in_the_devices_configuration() {
-    let app = installed(READING);
-    app.try_call("import_device", vec![app.root_value()])
-        .expect("the configuration is read");
+fn the_first_page_offers_to_copy_device_rules_before_listing_zones() {
+    let app = before_import(READING);
+    let initial = app.window();
+    assert!(!has(&initial, "Zones"));
+    let mut offers = Vec::new();
+    of_kind(initial.tree(), "ui.EmptyState", &mut offers);
+    let offer = offers.first().expect("the import offer");
+    assert_eq!(offer.props.get("action"), Some(&Value::text("Copy rules")));
+    initial.fire(&offer.key, "act").expect("copy the rules");
+    assert_eq!(applies(&app), 0);
     let window = app.window();
     for wanted in ["Public", "Work", "HTTPS", "Port 3389"] {
         assert!(has(&window, wanted), "{wanted} shows after the import");
@@ -433,7 +442,7 @@ fn a_refused_apply_says_what_the_device_said() {
 
 #[test]
 fn a_computer_without_a_running_firewall_says_so_and_how_to_try_again() {
-    let app = installed(MISSING);
+    let app = before_import(MISSING);
     let window = app.window();
     let words = shown(&window);
     assert!(
@@ -446,7 +455,15 @@ fn a_computer_without_a_running_firewall_says_so_and_how_to_try_again() {
             .any(|text| text == "firewalld is not running. Start it, then try again."),
         "{words:?}"
     );
-    assert!(words.iter().any(|text| text == "Try again"), "{words:?}");
+    assert!(!has(&window, "Zones"));
+    let mut states = Vec::new();
+    of_kind(window.tree(), "ui.EmptyState", &mut states);
+    let retry = states.first().expect("the read error");
+    assert_eq!(retry.props.get("action"), Some(&Value::text("Try again")));
+    assert!(!app.sent.names().iter().any(|name| name == "refresh"));
+    window.fire(&retry.key, "act").expect("retry the read");
+    assert!(app.sent.names().iter().any(|name| name == "refresh"));
+    assert_eq!(applies(&app), 0);
 }
 
 /// The Delete key deletes the rule it names, and the press asks first: handing the configuration
@@ -1105,9 +1122,23 @@ fn the_firewalls_controls_are_in_the_window_header() {
     let app = installed(READING);
     let window = app.window();
     let words = shown(&window);
-    for wanted in ["Stop", "Panic mode", "Apply", "Add rule", "Read firewalld"] {
+    for wanted in ["Stop", "Panic mode", "Apply", "Add rule"] {
         assert!(has(&window, wanted), "{wanted} is offered: {words:?}");
     }
+    let mut buttons = Vec::new();
+    of_kind(window.tree(), "ui.Button", &mut buttons);
+    let read = buttons
+        .into_iter()
+        .find(|button| {
+            button.props.get("accessible_name") == Some(&Value::text("Read device rules"))
+        })
+        .expect("the refresh icon names what it reads");
+    let before = applies(&app);
+    window
+        .fire(&read.key, "press")
+        .expect("read the device rules");
+    assert!(app.sent.names().iter().any(|name| name == "refresh"));
+    assert_eq!(applies(&app), before);
 }
 
 #[test]
