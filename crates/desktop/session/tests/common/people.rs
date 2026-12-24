@@ -1715,9 +1715,17 @@ impl Device {
             issuer.stop();
             issuer.start();
         }
-        let answer =
-            issuer.call_until_answered(tilo_device_identity::login::ISSUE, &json!({"wait": false}));
-        let ticket = answer["result"]["ticket"]
+        // Only the signed-in desktop can hand over a request for a ticket.
+        // A direct program connection to the daemon has no seat to ask.
+        let answer = issuer.act_confirming(
+            &at(
+                tilo_device_identity::login::PROVIDER,
+                tilo_device_identity::login::RESOURCE,
+                tilo_device_identity::login::ISSUE,
+            ),
+            &json!({"wait": false}),
+        );
+        let ticket = answer["update"]["output"]["value"]["ticket"]
             .as_str()
             .filter(|ticket| !ticket.is_empty())
             .unwrap_or_else(|| panic!("{} issued no ticket: {answer}", issuer.label));
