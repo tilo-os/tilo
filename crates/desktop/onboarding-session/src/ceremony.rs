@@ -873,7 +873,6 @@ impl Ceremony {
             .unwrap_or_else(|| identity_dir.join("primary.json"));
         match crate::identity::existing_identity_at(&identity_path) {
             Ok(identity) => {
-                self.joined_device = self.read_joined_device(&identity);
                 self.flow.resume_created(identity);
                 // The founding link is consumed on this boot. If sign-in happened before
                 // the settings service could save a step, keep it now so a power loss on
@@ -1345,8 +1344,15 @@ impl Ceremony {
     }
 
     fn refresh_backup_capability(&mut self) -> Result<(), ()> {
-        let path = &self.flow.minted().ok_or(())?.path;
-        self.backup_export_available = (self.backup_capability)(path).map_err(|_| ())?;
+        let identity = self.flow.minted().ok_or(())?;
+        self.backup_export_available = (self.backup_capability)(&identity.path).map_err(|_| ())?;
+        // The founding device can also have a public-only profile. Its daemon
+        // holds the root, so resuming setup there is not a device join.
+        self.joined_device = if self.backup_export_available {
+            None
+        } else {
+            self.read_joined_device(identity)
+        };
         if !self.backup_export_available && !self.identity_ready_page && self.tour_page.is_none() {
             // No recovery share is available here: omit the irrelevant form.
             self.identity_ready_page = true;
