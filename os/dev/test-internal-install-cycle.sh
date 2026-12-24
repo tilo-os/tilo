@@ -515,10 +515,10 @@ ic wait-step review --save "$evidence/07-plan.json" || die "installer did not re
 [ "$(field "$evidence/07-plan.json" /storage/method)" = alongside ] || die "expected an alongside installation"
 [ "$(field "$evidence/07-plan.json" /storage/confirmation_target)" = /dev/vda ] \
   || die "review selected a different disk"
-wait_screen 07-review 'Review[[:space:]]+your[[:space:]]+choices' 60 3 || die "installer did not draw Review"
-review="$(ocr_flat "$out/07-review.txt")"
-grep -Eqi 'Also[[:space:]]+holds[[:space:]]+the[[:space:]]+running[[:space:]]+installer' <<<"$review" \
+# The console confirmed Review. Wait for the disk warning itself, independent of the heading.
+wait_screen 07-review 'Also[[:space:]]+holds[[:space:]]+the[[:space:]]+running[[:space:]]+installer' 10 2 "" stop-at-view-error \
   || die "Review does not state that the disk also holds the running installer"
+review="$(ocr_flat "$out/07-review.txt")"
 grep -Eqi 'Linux[[:space:]]+stays[[:space:]]+untouched' <<<"$review" \
   || die "Review does not state that the existing system stays untouched"
 check_visible_allocation Review "$review"
