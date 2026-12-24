@@ -273,6 +273,26 @@ tilo_test_env::scenario! {
         assert_eq!(report.summary().limited, 1);
     }
 
+    phase a_loopback_feed_neither_invents_a_camera_nor_hides_a_real_one;
+    {
+        let root = tempfile::tempdir().unwrap();
+        let sys = root.path();
+        link(sys, "sys/devices/virtual/video4linux/video42", "sys/class/video4linux/video42");
+        write(sys, "sys/class/video4linux/video42/name", "Tilo Remote Camera\n");
+        let report = linux::probe_root(sys);
+        assert!(!component(&report, ComponentKind::Camera).present);
+
+        // Same name, later in the scan, with an actual USB driver.
+        link(sys, "sys/devices/pci/usb/video4linux/video5", "sys/class/video4linux/video5");
+        write(sys, "sys/class/video4linux/video5/name", "Tilo Remote Camera\n");
+        link(sys, "sys/bus/usb/drivers/uvcvideo", "sys/class/video4linux/video5/device/driver");
+        let report = linux::probe_root(sys);
+        let camera = component(&report, ComponentKind::Camera);
+        assert!(camera.present);
+        assert!(matches!(camera.reason, SupportReason::DriverBound { .. }));
+        assert_eq!(camera.state, SupportState::Unverified);
+    }
+
     phase board_without_smbios_can_export_an_identifiable_report;
     {
         let root = tempfile::tempdir().unwrap();

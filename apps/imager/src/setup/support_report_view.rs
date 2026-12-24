@@ -395,6 +395,7 @@ fn routine_observation(component: &ComponentSupport) -> bool {
                 | SupportReason::StartsHere { .. }
                 | SupportReason::DisplaysActive { .. }
                 | SupportReason::InputDevices { .. }
+                | SupportReason::AcpiTables { tables: 1.. }
                 | SupportReason::AcOnly
                 | SupportReason::Battery { .. }
         )

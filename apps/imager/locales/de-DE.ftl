@@ -341,7 +341,10 @@ installer-hardware-component-input = Tastatur und Zeigegeräte
 installer-hardware-reason-driver-bound-one = { $device } nutzt im laufenden System { $driver }.
 installer-hardware-reason-driver-bound-many = { $count } Geräte nutzen im laufenden System einen Treiber.
 installer-hardware-reason-hybrid-graphics = { $device } nutzt { $driver }; es ist mehr als ein Grafikadapter vorhanden.
-installer-hardware-reason-driver-missing = Für { $count } Geräte ist im laufenden System kein Treiber gebunden.
+installer-hardware-reason-driver-missing = { $count ->
+    [one] Für ein Gerät ist auf diesem System kein Treiber aktiv.
+   *[other] Für { $count } Geräte ist auf diesem System kein Treiber aktiv.
+}
 installer-hardware-reason-virtual-adapter = Es ist nur { $device } vorhanden; das ist ein virtueller Grafikadapter.
 installer-hardware-reason-open-nvidia = { $device } nutzt den quelloffenen Nvidia-Treiber.
 installer-hardware-reason-platform-pipeline = { $device } nutzt eine Kamerakette, die sich hier nicht prüfen lässt.
