@@ -783,8 +783,8 @@ def app_unit(root: Path, path: str) -> Path | None:
     return None
 
 
-def reads_app(package: str, directory: Path, units: set[Path]) -> bool:
-    """Whether a package's own sources compile one of these apps.
+def app_inputs(package: str, directory: Path, units: set[Path]) -> Iterable[Path]:
+    """Package-relative source paths that compile one of these apps.
 
     A package compiles an app it embeds: one of its files names the app's path in
     `include_str!`/`include_bytes!`, or its build script reads the apps directory (watching it
@@ -808,10 +808,12 @@ def reads_app(package: str, directory: Path, units: set[Path]) -> bool:
         # CATALOGUE_SURFACES and watches apps/tl/{app}, not the entire tree.
         # Keep checking explicit paths and names even for those three scripts.
         if any(needle in text for needle in needles) or any(f'"{name}"' in text for name in names):
-            return True
+            yield Path("build.rs")
+            return
         if package not in {"tilo-app-fleet", "tilo-fleet-catalogue", "tilolang-workspace"}:
             if any(marker in text for marker in ("apps/tl", 'join("tl")', "join('tl')")):
-                return True
+                yield Path("build.rs")
+                return
     for source in directory.rglob("*.rs"):
         if source == script or "target" in source.relative_to(directory).parts:
             continue
@@ -825,12 +827,16 @@ def reads_app(package: str, directory: Path, units: set[Path]) -> bool:
             code, literals = rust_source.lex(text)
             if any(needle in code or any(needle in lit.value for lit in literals)
                    for needle in needles):
-                return True
-    return False
+                yield source.relative_to(directory)
 
 
-def app_readers(root: Path, paths: list[str], packages: dict[str, dict]) -> set[str]:
-    """The members whose build compiles one of these tilolang app sources."""
+class AppReaders(NamedTuple):
+    linted: set[str]
+    libraries: set[str]
+
+
+def app_readers(root: Path, paths: list[str], packages: dict[str, dict]) -> AppReaders:
+    """Lint every embedder. Only library inputs can affect a downstream compile."""
     units: set[Path] = set()
     unplaced: list[str] = []
     for path in paths:
@@ -840,10 +846,14 @@ def app_readers(root: Path, paths: list[str], packages: dict[str, dict]) -> set[
         else:
             units.add(unit)
     found = set(reading_packages(root, unplaced)) if unplaced else set()
+    libraries = found.copy()
     for name, package in packages.items():
-        if reads_app(name, Path(package["manifest_path"]).parent, units):
+        for source in app_inputs(name, Path(package["manifest_path"]).parent, units):
             found.add(name)
-    return found
+            if not rust_surface.internal_path(source):
+                libraries.add(name)
+                break
+    return AppReaders(found, libraries)
 
 
 def select(root: Path, push: Push, files: set[str]) -> Selection | None:
@@ -873,8 +883,11 @@ def select(root: Path, push: Push, files: set[str]) -> Selection | None:
     rust_unowned = [path for path in unowned if path.endswith(".rs")]
     app_sources = [path for path in unowned if path.endswith(".tl")]
     readers = set(reading_packages(root, rust_unowned)) if rust_unowned else set()
+    reaching |= readers & members
     if app_sources:
-        readers |= app_readers(root, app_sources, packages)
+        apps = app_readers(root, app_sources, packages)
+        readers |= apps.linted
+        reaching |= apps.libraries & members
     if rust_unowned or app_sources:
         # A package that reads one of these compiles it, so its lint covers it;
         # one no package reads is a file CI builds outside the workspace.
@@ -887,9 +900,7 @@ def select(root: Path, push: Push, files: set[str]) -> Selection | None:
             else:
                 say(f"pre-push: no workspace package reads {named}, so CI builds them outside "
                     "the check; they are not linted here")
-        reaching |= readers & members
-        owners |= readers & members
-    seeds = set(owners)
+    seeds = owners | (readers & members)
     if WORKSPACE_LOCK in files:
         reached = lock_seeds(root, push, members)
         if reached is None:
@@ -919,8 +930,10 @@ def select(root: Path, push: Push, files: set[str]) -> Selection | None:
     quiet = []
     for owner in sorted(seeds - reaching):
         own = sorted(path for path, name in owned.items() if name == owner)
-        if not push.comparisons or any(rust_surface.change_reaches(root, base, head, directories.get(owner, ""), own)
-               for base, head in push.comparisons):
+        if own and (not push.comparisons or any(
+            rust_surface.change_reaches(root, base, head, directories.get(owner, ""), own)
+            for base, head in push.comparisons
+        )):
             reaching.add(owner)
         else:
             quiet.append(owner)

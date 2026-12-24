@@ -1953,7 +1953,7 @@ class AppReadGateTests(unittest.TestCase):
     compiles. Only a package that embeds the app compiles it, and the push lints that one."""
 
     def selection(self, *files: str, source: str = "pub fn answer() -> u32 { 42 }\n",
-                  build: str | None = None):
+                  build: str | None = None, test_embed: bool = False):
         module = pre_push_lint()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1974,6 +1974,15 @@ class AppReadGateTests(unittest.TestCase):
                 "targets": [{"kind": ["lib"]}],
                 "dependencies": [],
             }]}
+            if test_embed:
+                (root / "native/tests").mkdir()
+                (root / "native/tests/embed.rs").write_text(
+                    'const APP: &str = include_str!("../../apps/tl/fixture/app.tl");\n')
+                metadata["packages"].append({
+                    "name": "consumer",
+                    "manifest_path": str(root / "consumer/Cargo.toml"),
+                    "dependencies": [{"path": str(root / "native")}],
+                })
             push = module.Push(set(files), [], [], [])
             with unittest.mock.patch.object(module, "cargo_metadata", return_value=metadata):
                 return module.select(root, push, set(files))
@@ -1987,6 +1996,15 @@ class AppReadGateTests(unittest.TestCase):
             "apps/tl/fixture/app.tl",
             source='const APP: &str = include_str!("../../apps/tl/fixture/app.tl");\n')
         self.assertEqual(selection.native, ["fixture-native"])
+
+    def test_test_only_embed_lints_its_package_without_compiling_consumers(self):
+        path = "apps/tl/fixture/app.tl"
+        tests = self.selection(path, test_embed=True)
+        self.assertEqual(tests.linted, ["fixture-native"])
+        self.assertEqual(tests.dependants, [])
+        both = self.selection(path, test_embed=True,
+                              source='const APP: &str = include_str!("../../apps/tl/fixture/app.tl");\n')
+        self.assertEqual(both.dependants, ["consumer"])
 
     def test_a_documented_app_path_is_not_an_embed(self):
         path = "apps/tl/fixture/app.tl"
@@ -2012,10 +2030,10 @@ class AppReadGateTests(unittest.TestCase):
                 ("tilolang-workspace", "crates/lang/tilolang-workspace"),
             )
         }
-        self.assertEqual(module.app_readers(ROOT, ["apps/tl/migrate/app.tl"], packages), set())
+        self.assertEqual(module.app_readers(ROOT, ["apps/tl/migrate/app.tl"], packages).linted, set())
         for path in ("apps/tl/chat/app.tl", "apps/tl/settings/accounts.tl"):
             with self.subTest(path=path):
-                self.assertEqual(module.app_readers(ROOT, [path], packages), {"tilolang-workspace"})
+                self.assertEqual(module.app_readers(ROOT, [path], packages).libraries, {"tilolang-workspace"})
 
     def test_a_rust_file_no_package_owns_still_lints_its_reader(self):
         selection = self.selection("tools/example.rs")
