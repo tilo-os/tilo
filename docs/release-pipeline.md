@@ -400,6 +400,14 @@ boot chain or put a board's bootloader at the right location on an SD card.
 
 ### Qualify and publish a release
 
+Before building, run `python3 -I tools/ci/imager_preflight.py --os-tag vos-2026.12.21.2`
+with your proposed tag. On a trusted host, an operator can add
+`--server-config-stdin` and supply the server TOML on standard input to
+check grants. Without it, the grant check stays open and the command exits
+nonzero. Read the affected job names. The generic index publishes via
+OpenID Connect. Each Snapdragon publisher needs a separate grant for
+`REGISTRY_TOKEN` on the protected tag to write to `code.tilo.so`.
+
 For an OS-only release, tag the reviewed release branch with a new protected
 tag such as `vos-2026.12.21.2`. The last number identifies the attempt.
 The build reads the signed registry history to choose one generation for both architectures.
