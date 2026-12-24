@@ -2306,22 +2306,23 @@ mod cases {
         {
             let s = sheet();
             let blank = s.call_ref("new_event", &[("c", Value::resource(&s.root))]);
-            s.call(
-                "discard_draft",
-                &[
-                    ("c", Value::resource(&s.root)),
-                    ("e", Value::resource(&blank)),
-                ],
-            );
+            let commands = |event: &ResourceRef| {
+                let page = s.window("event_page", vec![Value::resource(event)]);
+                of_kind(page.tree(), "ui.MenuItem")
+                    .into_iter()
+                    .filter_map(|node| text_prop_opt(node, "label"))
+                    .collect::<Vec<_>>()
+            };
+            assert!(commands(&blank).iter().any(|label| label == "Discard this event"));
+            s.call("discard_draft", &[("e", Value::resource(&blank))]);
             assert!(s.projected(&s.root, "events").is_empty(), "nothing is left");
             let written = s.make("Standup", TODAY);
-            let why = s.refusal(
-                "discard_draft",
-                &[
-                    ("c", Value::resource(&s.root)),
-                    ("e", Value::resource(&written)),
-                ],
-            );
+            let menu = commands(&written);
+            assert!(menu.iter().any(|label| label == "Delete event"), "{menu:?}");
+            assert!(!menu.iter().any(|label| {
+                label == "Discard this event" || label.starts_with("Restore this date")
+            }), "{menu:?}");
+            let why = s.refusal("discard_draft", &[("e", Value::resource(&written))]);
             assert!(why.contains("something in it"), "{why}");
             assert_eq!(s.projected(&s.root, "events").len(), 1);
 
@@ -2337,13 +2338,7 @@ mod cases {
                         &[("e", Value::resource(&timed)), ("minutes", Value::Int(minutes))],
                     );
                 }
-                let why = s.refusal(
-                    "discard_draft",
-                    &[
-                        ("c", Value::resource(&s.root)),
-                        ("e", Value::resource(&timed)),
-                    ],
-                );
+                let why = s.refusal("discard_draft", &[("e", Value::resource(&timed))]);
                 assert!(why.contains("something in it"), "{why}");
                 assert_eq!(s.projected(&s.root, "events").len(), 2);
                 assert_eq!(s.read(&timed, "remind_min"), Value::Int(minutes));

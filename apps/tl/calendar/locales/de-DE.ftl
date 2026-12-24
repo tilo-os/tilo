@@ -541,7 +541,8 @@ d-yeztwom7 = Skip this date
 
 d-yeztwom7-day = Day
 
-d-ows6cr6i = Restore this date
+d-ows6cr6i = Diesen Termin wiederherstellen
+    .w-no-skipped-dates-to-restore = Keine übersprungenen Termine zum Wiederherstellen
     .doc = Gives a skipped date of a repeating event back.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
@@ -650,7 +651,8 @@ d-bd3x7ejn = Cancel this date
 
 d-bd3x7ejn-at = At
 
-d-25bxqiqq = Restore this date
+d-25bxqiqq = Änderung an diesem Termin zurücknehmen
+    .w-no-changed-dates-to-restore = Keine geänderten Termine zum Wiederherstellen
     .doc = Gives a cancelled or moved date of a series back.
     .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
@@ -700,8 +702,6 @@ d-awfwvmso = Diesen Termin verwerfen
     .doc = Throws away an event nothing was written in yet: what a person's New event leaves when they decide against it.
     .w-the-event-has-something-in-it = Der Termin enthält bereits etwas
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
-
-d-awfwvmso-e = E
 
 d-qg4djklq = Auf einen anderen Tag verschieben
     .doc = Verschiebt den Termin auf einen anderen Tag. Uhrzeit, Dauer und Vorlauf der Erinnerung bleiben gleich.

@@ -855,6 +855,7 @@ action restore_date(e: Event, day: Date) (
 ) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    applies not e.exdates.is_empty() "No skipped dates to restore"
     e.exdates.remove(day.iso())
 }
 
@@ -1075,6 +1076,7 @@ destructive action restore_occurrence(e: Event, at: Time) (
 ) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    applies not calendar.events.matching(Event.recurrence_of(e)).is_empty() "No changed dates to restore"
     if let o = apart(e, at) { calendar.events.remove(o) }
 }
 
@@ -1427,16 +1429,13 @@ fn copied(e: Event) -> Event {
 
 /// Throws away an event nothing was written in yet: what a person's New event leaves when they
 /// decide against it.
-destructive action discard_draft(c: Calendars, e: Event) (
-    icon: .trash,
-    label: "Discard this event",
-) {
+destructive action discard_draft(e: Event) (icon: .trash, label: "Discard this event") {
     // Only an event nothing was written in has a draft to let go: one with words is the
     // person's work, and deleting it is Delete event.
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require pristine(e) "The event has something in it"
     applies pristine(e) "The event has something in it"
-    c.events.remove(e)
+    calendar.events.remove(e)
 }
 
 /// Whether nothing was put in an event since it was made: its title, its place, its notes and
@@ -4304,7 +4303,7 @@ template view event_body(e: Event) {
                     spacer()
                     if pristine(e) {
                         ui.Button(std.say("Discard"), icon: .trash, role: .plain) {
-                            on press: discard_draft(calendar, e)
+                            on press: discard_draft(e)
                         }
                     } else {
                         ui.MenuButton(std.say("Move"), icon: .arrow_right, role: .plain) {
