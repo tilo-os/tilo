@@ -256,6 +256,7 @@ fn open_disk_details(app: &mut TestHost, viewport: (u32, u32)) -> (f64, f64) {
     app.with_widget::<InstallerPreview, _>(|preview| {
         assert!(control(preview, "installer.storage.capacity").is_some());
         assert!(control(preview, "installer.storage.before").is_some());
+        assert!(control(preview, "installer.storage.unallocated").is_some());
     })
     .unwrap();
     (point.x, point.y)
@@ -319,11 +320,67 @@ fn storage_at_compact_widths_shows_the_full_resize_before_opening_details() {
             says("installer.storage.impact", 162 << 30);
             says("installer.storage.temporary", 42 << 30);
             assert!(control(preview, "installer.storage.retained").is_some());
-            assert!(control(preview, "installer.storage.unallocated").is_some());
+            assert!(control(preview, "installer.storage.keep").is_none());
             assert!(control(preview, "installer.storage.before").is_none());
             assert!(control(preview, "installer.storage.capacity").is_none());
         });
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn storage_at_compact_widths_can_return_to_a_fit_without_resizing() {
+    use crate::backend::plan::tests::windows_basis;
+    use crate::setup::staging::probe::HostFacts;
+
+    let viewport = (320, 568);
+    let mut app = Walk::at(Page::Storage, viewport, Theme::light());
+    let facts = || HostFacts {
+        basis: Some(windows_basis(512, 420, 100, false)),
+        bitlocker_protected: false,
+        blockers: Vec::new(),
+    };
+    app.edit(|preview| preview.storage.accept(facts()));
+    app.settle();
+    let resizing = |preview: &mut InstallerPreview| {
+        preview.storage.admit().unwrap();
+        preview
+            .storage
+            .plan
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .shrink
+            .is_some()
+    };
+    assert!(!app.view(resizing));
+    app.act([InstallerPreviewEffect::SetStorageSize { gib: 64 }]);
+    app.edit(|preview| preview.storage.accept(facts()));
+    assert!(app.view(resizing));
+    for (tag, theme, size) in [
+        ("dark-text2", Theme::dark().with_text_scale(2.0), (320, 800)),
+        ("dark", Theme::dark(), (1180, 820)),
+        ("light", Theme::light(), viewport),
+    ] {
+        app.harness().resize(size).unwrap();
+        app.harness().set_theme(theme.with_reduce_motion(true));
+        app.settle();
+        app.focus("installer.storage.keep");
+        paint_app(
+            &mut app,
+            "installer-storage-fit",
+            &["installer.storage.keep", "installer.next"],
+            size,
+            tag,
+        );
+    }
+    app.click("installer.storage.keep");
+    assert!(!app.view(resizing));
+    // One more GiB crosses the alignment and staging boundary.
+    let fit = app.view(|preview| preview.storage.preferred_gib.unwrap());
+    app.act([InstallerPreviewEffect::SetStorageSize { gib: fit + 1 }]);
+    assert!(app.view(resizing));
 }
 
 #[cfg(unix)]

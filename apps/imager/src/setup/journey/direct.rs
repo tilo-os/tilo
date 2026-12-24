@@ -71,6 +71,14 @@ fn allocated_bytes(plan: &crate::backend::plan::Plan) -> u64 {
         .sum()
 }
 
+fn retained_bytes(plan: &crate::backend::plan::Plan) -> u64 {
+    allocated_bytes(plan)
+        - plan
+            .shrink
+            .as_ref()
+            .map_or(0, |s| s.from_bytes - s.to_bytes)
+}
+
 /// The same upper bound as final review, with setup space included.
 pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
     use super::{Text, illustration::SetupArt, layout, t, t_args};
@@ -83,17 +91,7 @@ pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Co
         "installer-storage-reclaim",
         &[("temporary", sized_up(temporary, Units::Gibibytes).into())],
     );
-    // Count GPT-usable sectors only. Free space inside a filesystem
-    // still belongs to its partition.
-    let disk = &plan.basis.disk;
-    let allocated = allocated_bytes(plan);
-    let released = plan
-        .shrink
-        .as_ref()
-        .map_or(0, |s| s.from_bytes - s.to_bytes);
-    let retained = allocated - released;
-    let usable = (disk.last_usable_lba - disk.first_usable_lba + 1) * disk.sector_bytes;
-    let remaining = usable - retained - total;
+    let retained = retained_bytes(plan);
     layout::related()
         .push(Box::new(disk_line(
             &t("installer-storage-after"),
@@ -111,17 +109,15 @@ pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Co
             &t("installer-storage-retained"),
             Text::new(&sized(retained, Units::Binary)).with_id("installer.storage.retained"),
         )))
-        .push(Box::new(disk_line(
-            &t("installer-storage-unallocated"),
-            Text::new(&Formats::current().sized_down(remaining, Units::Binary))
-                .with_id("installer.storage.unallocated"),
-        )))
 }
 
 pub(super) fn disk_details(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
     use super::{Text, illustration::SetupArt, layout, t};
     let disk = &plan.basis.disk;
     let allocated = allocated_bytes(plan);
+    // Count GPT-usable sectors only, excluding space inside filesystems.
+    let usable = (disk.last_usable_lba - disk.first_usable_lba + 1) * disk.sector_bytes;
+    let remaining = usable - retained_bytes(plan) - allocation(plan).0;
     let used = sized_of(allocated, disk.size_bytes, Units::Binary);
     layout::related()
         .push(Box::new(disk_line(
@@ -129,6 +125,11 @@ pub(super) fn disk_details(plan: &crate::backend::plan::Plan) -> ui::widget::Col
             Text::new(&used).with_id("installer.storage.before"),
         )))
         .push(Box::new(SetupArt::drive(plan, false)))
+        .push(Box::new(disk_line(
+            &t("installer-storage-unallocated"),
+            Text::new(&Formats::current().sized_down(remaining, Units::Binary))
+                .with_id("installer.storage.unallocated"),
+        )))
 }
 
 impl InstallerPreview {
