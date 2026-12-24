@@ -885,6 +885,34 @@ fn card_reference_yields_to_the_title_and_returns_after_resize() {
 }
 
 #[test]
+fn checklist_dates_share_a_column_across_short_and_long_titles() {
+    let theme = Theme::light();
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    let metrics = RowMetrics::new(&theme);
+    let task = |title| {
+        ListRowFace::new(title)
+            .leading(RowLeading::Checkbox {
+                checked: false,
+                icon: None,
+            })
+            .value("#12")
+    };
+    let short = task("Book a van");
+    let dated = short.clone().meta("Tomorrow");
+    let long = task("Give notice to the electricity company").meta("Saturday");
+    let pane = Rect::new(0.0, 0.0, 360.0, 48.0);
+    let first = dated.text_frame(pane, &metrics, &mut text, &theme);
+    let next = long.text_frame(pane, &metrics, &mut text, &theme);
+    assert!(first.title_cy < first.facts_cy);
+    assert_eq!(first.facts_cy, next.facts_cy);
+    assert_eq!(first.geo.meta_left, next.geo.meta_left);
+    assert_eq!(first.geo.meta_left, first.geo.text_x);
+    let plain = short.text_frame(pane, &metrics, &mut text, &theme);
+    assert_eq!(plain.title_cy, plain.facts_cy);
+    assert_eq!(plain.geo.leading, first.geo.leading);
+}
+
+#[test]
 fn a_crowded_checklist_keeps_the_title_and_date_readable() {
     let face = ListRowFace::new("Ring the letting agent")
         .leading(RowLeading::Checkbox {

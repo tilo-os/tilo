@@ -618,7 +618,11 @@ impl ListRowFace<'_> {
         let title = self.shown_title();
         let style = self.title_style(m);
         let width = text.measure_style(&title, None, &style).0;
-        if width <= self.title_width(geo, text, theme, m) {
+        // Match the web checklist breakpoint. Keep dates aligned under the
+        // title across a narrow list even when a short name leaves room beside
+        // it. A lone reference can stay at the end of the title line.
+        let dated = self.meta.is_some() || !self.meta_spans.is_empty();
+        if !(dated && rect.width() < 500.0) && width <= self.title_width(geo, text, theme, m) {
             return;
         }
         // A measured second line may only be needed because the facts
