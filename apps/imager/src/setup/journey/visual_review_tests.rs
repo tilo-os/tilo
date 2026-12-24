@@ -311,19 +311,20 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
         let root = app.harness().root_widget_mut();
         assert!(super::harness::control(root, "installer.target.media-unavailable").is_some());
         assert!(super::harness::control(root, "installer.next").is_none());
-        let root = app.harness().root_widget_mut();
-        let code = tilo_ui_base::widget::find_test_id_mut(root, "installer.target.guide-code")
-            .and_then(|w| w.as_any_mut())
-            .and_then(|w| w.downcast_mut::<ui::widget::QrWidget>())
-            .expect("the public family guide");
-        assert!(code.carries(b"https://tilo.so/docs/install/?mode=os&family=os-snapdragon"));
-        let rect = app.rect("installer.target.guide-code");
-        let (visible, _) =
-            super::harness::body_scroll_geometry(app.harness().root_widget_mut()).unwrap();
-        assert!(
-            visible.contains_rect(rect),
-            "guide {rect:?} outside {visible:?}"
-        );
+        super::harness::assert_model_guide(root, "os-snapdragon");
+        // Replacing the report must replace the link too.
+        for (vendor, model, variant, family) in [
+            ("Apple", "Mac16,10", "Apple M4", "os-mac"),
+            ("Raspberry Pi", "5", "Rev 1.0", "os-sbc"),
+        ] {
+            report.identity.manufacturer = Some(vendor.into());
+            report.identity.model = Some(model.into());
+            report.identity.variant = Some(variant.into());
+            let replacement = report.to_json().unwrap();
+            app.edit(|preview| preview.target.import_bytes(None, &replacement).unwrap());
+            app.settle();
+            super::harness::assert_model_guide(app.harness().root_widget_mut(), family);
+        }
         app.click("installer.target.use-model");
         assert!(app.view(|preview| preview.target.report().is_none()));
     }
