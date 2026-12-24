@@ -3088,6 +3088,14 @@ test('Assistant opens a published result in its live editor and keeps the conver
         log.scrollTop = 328;
         const plan = chat.querySelector('[data-k=one]');
         const narrow = innerWidth === 390;
+        // A busy browser may have finished the entrance by the next
+        // animation frame. Record which document actually started it.
+        const revealed = new Set();
+        pane.addEventListener('animationstart', event => {
+          if (event.animationName === 'tilo-view-enter' && event.target.matches('.w-split-body')) {
+            revealed.add(event.target.querySelector('article'));
+          }
+        });
         const entering = () => [...pane.querySelectorAll('.w-split-body')].some(body =>
           body.getAnimations().some(a => a.animationName === 'tilo-view-enter'));
         const side = document.querySelector('.w-side-view');
@@ -3100,15 +3108,18 @@ test('Assistant opens a published result in its live editor and keeps the conver
         plan.click();
         if (narrow) {
           await until(() => delayed);
-          if (entering() || side.textContent === 'Release plan') throw Error('Revealed unverified document');
+          if (revealed.size || entering() || side.textContent === 'Release plan') throw Error('Revealed unverified document');
           const progress = getComputedStyle(pane, '::after');
           if (progress.content === 'none' || (progress.animationName !== 'none') !==
               matchMedia('(prefers-reduced-motion: no-preference)').matches) throw Error('Unexpected progress motion');
           release();
         }
         await until(() => pane.querySelector('article') && answers.one);
-        if (entering() !== matchMedia('(prefers-reduced-motion: no-preference)').matches) {
-          throw Error('Document reveal missed the ready state or ignored reduced motion');
+        if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+          await until(() => revealed.has(pane.querySelector('article')));
+          if (revealed.has(null)) throw Error('Revealed the default page before the requested document');
+        } else if (revealed.size || entering()) {
+          throw Error('Document reveal ignored reduced motion');
         }
         release();
         if (!narrow) await until(() => answers.slow === false);
