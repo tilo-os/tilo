@@ -253,9 +253,11 @@ lets you start early. Choose **Later** to wait until first login, or choose
 how to sign in now.
 
 - **Sign in** if you already use Tilo. On a signed-in device, open
-  **Settings → Devices and access → Add a device**. Enter the code on
-  **Add this computer**, then approve the request on the other device.
-  Keep that device available to sign in again after installation.
+  **Settings** and choose **Add a device** under **Devices and access**.
+  Keep that device online. In Imager, enter the one-time code on
+  **Add this computer** and choose **Sign in** within 10 minutes.
+  Keep the code private. Anyone with it can sign in as you.
+  If you use this method again at first login, request a fresh code.
 - **New to Tilo** lets you start a workspace now. Enter the name others
   will see and choose **Create my identity**. The new identity stays
   on the current system. **Back it up before writing the drive.**
@@ -271,6 +273,8 @@ The backup holds your identity. It doesn't contain your files.
 At first login, choose **Use my existing Tilo identity → Restore from a backup**.
 Open the saved file and enter its passphrase. If you still have a signed-in
 device, you can choose **Use a code from another device** instead.
+See [first login](getting-started.md#first-login) for the recovery key and
+other sign-in options.
 
 ## Boot the installation medium
 
