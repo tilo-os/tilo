@@ -78,6 +78,7 @@ class CopyLanguageTests(unittest.TestCase):
             "a = Couldn't move the tab. Try again.",
             "b = Online, 80%",
             "c = Wi-Fi, VPN and USB over HDMI",
+            "display = Does your laptop have an LCD or OLED screen?",
             "d = Tap to click",
             "e = Click a window to focus it",
             "f = Hardware H.264/HEVC is ready",
