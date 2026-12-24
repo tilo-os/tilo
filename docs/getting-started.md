@@ -187,17 +187,26 @@ somewhere else, remove the USB after installation, and restart.
 
 ### Reading the USB-free installation preview
 
-This route is still in development. In **Space for Tilo**, choose how much
-space Tilo starts with. For example, choosing 64 GiB can require up to
-106 GiB on the disk. That includes up to 42 GiB for the installer. After
-your first sign-in, that temporary space becomes part of Tilo’s storage.
+This route is still in development. On **Space for Tilo**, check **Total
+for Tilo** to see how much room the installation could take. For example,
+a **Base size** of 64 GiB plus up to 42 GiB for setup needs up to 106 GiB
+on disk. After your first sign-in, the setup space becomes available for
+your files.
 
-If you close guided setup before installing, it remembers your size choice.
-When you reopen it, setup checks the disk again. If that size no longer fits,
-the storage page offers a new suggestion. Check the size and the partition
-change on the review screen. If Tilo can fit between
-existing partitions, their sizes stay the same. If the plan would shrink
-your current system’s partition, review both sizes before you proceed.
+Setup suggests a smaller base size if that lets you keep your existing
+partitions unchanged. If you increase the size, check the description
+above the slider. It shows which partition would shrink and its size
+before and after installation.
+
+To keep the partition unchanged, choose the size next to **Avoid resizing**.
+For example, **Use 49 GiB** sets the base size to 49 GiB. This option
+appears only when a smaller installation fits without shrinking a partition.
+If you don’t see it and the plan still calls for shrinking, go back to
+leave your disk unchanged.
+
+Setup remembers a size you choose and checks the disk again when you
+return. If that size no longer fits, setup suggests a new one. Check the
+total and the partition sizes again on the review screen before installing.
 
 ## First login
 
