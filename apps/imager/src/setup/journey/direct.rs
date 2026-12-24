@@ -36,13 +36,6 @@ fn allocation(plan: &crate::backend::plan::Plan) -> (u64, u64) {
     (total, temporary)
 }
 
-fn allocation_label(total: u64) -> String {
-    crate::setup::strings::t_args(
-        "installer-storage-allocation",
-        &[("total", sized_up(total, Units::Gibibytes).into())],
-    )
-}
-
 pub(super) fn space_needed(plan: &crate::backend::plan::Plan) -> String {
     let (total, temporary) = allocation(plan);
     crate::setup::strings::t_args(
@@ -61,30 +54,44 @@ pub(super) fn disk_capacity(bytes: u64) -> String {
     )
 }
 
-/// Keep the full cost next to the control, even with the partition map closed.
+fn disk_line(label: &str, amount: super::Text) -> super::Row {
+    use super::{Row, Text, TextRole};
+    Row::new()
+        .with_justify(taffy::JustifyContent::SpaceBetween)
+        .with_align_items(taffy::AlignItems::Center)
+        .push(Box::new(Text::new(label).with_role(TextRole::Label)))
+        .push(Box::new(amount))
+}
+
+/// The same upper bound as final review, with setup space included.
 pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
-    use super::{Text, TextRole, layout, t_args};
+    use super::{Text, illustration::SetupArt, layout, t, t_args};
     let (total, temporary) = allocation(plan);
-    let impact = allocation_label(total);
+    let impact = t_args(
+        "installer-storage-allocation",
+        &[("total", sized_up(total, Units::Gibibytes).into())],
+    );
     let reclaim = t_args(
         "installer-storage-reclaim",
         &[("temporary", sized_up(temporary, Units::Gibibytes).into())],
     );
     layout::related()
-        .push(Box::new(
+        .push(Box::new(disk_line(
+            &t("installer-storage-after"),
             Text::new(&impact)
-                .with_role(TextRole::Subheading)
+                .tone(tilo_ui_base::widget::Tone::Info)
                 .with_id("installer.storage.impact"),
-        ))
+        )))
+        .push(Box::new(SetupArt::drive(plan, true)))
         .push(Box::new(
             Text::new(&reclaim).with_id("installer.storage.temporary"),
         ))
 }
 
-/// Compare the same disk at the same scale. Count only GPT-usable sectors here.
-/// Space inside an existing filesystem is never unallocated disk space.
-pub(super) fn partition_map(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
-    use super::{Row, Text, TextRole, illustration::SetupArt, layout, t};
+/// Count only GPT-usable sectors. Space inside an existing filesystem
+/// is never unallocated disk space.
+pub(super) fn disk_details(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
+    use super::{Text, illustration::SetupArt, layout, t};
     let disk = &plan.basis.disk;
     let allocated: u64 = disk
         .partitions
@@ -99,39 +106,22 @@ pub(super) fn partition_map(plan: &crate::backend::plan::Plan) -> ui::widget::Co
     let usable = (disk.last_usable_lba - disk.first_usable_lba + 1) * disk.sector_bytes;
     let (total, _) = allocation(plan);
     let remaining = usable - retained - total;
-    let line = |label: &str, amount: Text| {
-        Row::new()
-            .with_justify(taffy::JustifyContent::SpaceBetween)
-            .with_align_items(taffy::AlignItems::Center)
-            .push(Box::new(Text::new(label).with_role(TextRole::Label)))
-            .push(Box::new(amount))
-    };
-    let before = layout::related()
-        .push(Box::new(line(
+    let used = sized_of(allocated, disk.size_bytes, Units::Binary);
+    layout::related()
+        .push(Box::new(disk_line(
             &t("installer-storage-before"),
-            Text::new(&sized_of(allocated, disk.size_bytes, Units::Binary))
-                .with_id("installer.storage.before"),
+            Text::new(&used).with_id("installer.storage.before"),
         )))
-        .push(Box::new(SetupArt::drive(plan, false)));
-    let after = layout::related()
-        .push(Box::new(line(
-            &t("installer-storage-after"),
-            Text::new(&allocation_label(total)).tone(tilo_ui_base::widget::Tone::Info),
-        )))
-        .push(Box::new(SetupArt::drive(plan, true)))
-        .push(Box::new(line(
+        .push(Box::new(SetupArt::drive(plan, false)))
+        .push(Box::new(disk_line(
             &t("installer-storage-retained"),
             Text::new(&sized(retained, Units::Binary)).with_id("installer.storage.retained"),
         )))
-        .push(Box::new(line(
+        .push(Box::new(disk_line(
             &t("installer-storage-unallocated"),
             Text::new(&Formats::current().sized_down(remaining, Units::Binary))
                 .with_id("installer.storage.unallocated"),
-        )));
-    layout::stack()
-        .with_rhythm(super::Rhythm::Sibling)
-        .push(Box::new(before))
-        .push(Box::new(after))
+        )))
 }
 
 impl InstallerPreview {

@@ -571,7 +571,7 @@ impl InstallerPreview {
                 .secondary_lines(3);
                 content = content
                     .push(Box::new(summary))
-                    .push(Box::new(direct::partition_map(plan)));
+                    .push(Box::new(direct::disk_details(plan)));
                 if let (Some(volume), Some(shrink)) = (&plan.basis.linux_btrfs_volume, &plan.shrink)
                 {
                     content = content.push(Box::new(
