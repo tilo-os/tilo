@@ -400,7 +400,13 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     } else if compact_width > 0.0 and not held.is_empty() { "restore" } else { front }
     let loose = running.len() + held.len()
     let count = saved.filter(i -> i.pinned or s.dock_running).len() + loose
-    let pins_split = count > loose and loose > 0
+    // The launcher and the first running apps share a single shelf until
+    // there are actual pinned shortcuts or minimized previews to separate.
+    let launcher_only = count == loose + 1
+        and saved.any(i -> i.key == "launcher" and (i.pinned or s.dock_running))
+    let pins_split = count > loose
+        and loose > 0
+        and (across or not launcher_only or running.is_empty())
     let windows_split = not running.is_empty() and not held.is_empty()
     let quiet = pins_split or windows_split or count == 1 and not across
     // Each divider adds its own width and one gap. The floating shelf
@@ -725,7 +731,7 @@ view dock_running_tiles(
 ) {
     // Share the parent lane with the pins. A nested row claims the full
     // available width and compresses the pinned icons into half their run.
-    for item in running {
+    for item in running.keyed_by(.key) {
         dock_tile(s, item, front, preview: preview, landings: landings)
     }
 }

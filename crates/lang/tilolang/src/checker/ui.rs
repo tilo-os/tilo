@@ -510,19 +510,50 @@ impl Checker<'_> {
             }
             return;
         }
-        let list = self.expr(iter, None);
-        let Some(elem) = self.element_of(&list.ty, iter.span) else {
+        // A transient list may have durable identities even without resource
+        // references. Evaluate its explicit key in the enclosing view, before
+        // building any children. Lazy positional rows cannot supply that key.
+        let (source, key) = match &iter.kind {
+            ExprKind::Call {
+                callee,
+                types,
+                args,
+                ..
+            } if types.is_empty()
+                && let ExprKind::Field { base, name } = &callee.kind
+                && name.name == "keyed_by"
+                && let [arg] = args.as_slice()
+                && arg.name.is_none()
+                && let Some(key) = super::optional::lambda_of(&arg.value) =>
+            {
+                (base.as_ref(), Some(key))
+            }
+            _ => (iter, None),
+        };
+        let list = self.expr(source, None);
+        let Some(elem) = self.element_of(&list.ty, source.span) else {
             return;
         };
-        let Some(super::boundary::Rows::Of(list)) =
-            self.rows_of(var, super::boundary::Rows::Of(list), &elem, body, parent)
-        else {
-            return;
+        let list = if key.is_some() {
+            list
+        } else {
+            let Some(super::boundary::Rows::Of(list)) =
+                self.rows_of(var, super::boundary::Rows::Of(list), &elem, body, parent)
+            else {
+                return;
+            };
+            list
         };
         let mut fl = self.new_for(list, &elem);
-        // A row says what it stands for: the id of the resource it is, or its place for a value
-        // the view made itself, which names no stored thing. A plain value stands by its place.
-        let part = if matches!(&elem, Ty::Record(key) if !crate::host::is_value(key)) {
+        self.push_sink();
+        let part = if let Some((param, body)) = key {
+            self.st.scopes.push(std::collections::HashMap::new());
+            self.bind_local(&param.name, fl.item_local);
+            let value = self.expr_as(&body, &Ty::Text);
+            self.st.scopes.pop();
+            // A key containing '/' must stay one segment in nested loops.
+            Ex::host(Imp::StrUrlEncode, vec![value], Ty::Text)
+        } else if matches!(&elem, Ty::Record(key) if !crate::host::is_value(key)) {
             Ex::host(
                 Imp::RowKey,
                 vec![
@@ -544,7 +575,6 @@ impl Checker<'_> {
             None => sep,
         };
         let key_local = self.fresh(Ty::Text);
-        self.push_sink();
         self.bind_local(var, fl.item_local);
         self.emit(Stmt::Set(key_local, suffix));
         self.st.keys.push(key_local);

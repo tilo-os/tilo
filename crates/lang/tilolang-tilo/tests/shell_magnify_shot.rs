@@ -2564,23 +2564,45 @@ fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
 
 #[test]
 fn the_first_running_app_joins_and_leaves_without_cutting_off_the_dock() {
+    check_running_apps("the macos preset", false);
+}
+
+#[test]
+fn inserting_an_app_before_notes_preserves_the_running_icons() {
+    check_running_apps("an afternoon of work", true);
+}
+
+fn check_running_apps(scenario: &str, launcher_only: bool) {
     use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
     use tilo_ui_base::{motion::note_source, tokens::MotionSource};
     use tilolang_runtime::ResourceRef;
 
     let mut shell = StagedWindow::staged(
-        "the macos preset",
+        scenario,
         (1280, 800),
         tilo_ui_base::Theme::light().with_reduce_motion(false),
     );
     let host = shell.instance.host().unwrap();
     let at = ResourceRef::parse_id("session:windows", "so.tilo.device#Windows").unwrap();
-    let (all, _) = host.runtime().reading(&at).unwrap();
+    let (mut all, _) = host.runtime().reading(&at).unwrap();
+    if launcher_only {
+        // Notes, Tasks and Gallery sort with Notes in the middle.
+        all["all"].as_array_mut().unwrap().truncate(3);
+    }
     let mut few = all.clone();
     few["all"].as_array_mut().unwrap().truncate(1);
+    if launcher_only {
+        crate::fixtures::set_reading(&host, "session:windows", &few);
+        shell.exchange();
+    }
     settle(&mut shell);
-    let mut now = Instant::now() + Duration::from_secs(1);
-    for windows in [&few, &all] {
+    let mut now = Instant::now().checked_add(Duration::from_secs(1)).unwrap();
+    let readings = if launcher_only {
+        [&all, &few]
+    } else {
+        [&few, &all]
+    };
+    for windows in readings {
         let before = tiles(&shell.harness.targets(), true);
         let old = with_monotonic_time(now, || shell.harness.render_rgba());
         with_monotonic_time(now, || {
@@ -2598,22 +2620,28 @@ fn the_first_running_app_joins_and_leaves_without_cutting_off_the_dock() {
         let after = tiles(&shell.harness.targets(), true);
         assert_ne!(before.len(), after.len());
         assert!((before[0].x0 - after[0].x0).abs() > 20.0);
-        // Layout has changed, but both outer icons still paint where they stood.
-        for tile in [&before[0], before.last().unwrap()] {
-            let x = usize_of_f64(tile.center().x);
-            let y = usize_of_f64(tile.center().y);
-            let mut changed = 0;
-            for row in y - 16..y + 16 {
-                for col in x - 16..x + 16 {
-                    let i = (row * 1280 + col) * 4;
-                    if (i..i + 3).any(|c| old[c].abs_diff(first[c]) > 32) {
-                        changed += 1;
-                    }
-                }
+        if launcher_only {
+            assert!(matches!((before.len(), after.len()), (2, 4) | (4, 2)));
+            for pair in after.windows(2) {
+                assert!((pair[1].x0 - pair[0].x1 - 4.0).abs() < 1.0);
             }
+        }
+        // Even a newly inserted neighbour must leave the old artwork
+        // intact on the first frame, including the middle of the run.
+        for tile in &before {
+            let left = usize_of_f64(tile.center().x - 16.0);
+            let top = usize_of_f64(tile.center().y - 16.0);
+            let changed = old
+                .chunks_exact(1280 * 4)
+                .zip(first.chunks_exact(1280 * 4))
+                .skip(top)
+                .take(32)
+                .flat_map(|(a, b)| a.chunks_exact(4).zip(b.chunks_exact(4)).skip(left).take(32))
+                .filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 32))
+                .count();
             assert!(changed < 100, "{changed} pixels jumped at {tile:?}");
         }
-        now += Duration::from_secs(1);
+        now = now.checked_add(Duration::from_secs(1)).unwrap();
         shell.frame_at(now);
     }
 }

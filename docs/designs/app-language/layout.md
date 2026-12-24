@@ -68,6 +68,11 @@ has played only the new one stands. `motion:` paces it; a press or a key plays i
 a change no hand made and reduced motion land at once. A change of the same page — a place moved, a
 zoom — is reconciled where it stands and never swaps.
 
+A loop over resources follows each resource by ID. For a short, changing list of computed
+values, use `for item in running.keyed_by(.key) { dock_tile(item) }` to keep the same control
+when a neighbour arrives or leaves. The selector returns a stable, unique `Text` per sibling.
+This builds the whole run in place. Use ordinary resource rows for long, virtualized lists.
+
 ## 4. Responding to space
 
 The primitives do most of it. For the rest, a view reads `space`, what its container offers:

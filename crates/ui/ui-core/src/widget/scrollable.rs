@@ -2565,7 +2565,18 @@ impl Widget for Scrollable {
             transform,
             &clip,
         );
-        let previous_viewport = env.push_viewport(self.content_viewport_rect());
+        // A contracting strip can still paint whole controls beyond its
+        // new ends. Cull against that same span until the slide finishes.
+        // Keep the cross-axis bleed decorative and hit testing unchanged.
+        let mut visible = self.content_viewport_rect();
+        if self.horizontal_strip() {
+            visible.x0 = clip.x0;
+            visible.x1 = clip.x1;
+        } else if self.strip && matches!(self.axis, ScrollAxis::Vertical) {
+            visible.y0 = clip.y0;
+            visible.y1 = clip.y1;
+        }
+        let previous_viewport = env.push_viewport(visible);
         // After a long jump the content fades in where it landed.
         let opacity = self.scroll_to.opacity(tilo_ui_base::motion::frame_now());
         self.fade_drawn.set(opacity);
