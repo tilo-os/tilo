@@ -24,7 +24,7 @@ use tilo_ui_base::widget::{DrawChild, Element, Spacer, Widget};
 pub(crate) struct RunLayout {
     pub growth: f64,
     pub margin: Rect,
-    /// Count only while placing a resting floating dock.
+    /// Count the floating dock’s items even while a hovered item is leaving.
     pub tiles: Option<usize>,
     pub edge: ChromeEdge,
     pub shift: Vec2,

@@ -875,41 +875,36 @@ impl Scrollable {
     /// keeps its rounded lift instead of a band cut square at the edge.
     /// Hit-testing and culling stay on [`Self::content_viewport_rect`].
     fn paint_clip_rect(&self, theme: &Theme) -> Rect {
-        let mut viewport = self.content_viewport_rect();
-        // A centred strip can shrink before the outgoing item fades and
-        // the opposite end slides in. Keep both old ends for that paint
-        // only. Never expose scrolled-out content or enlarge the hit area.
+        let viewport = self.content_viewport_rect();
+        let clip = if matches!(self.axis, ScrollAxis::Vertical) {
+            viewport.inflate(tilo_ui_base::chrome::row_bleed(theme), 0.0)
+        } else if self.strip && matches!(self.axis, ScrollAxis::Horizontal) {
+            viewport.inflate(0.0, tilo_ui_base::chrome::row_bleed(theme))
+        } else {
+            viewport
+        };
+        // A departing shortcut can still be magnified. Keep its painted
+        // height as well as both ends while it fades. Never extend the hit
+        // area or reveal scrolled-out items.
         if self.strip
             && let Some(previous) = self.shown.presented()
         {
             let old = previous.clip;
-            if self.horizontal_strip()
-                && old.width() > viewport.width()
-                && (old.center().x - viewport.center().x).abs() < 1.0
-                && !self.horizontal_overflows()
-                && self.painting_past_ends(viewport)
-            {
-                viewport.x0 = old.x0;
-                viewport.x1 = old.x1;
-            } else if matches!(self.axis, ScrollAxis::Vertical)
-                && old.height() > viewport.height()
-                && (old.center().y - viewport.center().y).abs() < 1.0
-                && !self.vertical_overflows()
-                && self.painting_past_ends(viewport)
-            {
-                viewport.y0 = old.y0;
-                viewport.y1 = old.y1;
+            let closing = if self.horizontal_strip() {
+                old.width() > viewport.width()
+                    && (old.center().x - viewport.center().x).abs() < 1.0
+                    && !self.horizontal_overflows()
+            } else {
+                matches!(self.axis, ScrollAxis::Vertical)
+                    && old.height() > viewport.height()
+                    && (old.center().y - viewport.center().y).abs() < 1.0
+                    && !self.vertical_overflows()
+            };
+            if closing && self.painting_past_ends(viewport) {
+                return old.union(clip);
             }
         }
-        if matches!(self.axis, ScrollAxis::Vertical) {
-            viewport.inflate(tilo_ui_base::chrome::row_bleed(theme), 0.0)
-        } else if self.strip && matches!(self.axis, ScrollAxis::Horizontal) {
-            // The ring around a lifted tile can reach above the lane.
-            // Keep the scrolling ends clipped, just as for a vertical list.
-            viewport.inflate(0.0, tilo_ui_base::chrome::row_bleed(theme))
-        } else {
-            viewport
-        }
+        clip
     }
 
     fn painting_past_ends(&self, viewport: Rect) -> bool {
@@ -2414,7 +2409,7 @@ impl Widget for Scrollable {
         }
         // The last child can extend past the flex wrapper. Remember the
         // measured extent so the next hover uses the same scroll range.
-        if self.strip && self.strip_lift <= 1e-4 {
+        if self.strip {
             let (extent, room) = if self.horizontal_strip() {
                 (&mut self.content_w, self.viewport_w)
             } else {
@@ -2426,7 +2421,12 @@ impl Widget for Scrollable {
             if *extent <= room + STRIP_FIT_EPS {
                 *extent = extent.min(room);
             }
-            self.strip_rest = *extent;
+            // If an item leaves during a wave, even the enlarged run can
+            // be shorter than the old resting length. Drop that stale
+            // range now so a fitting dock never flashes a scroll thumb.
+            if self.strip_lift <= 1e-4 || *extent < self.strip_rest {
+                self.strip_rest = *extent;
+            }
         }
         // A selected tile can move out of reach as the shelf narrows or
         // its resting buttons grow (for example when switching to touch).

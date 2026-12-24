@@ -1613,32 +1613,82 @@ fn a_compact_taskbar_keeps_the_last_app_beside_the_clock_menu() {
     assert!(shell.shows("Notifications"), "{:?}", shell.said());
 }
 
-#[test]
-fn a_fitting_phone_dock_leaves_the_running_marks_clear() {
+fn lane_at(widget: &dyn tilo_ui_base::Widget, tile: Rect) -> Option<bool> {
     use tilo_ui_base::widget::ScrollAxis;
     use ui::widget::Scrollable;
 
-    fn lane_at(widget: &dyn tilo_ui_base::Widget, tile: Rect) -> Option<bool> {
-        if let Some(lane) = widget.as_any().and_then(|a| a.downcast_ref::<Scrollable>())
-            && lane.is_strip()
-            && widget.get_rect().contains(tile.center())
-        {
-            let thumb = lane.thumb_rect(ScrollAxis::Horizontal);
-            if let Some(track) = thumb {
-                assert!(
-                    track.y0 >= tile.y1,
-                    "thumb {track:?} covers the marks under {tile:?}"
-                );
-            }
-            return Some(thumb.is_some());
+    if let Some(lane) = widget.as_any().and_then(|a| a.downcast_ref::<Scrollable>())
+        && lane.is_strip()
+        && widget.get_rect().contains(tile.center())
+    {
+        let thumb = lane.thumb_rect(ScrollAxis::Horizontal);
+        if let Some(track) = thumb {
+            assert!(
+                track.y0 >= tile.y1,
+                "thumb {track:?} covers the marks under {tile:?}"
+            );
         }
-        let mut found = None;
-        widget.for_each_child(&mut |child| {
-            found = found.or_else(|| lane_at(child, tile));
-        });
-        found
+        return Some(thumb.is_some());
     }
+    let mut found = None;
+    widget.for_each_child(&mut |child| {
+        found = found.or_else(|| lane_at(child, tile));
+    });
+    found
+}
 
+#[test]
+fn restoring_a_raised_preview_keeps_the_shelf_and_picture_visible() {
+    use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
+
+    let mut shell = StagedWindow::staged(
+        "the macos preset",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    settle(&mut shell);
+    let (x, y) = hover_front_minimize(&mut shell);
+    shell.harness.click_at(x, y);
+    shell.exchange();
+    let at = dock(&shell).last().unwrap().center();
+    shell.harness.hover_at(at.x, at.y);
+    settle(&mut shell);
+    let raised = dock(&shell);
+    let preview = raised.last().unwrap();
+    assert!(preview.width() > raised[0].width() * 1.4);
+    let before = shell.harness.render_rgba();
+    let now = Instant::now();
+    with_monotonic_time(now, || shell.harness.click_at(at.x, at.y));
+    for _ in 0..4 {
+        shell.frame_at(now);
+    }
+    let remaining = dock(&shell);
+    assert_eq!(remaining.len() + 1, raised.len());
+    let first = shell.harness.render_rgba();
+    // Sample the glass just outside Launcher and the top of the raised
+    // preview. Neither should turn into wallpaper on the press frame.
+    for point in [
+        Point::new(raised[0].x0 - 3.0, raised[0].center().y),
+        Point::new(preview.center().x, preview.y0 + 9.0),
+    ] {
+        let pixel = (usize_of_f64(point.y) * 1280 + usize_of_f64(point.x)) * 4;
+        assert!(
+            before[pixel].abs_diff(first[pixel]) < 16,
+            "lost the dock at {point:?}"
+        );
+    }
+    for ms in [0, 16, 32, 64, 128, 256] {
+        shell.frame_at(now + Duration::from_millis(ms));
+        assert_eq!(
+            lane_at(shell.harness.root_widget(), remaining[1]),
+            Some(false),
+            "scroll thumb at {ms} ms"
+        );
+    }
+}
+
+#[test]
+fn a_fitting_phone_dock_leaves_the_running_marks_clear() {
     // Six fractional widths round independently at this size. A real
     // overflow still needs a marker, even when the pointer is away.
     for (scenario, overflow) in [("the macos preset", false), ("a full dock", true)] {

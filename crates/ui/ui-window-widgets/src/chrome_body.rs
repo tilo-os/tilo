@@ -461,12 +461,13 @@ impl ChromeBody {
         let count = std::mem::replace(&mut self.painted_tiles, self.tiles);
         let now = frame_now();
         let motion = theme.motion();
+        let same_band = self.dock_anchor(previous).distance(self.dock_anchor(rect)) < 1.0
+            && (self.across(previous) - self.across(rect)).abs() < 1.0;
         if previous != rect
             && count > 0
             && self.tiles > 0
             && count != self.tiles
-            && self.dock_anchor(previous).distance(self.dock_anchor(rect)) < 1.0
-            && (self.across(previous) - self.across(rect)).abs() < 1.0
+            && same_band
             && let Some(source) =
                 tilo_ui_base::RowMotions::<usize>::caused_by_hand(now, motion.reduced())
         {
@@ -484,9 +485,18 @@ impl ChromeBody {
         let Some(rim) = &mut self.rim else {
             return rect;
         };
-        // Follow direct manipulation, resizing and magnification immediately.
-        if rim.target() != rect || motion.reduced() {
+        // The neighbour of a restored preview can still be settling. Carry
+        // that change through the running slide without restarting its clock.
+        if motion.reduced() || !same_band {
             rim.snap(rect);
+        } else if rim.target() != rect {
+            let target = rim.target();
+            rim.shift_by(Rect::new(
+                rect.x0 - target.x0,
+                rect.y0 - target.y0,
+                rect.x1 - target.x1,
+                rect.y1 - target.y1,
+            ));
         }
         if !rim.is_moving(now) {
             self.rim = None;
@@ -944,7 +954,7 @@ impl Decorator for ChromeBody {
         let run = crate::magnify::RunLayout {
             margin: self.margin,
             growth,
-            tiles: (self.reserve && self.shape == ChromeShape::Rounded && !growing).then_some(0),
+            tiles: (self.reserve && self.shape == ChromeShape::Rounded).then_some(0),
             edge: self.edge,
             shift,
             spare,
