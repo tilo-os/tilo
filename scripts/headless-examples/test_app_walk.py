@@ -4466,7 +4466,7 @@ class TheTurnAListIsWheeled(unittest.TestCase):
                 rows = super().targets(**filters)
                 for row in rows:
                     if row["name"] == "Calendar":
-                        y = 30 + 8 * sum(self.scrolls)
+                        y = 30 + 60 * sum(self.scrolls)
                         row["rect"][1] = y
                         row["shown"] = row["rect"] if 250 <= y <= 598 else None
                 return rows

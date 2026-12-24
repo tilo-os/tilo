@@ -5770,23 +5770,24 @@ class Walk:
                 f"the sheet {sheet_name!r} around {lower_name!r} to settle", settled,
                 TURN_END_WITHIN if turns else 30.0, 0.08)
             y = (top + bottom) / 2
-            # Even a clipped row has a position in the list. Follow it
-            # from either side, taking smaller turns near the target so
-            # an accelerated wheel cannot jump across the whole sheet.
-            turn = 48.0
+            # Pixel input ends with a finger lift and can coast past a
+            # whole sheet. Use wheel notches for a bounded turn. Even
+            # a clipped row has a position that tells us which way.
+            turn = 4
             if found is not None and found.get("rect") and found["rect"][3] > 0:
                 _, fy, _, fh = found["rect"]
                 if drawn(found) and fy >= top and fy + fh <= bottom:
                     return {"scrolled_to": wanted, "turns": turns, "rect": found["rect"]}
                 offset = fy + fh / 2 - y
                 up = offset < 0
-                turn = min(turn, max(8.0, abs(offset) / 6))
+                if abs(offset) < bottom - top:
+                    turn = 2
             else:
                 # A virtual list may not have placed the row yet.
                 up = turns >= 30
             before = self.session.presented_frames()
             self.session.control({"op": "scroll", "x": x, "y": y,
-                                  "dy": turn if up else -turn})
+                                  "unit": "notch", "dy": turn if up else -turn})
             # The turn's own frame, before another is decided on: the controls are read as drawn,
             # and a read taken before that frame says the row did not move, so the turn after it
             # scrolls past the row the first one brought into view.
