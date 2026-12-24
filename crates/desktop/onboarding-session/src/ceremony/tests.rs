@@ -934,15 +934,23 @@ tilo_test_env::scenario! {
 
     phase a_person_a_sign_in_made_opens_setup_at_its_backup_with_no_step;
     {
-        let directory = TempDir::new().expect("identity directory");
-        write_fixture_identity(directory.path());
+        // On an installed system the daemon keeps the root. The session
+        // sees only a public record, just as on a later device.
+        let home = TempDir::new().unwrap();
+        let directory = home.path().join("identity");
+        let public = ed25519_dalek::SigningKey::from_bytes(&[7; 32])
+            .verifying_key()
+            .to_bytes();
+        let record = tilo_identity::store::public_member_record("New user", [128; 3], public)
+            .unwrap();
+        write_private_member_fixture(&directory, &record);
         let device = Device::new();
         assert!(
             !progress::unfinished(&device.paths),
             "the sign-in recorded no step before the session read the settings"
         );
         let backup = Ceremony::new_in_session(
-            directory.path().to_path_buf(),
+            directory.clone(),
             SessionPaths {
                 identity: Some(device.identity()),
                 ..SessionPaths::default()
@@ -960,9 +968,10 @@ tilo_test_env::scenario! {
         assert!(!backup.page().identity_ready_page);
         drop(backup);
         assert_eq!(device.step(), Some(Stage::IdentityReady));
-        let restarted = device.restarted(directory.path());
+        let restarted = device.restarted(&directory);
         assert_eq!(restarted.page().step(), Step::Backup);
         assert!(!restarted.page().identity_ready_page);
+        assert!(restarted.page().joined_device.is_none());
     }
 
     phase recovery_never_resumes_a_step_that_assumes_the_identity_signs;
@@ -2055,6 +2064,7 @@ tilo_test_env::scenario! {
         reopened.restore_progress();
         reopened.refresh_backup_capability().unwrap();
         assert!(reopened.page().identity_ready_page);
+        assert!(reopened.page().joined_device.is_some());
         assert!(!reopened.page().backup_was_verified);
         // Existing tutorial progress survives the same canonical capability refresh.
         reopened.tour_page = Some(TourPage::Organise);
