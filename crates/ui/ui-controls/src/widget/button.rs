@@ -2707,14 +2707,15 @@ impl Button {
         painter.paint(&mut PaintCtx::new(scene, transform, text_renderer, theme));
     }
 
-    fn is_launcher_tile(&self) -> bool {
-        self.role == ButtonRole::Tile && self.icon == Some(tilo_ui_base::icons::Icon::LayoutGrid)
+    fn has_tile_motion(&self) -> bool {
+        self.role == ButtonRole::Tile
+            && self.icon.is_some_and(tilo_ui_base::icons::tile::has_motion)
     }
 
-    // A stationary pointer can still be over the launcher after an arrow
+    // A stationary pointer can still be over a tile after an arrow
     // key moves the wave. A pointer move can leave the keyboard ring on.
     fn face_hovered(&self) -> bool {
-        if self.is_launcher_tile() && tilo_ui_base::focus_visible::navigating() {
+        if self.has_tile_motion() && tilo_ui_base::focus_visible::navigating() {
             self.focus_visible()
         } else {
             self.is_hovered() && self.interaction.supports_hover()
@@ -3315,9 +3316,9 @@ impl Widget for Button {
         } else if previous != states {
             // Press, focus, disabled and selection feedback must be immediate.
             // Only ease the surface coming under the pointer or being released.
-            // The launcher opens on keyboard focus too. Its focus ring
-            // still paints immediately, independently of the moving panes.
-            let before = if self.is_launcher_tile() {
+            // Tile art responds to keyboard focus too. Its focus ring
+            // still paints immediately, independently of the moving layers.
+            let before = if self.has_tile_motion() {
                 previous.with(States::FOCUSED, interact.focused)
             } else {
                 previous
@@ -3457,7 +3458,7 @@ impl Widget for Button {
         let mut cached = std::mem::take(&mut self.face);
         let mut face = self.face_paint(&metrics, &label, hint, moment);
         let (target, edge, ink) = face.colors(theme);
-        if self.is_launcher_tile() && !theme.motion().reduced() && !interact.disabled {
+        if self.has_tile_motion() && !theme.motion().reduced() && !interact.disabled {
             let end = f32::from(interact.hovered && !interact.pressed);
             face.opening = self.fade_from.map_or(end, |(_, start)| {
                 start + (end - start) * moment.progress.clamp(0., 1.)

@@ -9050,9 +9050,11 @@ dialog.w-emoji-pane {
     & > .w-btn.tile:is(:hover,:active):enabled { background: transparent; }
   }
 }
-/* The same input that steers the wave opens the launcher's four panes.
+/* The same input that steers the wave moves the layers of the aimed icon.
    The SVG stays put so neither the pointer target nor the badge moves. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  /* A raised bubble or pencil can cross the SVG edge into the tile inset. */
+  .w-magnify.tiled > .w-btn.tile > .tile-mark { overflow: visible; }
   .w-magnify.tiled > .w-btn.tile > .tile-mark > path[data-pane] {
     transition: translate var(--tilo-fade, 130ms) ease-out;
   }

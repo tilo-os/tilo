@@ -957,13 +957,18 @@ enum Face {
     Plain,
     Calendar(u8),
     Clock(u16),
-    Launcher(f64),
+    Moving(Icon, f64),
 }
 
 impl Face {
     fn for_tile(icon: Icon, day: i64, minute: Option<i64>) -> Self {
         match icon {
-            Icon::LayoutGrid => Self::Launcher(0.0),
+            Icon::LayoutGrid
+            | Icon::Folder
+            | Icon::FolderOpen
+            | Icon::MessageSquare
+            | Icon::Mail
+            | Icon::FileText => Self::Moving(icon, 0.),
             Icon::Calendar => u8::try_from(day)
                 .ok()
                 .filter(|day| (1..=31).contains(day))
@@ -980,15 +985,23 @@ impl Face {
         }
     }
 
-    // One unit on the 24-unit face leaves a full pixel inside the tile
-    // even at compact sizes. Both cast shadows travel with their panes.
-    fn launcher_offset(self, layer: usize) -> Option<(f64, f64)> {
-        let Self::Launcher(_) = self else { return None };
-        match layer {
-            0 | 2 => Some((-1., -1.)),
-            1 | 5 => Some((1., 1.)),
-            3 => Some((1., -1.)),
-            4 => Some((-1., 1.)),
+    // Offsets are in the same 24-unit coordinates as the art. Keep the
+    // fixed backing still and carry the shadows with their moving layers.
+    fn offset(self, layer: usize) -> Option<(f64, f64)> {
+        let Self::Moving(icon, _) = self else {
+            return None;
+        };
+        match (icon, layer) {
+            (Icon::LayoutGrid, 0 | 2) => Some((-1., -1.)),
+            (Icon::LayoutGrid, 1 | 5) => Some((1., 1.)),
+            (Icon::LayoutGrid, 3) => Some((1., -1.)),
+            (Icon::LayoutGrid, 4) => Some((-1., 1.)),
+            // Fan two sheets out of the pocket, leaving their feet tucked in.
+            (Icon::Folder | Icon::FolderOpen, 2) => Some((-1., -3.)),
+            (Icon::Folder | Icon::FolderOpen, 3) => Some((1., -1.5)),
+            (Icon::MessageSquare, 2..=4) => Some((0., -1.5)),
+            (Icon::Mail, 4 | 5) => Some((0., -2.)),
+            (Icon::FileText, 4..=7) => Some((1., -2.)),
             _ => None,
         }
     }
@@ -1017,8 +1030,13 @@ pub fn paint_with_time(
     paint_interactive(scene, transform, rect, icon, day, minute, 0.)
 }
 
+/// Only these marks need to track hover and keyboard focus inside the tile.
+pub fn has_motion(icon: Icon) -> bool {
+    matches!(Face::for_tile(icon, 0, None), Face::Moving(..))
+}
+
 /// Draw a live tile with its current control feedback. The paths stay
-/// cached through motion. Only the four launcher panes move apart.
+/// cached through motion, including while the pointer reverses direction.
 pub fn paint_interactive(
     scene: &mut Scene,
     transform: Affine,
@@ -1039,7 +1057,7 @@ pub fn paint_interactive(
         icon,
         mark.iter(),
         Artwork::Tile(match Face::for_tile(icon, day, minute) {
-            Face::Launcher(_) => Face::Launcher(opening.clamp(0., 1.)),
+            Face::Moving(icon, _) => Face::Moving(icon, opening.clamp(0., 1.)),
             face => face,
         }),
     );
@@ -1087,9 +1105,9 @@ fn paint_layers(
         let at = face.rotation(i).map_or(local, |degrees| {
             local * Affine::rotate_about(degrees.to_radians(), (12., 12.))
         });
-        let at = if let Face::Launcher(open) = face
+        let at = if let Face::Moving(_, open) = face
             && open > 0.
-            && let Some((x, y)) = face.launcher_offset(i)
+            && let Some((x, y)) = face.offset(i)
         {
             at.pre_translate((x * open, y * open).into())
         } else {
@@ -1135,7 +1153,7 @@ fn write_layers(out: &mut String, mark: impl Iterator<Item = &'static Layer>, fa
     out.push_str(r#"<svg class="tile-mark" viewBox="0 0 24 24" aria-hidden="true">"#);
     for (i, ([r, g, b, a], d)) in mark.enumerate() {
         out.push_str("<path ");
-        if let Some((x, y)) = face.launcher_offset(i) {
+        if let Some((x, y)) = face.offset(i) {
             let _ = write!(out, r#"data-pane style="--pane-shift:{x}px {y}px" "#);
         }
         if let Some(degrees) = face.rotation(i) {
@@ -1291,6 +1309,12 @@ mod tests {
             let mut svg = String::new();
             write_svg(&mut svg, icon);
             assert_eq!(svg.contains("tile-mark"), illustrated);
+            assert_eq!(
+                svg.contains("data-pane"),
+                has_motion(icon),
+                "{}",
+                icon.name()
+            );
             assert_eq!(
                 paint(
                     &mut scene,

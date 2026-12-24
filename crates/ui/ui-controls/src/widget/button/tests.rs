@@ -1339,12 +1339,26 @@ fn an_enabled_icon_only_glyph_reads_on_its_face() {
 }
 
 #[test]
-fn launcher_panes_reverse_with_the_pointer_and_settle_when_motion_is_reduced() {
+fn tile_layers_reverse_with_the_pointer_and_settle_when_motion_is_reduced() {
+    use tilo_ui_base::icons::Icon;
+    for icon in [
+        Icon::LayoutGrid,
+        Icon::Folder,
+        Icon::FolderOpen,
+        Icon::MessageSquare,
+        Icon::Mail,
+        Icon::FileText,
+    ] {
+        check_tile_motion(icon);
+    }
+}
+
+fn check_tile_motion(icon: tilo_ui_base::icons::Icon) {
     use crate::testing::dispatch;
     use tilo_process_services::time::{now, testing::with_monotonic_time};
     use tilo_ui_base::synthetic_input::{cursor_moved, key_event, keyboard_input};
     let mut theme = Theme::light().with_reduce_motion(false);
-    let mut button = Button::icon_only("apps", tilo_ui_base::icons::Icon::LayoutGrid, "Launcher")
+    let mut button = Button::icon_only("apps", icon, icon.name())
         .role(ButtonRole::Tile)
         .on_click(|| {});
     let bounds = Rect::new(0., 0., 56., 56.);
