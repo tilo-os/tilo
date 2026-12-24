@@ -11,8 +11,8 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 use tilo_ui_base::icons::Icon;
+use tilo_ui_base::motion::{Disclose, Feedback, Presence, frame_now};
 use tilo_ui_base::paint::PaintCtx;
-use tilo_ui_base::{motion::Disclose, motion::Presence};
 
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
@@ -264,6 +264,7 @@ pub struct DisclosureRow {
     on_open_toggle: Option<Box<dyn FnMut(bool)>>,
     hovered: bool,
     pressed: bool,
+    release: Option<Box<Feedback>>,
     focused: bool,
     /// An inset rule under the row: a row of its list follows
     /// ([`crate::widget::Section`] sets it).
@@ -307,6 +308,7 @@ impl DisclosureRow {
             on_open_toggle: None,
             hovered: false,
             pressed: false,
+            release: None,
             focused: false,
             separator: false,
             dense: false,
@@ -564,17 +566,51 @@ impl DisclosureRow {
         wanted.min((line * 0.4).max(0.0))
     }
 
+    // Presses land immediately. Ease back to the current hover tint without
+    // leaving a trail when the pointer simply crosses several headers.
+    fn release_press(&mut self) {
+        if !std::mem::take(&mut self.pressed) {
+            return;
+        }
+        self.dirty = true;
+        if !self.motion.reduced() && !self.motion.still() {
+            let now = frame_now();
+            let mut release = Feedback::default();
+            release.set(true, self.motion, now);
+            release.set(false, self.motion, now);
+            self.release = Some(Box::new(release));
+        }
+    }
+
+    fn header_lift(&self) -> f32 {
+        let hover = if self.hovered && self.environment.supports_hover() {
+            0.5
+        } else {
+            0.0
+        };
+        if self.pressed {
+            1.0
+        } else if let Some(release) = &self.release {
+            let now = frame_now();
+            if self.motion.reduced() || self.motion.still() || !release.is_moving(now) {
+                hover
+            } else {
+                hover + (1.0 - hover) * release.level(now)
+            }
+        } else {
+            hover
+        }
+    }
+
     fn paint_header(&self, ctx: &mut PaintCtx<'_>) {
         let theme = ctx.theme;
         let colors = &theme.tokens.colors;
         let radius = f64::from(theme.tokens.radii.item);
         let bleed = tilo_ui_base::chrome::row_bleed(theme);
         let outer = self.header.inflate(bleed, 0.0);
-        if self.hovered || self.pressed {
-            let fill = colors.lift_on(
-                colors.surfaces.content,
-                if self.pressed { 1.0 } else { 0.5 },
-            );
+        let lift = self.header_lift();
+        if lift > 0.0 {
+            let fill = colors.lift_on(colors.surfaces.content, lift);
             ctx.scene.fill(
                 vello::peniko::Fill::NonZero,
                 ctx.transform,
@@ -949,6 +985,23 @@ impl Widget for DisclosureRow {
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         let children = ctx.taffy.children(ctx.node_id).unwrap_or_default();
+        // A trailing button may consume the move. Disarm the header first
+        // so returning from the button cannot complete an abandoned press.
+        let over = match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = Point::new(position.x / ctx.scale_factor, position.y / ctx.scale_factor);
+                Some(self.header.contains(p) && !self.over_trailing(p))
+            }
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => Some(false),
+            _ => None,
+        };
+        if let Some(over) = over {
+            self.dirty |= self.hovered != over;
+            self.hovered = over;
+            if !over {
+                self.release_press();
+            }
+        }
         if let Some(control) = &mut self.trailing
             && let Some(&node) = children.get(1)
         {
@@ -959,26 +1012,18 @@ impl Widget for DisclosureRow {
             }
         }
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                let p = Point::new(position.x / ctx.scale_factor, position.y / ctx.scale_factor);
-                let over = self.header.contains(p) && !self.over_trailing(p);
-                if over != self.hovered {
-                    self.hovered = over;
-                    self.dirty = true;
-                }
-                if !over {
-                    self.pressed = false;
-                }
-            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
                 ..
             } if self.hovered => {
                 match state {
-                    ElementState::Pressed => self.pressed = true,
+                    ElementState::Pressed => {
+                        self.release = None;
+                        self.pressed = true;
+                    }
                     ElementState::Released if self.pressed => {
-                        self.pressed = false;
+                        self.release_press();
                         self.set_open(!self.is_open());
                     }
                     ElementState::Released => {}
@@ -1051,7 +1096,10 @@ impl Widget for DisclosureRow {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.state.is_moving()
+        self.release
+            .as_ref()
+            .is_some_and(|fade| fade.is_moving(frame_now()))
+            || self.state.is_moving()
             || self.reveal_unlaid()
             || self.body.needs_animation_frame()
             || self
@@ -1072,6 +1120,7 @@ impl Widget for DisclosureRow {
 
     fn needs_redraw(&self) -> bool {
         self.dirty
+            || self.release.is_some()
             || self.state.is_moving()
             || (self.body.needs_redraw() || self.body.needs_animation_frame())
             || self
@@ -1082,6 +1131,11 @@ impl Widget for DisclosureRow {
 
     fn mark_drawn(&mut self) {
         self.dirty = false;
+        if let Some(release) = &self.release
+            && (self.motion.reduced() || self.motion.still() || !release.is_moving(frame_now()))
+        {
+            self.release = None;
+        }
         self.body.mark_drawn();
         if let Some(control) = &mut self.trailing {
             control.mark_drawn();

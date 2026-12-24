@@ -131,6 +131,30 @@ tilo_test_env::scenario! {
         };
         let mut host = harness(DisclosureRow::from_props("summary", row(None)));
         let rect = host.root::<DisclosureRow>().get_rect();
+        for (cancel, reduced) in [
+            (winit::event::WindowEvent::CursorLeft { device_id: winit::event::DeviceId::dummy() }, false),
+            (winit::event::WindowEvent::Focused(false), true),
+        ] {
+            use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
+
+            host.set_theme(tilo_ui_base::Theme::light().with_reduce_motion(reduced));
+            host.relayout();
+            let now = Instant::now();
+            with_monotonic_time(now, || {
+                host.press_and_hold_at(rect.center().x, rect.y0 + 8.0);
+                host.send(&cancel);
+                assert_eq!(host.root::<DisclosureRow>().needs_animation_frame(), !reduced);
+            });
+            with_monotonic_time(now + Duration::from_secs(1), || {
+                host.poll_frame().unwrap();
+                assert!(!host.root::<DisclosureRow>().needs_animation_frame());
+            });
+            host.send(&winit::event::WindowEvent::Focused(true));
+            host.hover_at(rect.center().x, rect.y0 + 8.0);
+            host.release_here();
+            assert!(!host.root::<DisclosureRow>().is_open());
+            assert!(queue.take().is_empty());
+        }
         host.click_at(rect.center().x, rect.y0 + 8.0);
         assert!(host.root::<DisclosureRow>().is_open());
         assert_eq!(
