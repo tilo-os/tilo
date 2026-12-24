@@ -597,10 +597,10 @@ impl Issued {
             .filter(|code| !code.is_empty())
             .ok_or("This computer did not return a device code")?;
         let lifetime = Duration::from_nanos(tilo_device_identity::login::TICKET_LIFETIME_NS);
-        self.ticket = Some((
-            requested + lifetime,
-            zeroize::Zeroizing::new(code.to_owned()),
-        ));
+        let until = requested
+            .checked_add(lifetime)
+            .ok_or("Cannot calculate when the device code expires")?;
+        self.ticket = Some((until, zeroize::Zeroizing::new(code.to_owned())));
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
