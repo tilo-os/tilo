@@ -394,7 +394,8 @@ impl Described for DeclaredModal {
         dialog.set_icon(icon);
         dialog.set_description(description);
         let heading = heading.filter(|heading| !heading.is_empty());
-        if heading != self.heading {
+        let step_changed = heading != self.heading;
+        if step_changed {
             dialog.set_header(
                 heading
                     .as_deref()
@@ -402,9 +403,9 @@ impl Described for DeclaredModal {
             );
             self.heading = heading;
         }
-        // A sheet opens at its top: a body the person scrolled the last time they had it open
-        // starts where the sheet stands, never where they left it.
-        if open && !dialog.is_open() {
+        // A newly opened sheet or a new step starts at the top. Preserve
+        // the reading position when rows change within the same step.
+        if open && (!dialog.is_open() || step_changed) {
             dialog.content_mut().set_offset_y(0.0);
         }
         dialog.set_open(open);
@@ -1743,6 +1744,42 @@ mod tests {
         #[expect(clippy::cast_possible_truncation, reason = "a test window's height")]
         let shown = body.height() as f32;
         (scroll.max_offset_y() + shown, scroll.offset_y() + shown)
+    }
+
+    #[test]
+    fn a_new_sheet_step_starts_at_the_top_with_one_scroll_area() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let props = |heading| ModalProps {
+            title: "Set up a backup".into(),
+            heading,
+            open: true,
+            primary: Some("Next".into()),
+            secondary: Some("Cancel".into()),
+            ..ModalProps::default()
+        };
+        let mut modal = DeclaredModal::new(ModalProps {
+            body: vec![rows(30)],
+            ..props(None)
+        });
+        let theme = tilo_ui_base::theme::Theme::light();
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let mut place = |modal: &mut DeclaredModal| {
+            let mut tree = taffy::TaffyTree::<()>::new();
+            let mut nodes = std::collections::HashMap::new();
+            let node = modal.build_layout(&mut tree, &theme, &mut nodes);
+            solve_in(modal, &mut tree, node, &nodes, &mut text, (320.0, 568.0));
+        };
+        place(&mut modal);
+        modal.dialog().content_mut().set_offset_y(180.0);
+        assert!(modal.set_props(props(None)));
+        assert!(modal.dialog().content().offset_y() > 0.0);
+        assert!(modal.set_props(props(Some("Choose what to back up".into()))));
+        place(&mut modal);
+        let dialog = modal.dialog();
+        assert!(dialog.content().offset_y() < 0.5);
+        let viewport = dialog.content().content_viewport_rect();
+        assert!(viewport.y0 >= dialog.header_rect().unwrap().y1);
+        assert!(viewport.y1 <= dialog.body_rect().y1 + 0.5);
     }
 
     /// A declared sheet holding more rows than its room shows scrolls to its last row: its body

@@ -2884,11 +2884,18 @@ impl<C: Widget + 'static> Widget for ModalDialog<C> {
             })
             .collect();
         let closable = self.as_dyn_mut().closable();
+        // A step can add a heading in this very solve. The size from
+        // apply_layout still belongs to the previous step. Using it would
+        // give the body a second scroll range under the footer.
+        let header_height = self
+            .header_node
+            .and_then(|header| taffy.layout(header).ok())
+            .map_or(self.header_size.1, |layout| f64::from(layout.size.height));
         let spec = ModalSpec::new(&self.title)
             .icon(self.icon)
             .actions(&actions)
             .body_height(window.height())
-            .header_height(self.header_size.1)
+            .header_height(header_height)
             .max_width(self.max_width)
             .closable(closable)
             .dismiss_on_scrim(self.dismiss_on_scrim)

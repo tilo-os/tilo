@@ -314,8 +314,14 @@ impl ListRow {
     fn apply(&mut self, props: ListRowProps) {
         let icon = props.glyph();
         self.value_digits = props.column_digits();
-        self.secondary_line_count = props.preview_lines();
-        self.secondary_shown = None;
+        // A selection or icon update can repaint without a new layout.
+        // Keep the measured lines for the same caption. Painting it at
+        // its limit instead would lift the title out of the row.
+        let lines = props.preview_lines();
+        if self.secondary_line_count != lines || self.secondary != props.secondary {
+            self.secondary_shown = None;
+        }
+        self.secondary_line_count = lines;
         let ListRowProps {
             key: _,
             title,
@@ -696,6 +702,25 @@ mod tests {
         assert_ne!(before.value, after.value);
         let expected = crate::widget::ColorSwatch::new(crate::color::parse_hex("#a8cdf5").unwrap());
         assert_eq!(after.value, Some(expected.spoken_name()));
+    }
+
+    #[test]
+    fn checking_a_choice_keeps_its_caption_at_the_measured_height() {
+        let props = |selected| ListRowProps {
+            title: "Everything".into(),
+            secondary: Some("All records and their history".into()),
+            secondary_lines: 4,
+            choice: Some(selected),
+            ..ListRowProps::default()
+        };
+        let mut row = ListRow::from_props("all", props(false));
+        let theme = tilo_ui_base::theme::Theme::dark();
+        tilo_ui_controls::testing::lay_out_in(&mut row, 320.0, 60.0, &theme).unwrap();
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let mut height = |row: &ListRow| row.with_face(|face| face.height(&mut text, &theme));
+        let before = height(&row);
+        assert!(row.set_props(props(true)));
+        assert!((height(&row) - before).abs() < 0.5);
     }
 
     #[test]

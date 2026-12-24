@@ -1034,6 +1034,33 @@ fn a_touch_presses_each_footer_action_within_its_target() {
 }
 
 #[test]
+fn a_phone_sheet_shares_a_row_when_three_finger_targets_and_their_labels_fit() {
+    let touch = InteractionEnvironment::TOUCH;
+    let window = Rect::new(0.0, 0.0, 320.0, 568.0);
+    let mut text = TextRenderer::new();
+    for (primary, one_row) in [("Next", true), ("Choose another folder", false)] {
+        let actions = [
+            ModalAction::primary(primary),
+            ModalAction::secondary("Cancel"),
+            ModalAction::alternate("Back"),
+        ];
+        let spec = ModalSpec::new("Backup")
+            .actions(&actions)
+            .body_height(800.0);
+        let sheet = layout_for(window, &spec, &mut text, &Theme::light(), touch);
+        for (index, button) in sheet.actions.iter().enumerate() {
+            assert!(button.width().min(button.height()) >= f64::from(touch.minimum_target()));
+            assert_eq!(sheet.hit(button.center()), Some(ModalHit::Action(index)));
+            assert!(button.y0 >= sheet.body.y1);
+            for other in &sheet.actions[..index] {
+                assert_eq!(button.intersect(*other).area(), 0.0);
+                assert_eq!(button.y0 == other.y0, one_row);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_phone_sheet_keeps_a_single_exit_beside_a_short_title_and_clear_of_the_grip() {
     use tilo_ui_app::app::driver::Framed;
     let _settled = tilo_ui_base::motion::testing::settled();

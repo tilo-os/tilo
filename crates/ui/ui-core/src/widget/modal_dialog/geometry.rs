@@ -311,17 +311,31 @@ fn footer_geometry(
     let label = ControlSize::Regular.label_style(theme);
     let label_pad = f64::from(spacing.s4);
     let min_w = f64::from(spacing.s12) * 2.0;
-    let widths: Vec<_> = spec
+    let mut widths: Vec<_> = spec
         .actions
         .iter()
         .map(|action| {
             let (width, _) = text_renderer.measure_style(action.label, None, &label);
-            (f64::from(width) + label_pad * 2.0).max(min_w)
+            (f64::from(width).ceil() + label_pad * 2.0).max(min_target)
         })
         .collect();
     let gap = f64::from(spacing.s2);
     let gaps = widths.len().saturating_sub(1) as f64;
-    let stacked = widths.iter().sum::<f64>() + gaps * gap > available_width;
+    // The usual minimum keeps short answers balanced. Give up only
+    // that spare width before spending another row of the sheet.
+    let room = available_width - gaps * gap;
+    let required = widths.iter().sum::<f64>();
+    let stacked = required > room;
+    if !stacked && !widths.is_empty() {
+        let even = (room / widths.len() as f64).min(min_w);
+        let wanted = widths.iter().map(|w| (even - w).max(0.0)).sum::<f64>();
+        if wanted > 0.0 {
+            let share = ((room - required) / wanted).min(1.0);
+            for width in &mut widths {
+                *width += (even - *width).max(0.0) * share;
+            }
+        }
+    }
     let height = if widths.is_empty() {
         0.0
     } else {
