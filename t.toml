@@ -1076,12 +1076,15 @@ env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 # app's ids lock nor its translations, so the package's own locked check runs after them: a
 # declaration the committed app.ids lacks, or a translation of words the source no longer has,
 # fails here rather than in the next build of the app.
+# Reuse the host compiler that app-surfaces and catalogue-coverage already need.
+# These checks read source and translations. Waiting for a second native compiler
+# on the ARM image builder adds no coverage to a single lint invocation.
 [[check]]
 name = "app-lints/tl/{app}"
-run = "/target/app-surfaces-tool/$(uname -m)/tilolang check --lint apps/tl/{app} && /target/app-surfaces-tool/$(uname -m)/tilolang check apps/tl/{app}"
-needs = ["app-surfaces-tool-{arch}", "font-seed"]
+run = "/target/app-surfaces-tool/x86_64/tilolang check --lint apps/tl/{app} && /target/app-surfaces-tool/x86_64/tilolang check apps/tl/{app}"
+needs = ["app-surfaces-tool-x86_64", "font-seed"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
-requires = ["arch=any"]
+requires = ["arch=x86_64"]
 on = ["dispatch", "idle:30m", "stable"]
 [check.matrix]
 app = ["activity", "api-tester", "assistant", "backups", "board", "browser", "calculator", "calendar", "camera", "canvas", "captures", "cards", "chat", "chip-design", "clocks", "code-editor", "console", "contacts", "containers", "counter", "db-client", "diffmerge", "discord", "discussion", "disk-usage", "disks", "ebook", "feeds", "files", "firewall", "gallery", "git-client", "hex-editor", "lock", "logs", "mail", "maps", "messages", "migrate", "monitor", "music", "notes", "onboarding", "osk", "passwords", "pdf", "photos", "playback", "poker", "print-centre", "publisher", "remote", "scratchpad", "settings", "sheets", "shell", "shortcuts", "slides", "snippets", "speed-test", "store", "tasks", "terminal", "today", "totp", "tube", "typst-editor", "video", "video-editor", "views", "weather", "windows", "word-processor"]
@@ -1266,8 +1269,8 @@ default = false
 # at once.
 # The headless `tilolang` binary `app-surfaces` runs, built once per architecture without UI/window
 # deps so edits to apps/*.tl or fleet.json reuse it from cache in seconds instead of running
-# `cargo` on every push. A native binary: every check that runs it needs both builds and execs the
-# one its node can run (`$(uname -m)`).
+# `cargo` on every push. Only the fleet-wide lint job runs on either architecture
+# and needs both builds to select its native compiler at runtime.
 [[check]]
 name = "app-surfaces-tool-{arch}"
 requires = ["arch={arch}"]
