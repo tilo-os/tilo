@@ -5734,24 +5734,42 @@ class Walk:
         row the list never brings there is the step's failure."""
         wanted = pick(value["to"], self.variant)
         sheet_name, lower_name = value["in"], value["above"]
-        lower = until_shown(f"the control {lower_name!r}", lambda: control(self.session, lower_name))
 
-        def sheet() -> dict | None:
-            # The sheet itself stands around its answer; a control of the page under it that
-            # says the same words does not.
-            around = [target for target in targets_of(self.session, [sheet_name])
-                      if matches(target, sheet_name) and drawn(target)
-                      and target["rect"][1] < lower["rect"][1]
-                      and target["rect"][1] + target["rect"][3] > lower["rect"][1]]
-            return around[0] if around else None
+        def sheet():
+            # Read the row and both edges from one frame. A sheet can still be
+            # opening, or grow when the device publishes its installed apps.
+            targets = targets_of(self.session, [sheet_name, lower_name, wanted])
+            lower = named_in(targets, lower_name)
+            if lower is None or not drawn(lower):
+                return None
+            # Ignore a control behind the sheet that has the same title.
+            for target in targets:
+                if matches(target, sheet_name) and drawn(target):
+                    cx, cy, cw, ch = target["rect"]
+                    if cy < lower["rect"][1] < cy + ch:
+                        bottom = lower["rect"][1] - 8
+                        top = cy + (bottom - cy) / 3
+                        return cx + cw / 2, top, bottom, named_in(targets, wanted)
+            return None
 
-        card = until_shown(f"the sheet {sheet_name!r} around {lower_name!r}", sheet)
-        cx, cy, cw, _ = card["rect"]
-        bottom = lower["rect"][1] - 8
-        top = cy + (bottom - cy) / 3
-        x, y = cx + cw / 2, (top + bottom) / 2
         for turns in range(80):
-            found = named_in(targets_of(self.session, [wanted]), wanted)
+            # The first frame after a wheel turn can show the row on its
+            # way past. Read through the easing before deciding to stop
+            # or sending another turn in the same direction.
+            previous = None
+
+            def settled():
+                nonlocal previous
+                current = sheet()
+                if current is not None and current == previous:
+                    return current
+                previous = current
+                return None
+
+            x, top, bottom, found = until_value(
+                f"the sheet {sheet_name!r} around {lower_name!r} to settle", settled,
+                TURN_END_WITHIN if turns else 30.0, 0.08)
+            y = (top + bottom) / 2
             if found is not None and drawn(found):
                 _, fy, _, fh = found["rect"]
                 if fy >= top and fy + fh <= bottom:

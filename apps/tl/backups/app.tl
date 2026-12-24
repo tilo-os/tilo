@@ -529,6 +529,13 @@ action go_to_step(b: Backups, step: Text) {
     b.step = step
 }
 
+/// Return to an earlier setup step with the current answers.
+action revisit_step(b: Backups, index: Int) (label: "Back") {
+    if b.changing == "" and index >= 0 and index < step_index(b.step) {
+        b.step = if index == 0 { "what" } else if index == 1 { "where" } else { "often" }
+    }
+}
+
 /// Keep the backup in the connected account `account` (`place` empty), or on the drive with the
 /// file system `account` wherever it is plugged in (`place` is `drive`), called `name`.
 action choose_place(b: Backups, place: Text, account: Text, name: Text) {
@@ -1250,19 +1257,24 @@ view setup_sheet(b: Backups) {
         icon: .archive,
         open: true,
         primary: if b.changing != "" or b.step == "long" { "Done" } else { "Next" },
+        primary_enabled: b.step != "where" or chosen_account(b) != "",
         secondary: "Cancel",
+        tertiary: if b.changing == "" and b.step != "what" { "Back" },
     ) {
         on act_primary: if b.changing != "" or b.step == "long" {
             finish_setup(b)
         } else { go_to_step(b, next_step(b.step)) }
         on act_secondary: close_setup(b)
+        on act_tertiary: revisit_step(b, step_index(b.step) - 1)
         on dismiss: close_setup(b)
         body: {
             if b.changing == "" {
                 ui.Stepper(
                     steps: ["What", "Where", "How often", "How long"],
                     current: .some(step_index(b.step)),
-                )
+                ) {
+                    on station(i): revisit_step(b, i)
+                }
             }
             if b.step == "what" {
                 stack(gap: .related) {
@@ -1279,20 +1291,36 @@ view setup_sheet(b: Backups) {
                     }
                     ui.ListRow(
                         title: "Everything in {here_name()}",
+                        wrap_title: true,
                         secondary: "Every record with its whole history, its files, its members and its rules",
+                        secondary_lines: 4,
                         icon: if b.draft_only.is_empty() { .circle_check } else { .circle },
+                        selected: b.draft_only.is_empty(),
                     ) {
                         on activate: keep_everything(b)
                     }
-                    for a in keepable_apps() {
-                        ui.ListRow(
-                            title: a.name,
-                            secondary: "Only what {a.name} keeps, with its whole history",
-                            icon: if b.draft_only.contains(a.key) {
-                                .circle_check
-                            } else { .circle },
-                        ) {
-                            on activate: choose_app(b, a.key)
+                    let apps = keepable_apps()
+                    if not apps.is_empty() {
+                        stack(gap: .tight) {
+                            ui.Text("Specific apps", role: .label)
+                            ui.Text(
+                                "Choose one or more apps to back up just their records and history.",
+                                role: .caption,
+                                secondary: true,
+                            )
+                        }
+                        stack(gap: .none) {
+                            for a in apps {
+                                ui.ListRow(
+                                    title: a.name,
+                                    wrap_title: true,
+                                    icon: a.icon,
+                                    tile: true,
+                                    choice: b.draft_only.contains(a.key),
+                                ) {
+                                    on activate: choose_app(b, a.key)
+                                }
+                            }
                         }
                     }
                 }
@@ -1302,12 +1330,14 @@ view setup_sheet(b: Backups) {
                         ui.ListRow(
                             title: "No storage connected yet",
                             secondary: "Connect Nextcloud, a WebDAV server, Google Drive, Dropbox, OneDrive, iCloud or a server you reach over SFTP or SMB.",
+                            secondary_lines: 4,
                             icon: .cloud,
                         )
                     }
                     for a in places() {
                         ui.ListRow(
                             title: if a.name != "" { a.name } else { a.address },
+                            wrap_title: true,
                             secondary: a.provider,
                             icon: if b.draft_place == "" and chosen_account(b) == a.id {
                                 .circle_check
@@ -1330,6 +1360,7 @@ view setup_sheet(b: Backups) {
                         ui.ListRow(
                             title: "No drive plugged in",
                             secondary: "Plug in a USB drive or a disk to keep the backup on it.",
+                            secondary_lines: 3,
                             icon: .hard_drive,
                         )
                     }
@@ -1360,11 +1391,13 @@ view setup_sheet(b: Backups) {
                         } else {
                             "Another disk of this device, or a folder synced elsewhere"
                         },
+                        wrap_title: true,
+                        secondary_lines: 3,
                         icon: if b.draft_place == "folder" { .circle_check } else { .folder },
                     ) {
                         on activate: file.choose_folder(keep_in_folder(b))
                     }
-                    if b.draft_place != "folder" {
+                    if b.draft_place != "folder" and chosen_account(b) != "" {
                         stack(gap: .tight) {
                             ui.Text(
                                 if b.draft_place == "drive" {

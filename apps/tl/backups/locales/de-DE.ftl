@@ -475,7 +475,7 @@ d-7lta4opr = Einrichtungsblatt
     .w-connect-an-account = Konto verbinden
     .w-connect-another-account = Weiteres Konto verbinden
     .w-folder = Ordner
-    .w-tilo-backups = Tilo-Sicherungen
+    .w-tilo-backups = Tilo-Sicherungen/{ $here_name }
     .w-everything-is-sealed-on-this-device = Alles wird zuerst auf diesem Gerät versiegelt: Der Ort enthält nur Stücke, die er nicht lesen kann.
     .w-when-you-back-up = Wenn du sicherst
     .w-every-hour = Jede Stunde
@@ -503,7 +503,12 @@ d-7lta4opr = Einrichtungsblatt
     .w-folder-on-the-drive = Ordner auf dem Laufwerk
     .w-choose-what-to-back-up = Wähle, was gesichert wird
     .w-everything-in = Alles in { $here_name }
-    .w-only-what-keeps-with-its-whole = Nur, was { $name } enthält, mit seinem ganzen Verlauf
+    .w-back = Zurück
+    .w-specific-apps = Einzelne Apps
+    .w-choose-one-or-more-apps-to = Wähle eine oder mehrere Apps, um nur deren Einträge und Verlauf zu sichern.
+
+d-zhsdy4jo = Zurück
+    .doc = Mit den bisherigen Antworten zu einem früheren Schritt zurückkehren.
 
 d-7z4uqamk = Entwurfszeile
     .w-one-fewer = Einen weniger: { $label }
@@ -546,3 +551,4 @@ d-ug6tw3jk = App wählen
     .doc = Die Einträge der App `key` in die Sicherung aufnehmen, die das Blatt einrichtet, oder nicht mehr.
 
 d-ug6tw3jk-key = Schlüssel
+d-zhsdy4jo-index = Schrittposition

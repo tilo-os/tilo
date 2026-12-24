@@ -4441,6 +4441,45 @@ class TheTurnAListIsWheeled(unittest.TestCase):
         self.assertEqual(len(session.scrolls), 2)
         self.assertEqual(session.frames, 2)
 
+    def test_a_row_moving_past_the_heading_is_scrolled_back_into_view(self):
+        class Easing(self.Session):
+            def targets(self, **filters):
+                rows = super().targets(**filters)
+                for row in rows:
+                    if row["name"] == "Calendar" and self.applied:
+                        row["rect"][1] = 500 if self.applied != 2 else 180
+                        if self.applied == 1:
+                            self.applied = 2
+                return rows
+
+        session = Easing()
+        walked = walk.Walk({"tl": {"id": "so.tilo.backups"}, "steps": []}, "tl",
+                           Path("/nonexistent"), Path("/nonexistent"), session=session)
+        walked.op({"scroll_to": {"to": "Calendar", "in": "Set up a backup",
+                                  "above": "Cancel"}})
+        self.assertEqual(len(session.scrolls), 2)
+        self.assertGreater(session.scrolls[-1], 0)
+
+    def test_a_growing_sheet_keeps_the_row_above_its_current_actions(self):
+        class Growing(self.Session):
+            def targets(self, **filters):
+                rows = super().targets(**filters)
+                if self.applied:
+                    for row in rows:
+                        if row["name"] == "Set up a backup":
+                            row["rect"] = [304, 152, 600, 660]
+                        elif row["name"] == "Cancel":
+                            row["rect"] = [678, 754, 92, 32]
+                return rows
+
+        session = Growing()
+        walked = walk.Walk({"tl": {"id": "so.tilo.backups"}, "steps": []}, "tl",
+                           Path("/nonexistent"), Path("/nonexistent"), session=session)
+        found = walked.op({"scroll_to": {"to": "Calendar", "in": "Set up a backup",
+                                         "above": "Cancel"}})
+        self.assertEqual(found["turns"], 1)
+        self.assertEqual(len(session.scrolls), 1)
+
 
 class AskingOnlyForTheControlsAStepNames(unittest.TestCase):
     """A step asks the session for the controls it names, not for every control the desktop

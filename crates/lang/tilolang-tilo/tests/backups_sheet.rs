@@ -187,3 +187,53 @@ fn next_shows_where_the_backup_is_kept() {
         );
     }
 }
+
+#[test]
+fn returning_from_storage_keeps_the_apps_chosen_for_backup() {
+    use tilolang_runtime::Value;
+
+    let (host, mut view) = window();
+    crate::fixtures::set_reading(
+        &host,
+        "session:apps",
+        &device_apps(&[("so.tilo.calendar", "Calendar"), ("so.tilo.tasks", "Tasks")]),
+    );
+    opened_sheet(&mut view);
+    for (kind, event) in [
+        ("ui.ListRow", "activate"),
+        ("ui.ModalDialog", "act_primary"),
+        ("ui.ModalDialog", "act_tertiary"),
+    ] {
+        let node = view
+            .tree()
+            .of_kind(kind)
+            .into_iter()
+            .find(|row| {
+                kind != "ui.ListRow" || row.props.get("title") == Some(&Value::text("Tasks"))
+            })
+            .expect("the control stands");
+        if event == "act_tertiary" {
+            assert_eq!(node.props.get("primary_enabled"), Some(&Value::Bool(false)));
+            assert!(texts(&view).iter().any(|word| word == "Back"));
+        }
+        let key = node.key.clone();
+        view.fire(&key, event).expect("the setup control answers");
+        for _ in 0..8 {
+            view.poll_patches().expect("the window draws");
+        }
+    }
+    for (name, checked) in [("Calendar", false), ("Tasks", true)] {
+        let row = view
+            .tree()
+            .of_kind("ui.ListRow")
+            .into_iter()
+            .find(|row| row.props.get("title") == Some(&Value::text(name)))
+            .expect("the app is back");
+        let value = match row.props.get("choice") {
+            Some(Value::Opt(Some(value))) => &**value,
+            Some(value) => value,
+            None => panic!("the app has no choice"),
+        };
+        assert_eq!(value, &Value::Bool(checked));
+    }
+}
