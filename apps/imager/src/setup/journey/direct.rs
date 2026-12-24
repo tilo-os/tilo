@@ -29,13 +29,17 @@ pub(super) fn partition_effect(plan: &crate::backend::plan::Plan) -> String {
 
 /// The verified download may need less staging space. The review sets the
 /// upper bound on what the installer can take from the disk.
-fn allocation(plan: &crate::backend::plan::Plan) -> (String, String) {
+fn allocation(plan: &crate::backend::plan::Plan) -> (u64, u64) {
     use crate::setup::internal_install_flow::{staging_bytes, target_extent_bytes};
     let temporary = staging_bytes(plan);
     let total = target_extent_bytes(plan).saturating_add(temporary);
-    (
-        sized_up(total, Units::Gibibytes),
-        sized_up(temporary, Units::Gibibytes),
+    (total, temporary)
+}
+
+fn allocation_label(total: u64) -> String {
+    crate::setup::strings::t_args(
+        "installer-storage-allocation",
+        &[("total", sized_up(total, Units::Gibibytes).into())],
     )
 }
 
@@ -43,7 +47,10 @@ pub(super) fn space_needed(plan: &crate::backend::plan::Plan) -> String {
     let (total, temporary) = allocation(plan);
     crate::setup::strings::t_args(
         "installer-storage-total",
-        &[("total", total.into()), ("temporary", temporary.into())],
+        &[
+            ("total", sized_up(total, Units::Gibibytes).into()),
+            ("temporary", sized_up(temporary, Units::Gibibytes).into()),
+        ],
     )
 }
 
@@ -54,60 +61,77 @@ pub(super) fn disk_capacity(bytes: u64) -> String {
     )
 }
 
-/// Show the maximum footprint even before the person asks for partition details.
-pub(super) fn drive_preview(
-    plan: &crate::backend::plan::Plan,
-    details: bool,
-) -> ui::widget::Column {
-    use super::{Row, Text, TextRole, illustration::SetupArt, layout, t, t_args};
+/// Keep the full cost next to the control, even with the partition map closed.
+pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
+    use super::{Text, TextRole, layout, t_args};
     let (total, temporary) = allocation(plan);
+    let impact = allocation_label(total);
+    let reclaim = t_args(
+        "installer-storage-reclaim",
+        &[("temporary", sized_up(temporary, Units::Gibibytes).into())],
+    );
+    layout::related()
+        .push(Box::new(
+            Text::new(&impact)
+                .with_role(TextRole::Subheading)
+                .with_id("installer.storage.impact"),
+        ))
+        .push(Box::new(
+            Text::new(&reclaim).with_id("installer.storage.temporary"),
+        ))
+}
+
+/// Compare the same disk at the same scale. Count only GPT-usable sectors here.
+/// Space inside an existing filesystem is never unallocated disk space.
+pub(super) fn partition_map(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
+    use super::{Row, Text, TextRole, illustration::SetupArt, layout, t};
     let disk = &plan.basis.disk;
-    let track = |label: &str, value: String, id: &'static str, proposed| {
-        let amount = Text::new(&value).with_id(id);
-        let amount = if proposed {
-            amount.tone(tilo_ui_base::widget::Tone::Info)
-        } else {
-            amount
-        };
-        let heading = Row::new()
+    let allocated: u64 = disk
+        .partitions
+        .iter()
+        .map(|part| part.extent().lbas() * disk.sector_bytes)
+        .sum();
+    let released = plan
+        .shrink
+        .as_ref()
+        .map_or(0, |s| s.from_bytes - s.to_bytes);
+    let retained = allocated - released;
+    let usable = (disk.last_usable_lba - disk.first_usable_lba + 1) * disk.sector_bytes;
+    let (total, _) = allocation(plan);
+    let remaining = usable - retained - total;
+    let line = |label: &str, amount: Text| {
+        Row::new()
             .with_justify(taffy::JustifyContent::SpaceBetween)
             .with_align_items(taffy::AlignItems::Center)
             .push(Box::new(Text::new(label).with_role(TextRole::Label)))
-            .push(Box::new(amount));
-        layout::related()
-            .push(Box::new(heading))
-            .push(Box::new(SetupArt::drive(plan, proposed)))
+            .push(Box::new(amount))
     };
-    let mut preview = layout::stack().with_rhythm(super::Rhythm::Sibling);
-    let label = if details {
-        let allocated = disk
-            .partitions
-            .iter()
-            .map(|part| part.extent().lbas() * disk.sector_bytes)
-            .sum();
-        preview = preview.push(Box::new(track(
+    let before = layout::related()
+        .push(Box::new(line(
             &t("installer-storage-before"),
-            sized_of(allocated, disk.size_bytes, Units::Binary),
-            "installer.storage.before",
-            false,
+            Text::new(&sized_of(allocated, disk.size_bytes, Units::Binary))
+                .with_id("installer.storage.before"),
+        )))
+        .push(Box::new(SetupArt::drive(plan, false)));
+    let after = layout::related()
+        .push(Box::new(line(
+            &t("installer-storage-after"),
+            Text::new(&allocation_label(total)).tone(tilo_ui_base::widget::Tone::Info),
+        )))
+        .push(Box::new(SetupArt::drive(plan, true)))
+        .push(Box::new(line(
+            &t("installer-storage-retained"),
+            Text::new(&sized(retained, Units::Binary)).with_id("installer.storage.retained"),
+        )))
+        .push(Box::new(line(
+            &t("installer-storage-unallocated"),
+            Text::new(&Formats::current().sized_down(remaining, Units::Binary))
+                .with_id("installer.storage.unallocated"),
         )));
-        t("installer-storage-after")
-    } else {
-        disk_capacity(disk.size_bytes)
-    };
-    let after = track(
-        &label,
-        t_args("installer-storage-allocation", &[("total", total.into())]),
-        "installer.storage.impact",
-        true,
-    );
-    let reclaim = t_args(
-        "installer-storage-reclaim",
-        &[("temporary", temporary.into())],
-    );
-    preview.push(Box::new(after)).push(Box::new(
-        Text::new(&reclaim).with_id("installer.storage.temporary"),
-    ))
+    layout::stack()
+        .with_rhythm(super::Rhythm::Sibling)
+        .push(Box::new(before))
+        .push(Box::new(after))
 }
 
 impl InstallerPreview {
