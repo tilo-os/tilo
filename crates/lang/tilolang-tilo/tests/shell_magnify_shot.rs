@@ -1426,17 +1426,25 @@ fn resizing_the_taskbar_keeps_shortcuts_centred_until_the_tray_needs_room() {
     );
     settle(&mut shell);
     let settings = |shell: &StagedWindow| {
-        shell
-            .accessible()
-            .into_iter()
-            .find_map(|node| {
-                let rect = node.bounds?;
-                (node.name.as_deref() == Some("Edit desktop") && rect.y0 > 700.).then_some(rect)
+        // The wide clock is plain text. Measure the tray beside the
+        // scroll lane even when none of its readings are interactive.
+        let targets = shell.harness.targets();
+        let row = targets
+            .iter()
+            .find_map(|(path, rect)| {
+                if rect.y0 <= 700. {
+                    return None;
+                }
+                path.strip_suffix("/Scrollable[0]")
             })
-            .expect("taskbar settings")
+            .expect("taskbar scroll lane");
+        let tray = format!("{row}/Row[0]");
+        targets
+            .iter()
+            .find_map(|(path, rect)| (path == &tray).then_some(*rect))
+            .expect("taskbar tray")
     };
-    // Before the window sends the compact size back, the old tray
-    // still shows volume and battery. Leave a usable launcher beside it.
+    // Keep a usable launcher beside the previous layout's readings.
     shell.harness.resize((390, 800)).unwrap();
     let launcher = dock(&shell)[0];
     assert!(launcher.x0 >= 0. && launcher.x1 <= settings(&shell).x0);
@@ -1489,6 +1497,24 @@ fn resizing_the_taskbar_keeps_shortcuts_centred_until_the_tray_needs_room() {
             );
         }
     }
+    shell.harness.resize((1280, 800)).unwrap();
+    shell.exchange();
+    shell.tap("Quick settings, Volume, 62%, 76%, on the battery");
+    assert_eq!(
+        shell.called.argument("surface"),
+        tilolang_runtime::Value::text("quick-settings")
+    );
+    shell.harness.resize((320, 800)).unwrap();
+    let tray = settings(&shell);
+    assert!(
+        shell.harness.targets().iter().any(|(path, lane)| {
+            path.ends_with("/Scrollable[0]")
+                && lane.y0 > 700.
+                && lane.width() >= 48.
+                && lane.x1 <= tray.x0
+        }),
+        "{tray:?}"
+    );
 }
 
 #[test]
@@ -1655,6 +1681,9 @@ fn a_compact_taskbar_keeps_the_last_app_beside_the_clock_menu() {
     );
     shell.press("4:28 PM");
     assert!(shell.shows("Notifications"), "{:?}", shell.said());
+    shell.press("Edit desktop");
+    settle(&mut shell);
+    assert!(shell.shows("Preview"), "{:?}", shell.said());
 }
 
 fn lane_at(widget: &dyn tilo_ui_base::Widget, tile: Rect) -> Option<bool> {

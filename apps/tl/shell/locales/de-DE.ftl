@@ -567,11 +567,34 @@ d-vidcax4k = Arbeitsbereichsmenü
     .w-overview = Übersicht
     .w-history = Verlauf
 
+d-wv7zd7vp = Statussymbol
+    .doc = Die Anzeigen stehen einzeln in der Leiste und öffnen in der Taskleiste gemeinsam die Schnelleinstellungen.
+
+d-ovdwggb3 = Einstellungen
+
+d-ayt3ufge = Ton
+
+d-47yyh7q7 = Stummgeschaltet
+
+d-hanjvo7w = Drahtlos
+
+d-ztrdsaqj = Kabelgebunden
+
+d-5qrhpvyy = Offline
+
+d-zttod4w6 = Akku
+
+d-5gph2mq6 = Wird geladen
+
 d-hac3p23j = Lautstärke
+
+d-fuwd7a3o = Lautstärkeanzeige
     .w-volume-muted = Lautstärke, stumm
     .w-volume = Lautstärke, { $percent } %
 
 d-iwv7cd5i = Netzwerk
+
+d-64kc2r3u = Verbindungsanzeige
     .w-wi-fi = WLAN, { $called }
     .w-wi-fi-2 = WLAN
     .w-wired = Kabel, { $called }

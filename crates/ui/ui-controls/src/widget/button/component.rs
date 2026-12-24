@@ -22,6 +22,9 @@ pub struct ButtonProps {
     pub accessible_name: Option<String>,
     /// A glyph before the label, or instead of it when `icon_only`.
     pub icon: Option<Icon>,
+    /// Extra glyphs after the first when several readings open the same control.
+    /// Name the whole group in the label or accessible name.
+    pub additional_icons: Vec<Icon>,
     /// Show only the icon, the label naming the button to assistive technology.
     pub icon_only: bool,
     /// The local day of month printed on a Calendar tile. Zero keeps the undated grid.
@@ -93,6 +96,7 @@ impl Default for ButtonProps {
             label: String::new(),
             accessible_name: None,
             icon: None,
+            additional_icons: Vec::new(),
             icon_only: false,
             calendar_day: 0,
             clock_minute: None,
@@ -126,6 +130,7 @@ impl Described for Button {
             label,
             accessible_name,
             icon,
+            additional_icons,
             icon_only,
             calendar_day,
             clock_minute,
@@ -197,6 +202,7 @@ impl Described for Button {
         if size != ControlSize::default() {
             button = button.control_size(size);
         }
+        button.additional_icons = additional_icons.into_boxed_slice();
         button.calendar_day = calendar_day;
         button.clock_minute = clock_minute;
         if let Some(content) = count_content(count, dot) {
@@ -278,6 +284,7 @@ impl Described for Button {
                 .zip(&self.faces)
                 .all(|(name, shown)| name == shown)
             && props.icon == self.icon
+            && props.additional_icons == *self.additional_icons
             && role == self.role
             && props.toggled.is_some() == self.toggled.is_some()
             && shortcut == self.declared_key()

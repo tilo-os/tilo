@@ -318,15 +318,29 @@ fn taskbar_status_available(s: Shell) -> Bool {
 /// One press opens the same settings even on a device with no readings.
 /// A narrow display keeps that action in the clock or profile menu.
 view taskbar_status(expanded: Bool) {
-    if expanded
-        and (device.sound.volume != .none or device.network.link != .none or device.battery.present) {
-        network_status()
-        volume_status()
-        battery_status(false)
-    } else {
-        ui.Button("Quick settings", icon: .sliders_horizontal, icon_only: true, role: .bar) {
-            on press: device.show_surface(device.overlays, surface: "quick-settings")
-        }
+    let battery = device.battery
+    let visible_charge = expanded and battery.present
+    let marks = if expanded {
+        if let link = device.network.link { [connection_glyph(link)] } else { [] } + if device.sound.volume != .none { [volume_glyph(device.sound)] } else { [] } + if battery.present { [battery_glyph(battery)] } else { [] }
+    } else { [] }
+    let readings = [std.say("Quick settings")]
+        + if expanded {
+            if let link = device.network.link { [connection_reading(link)] } else { [] } + if let level = device.sound.volume { [volume_reading(device.sound, level)] } else { [] } + if battery.present { [battery_words(battery)] } else { [] }
+        } else { [] }
+    let name = readings.join(", ")
+    let first = marks.first() ?? StatusGlyph.settings
+    ui.Button(
+        if visible_charge { "{battery.percentage}%" } else { name },
+        accessible_name: name,
+        description: name,
+        icon: first.icon(),
+        additional_icons: marks
+            .filter(mark -> mark != first)
+            .map(mark -> mark.icon() ?? "sliders-horizontal"),
+        icon_only: not visible_charge,
+        role: .bar,
+    ) {
+        on press: device.show_surface(device.overlays, surface: "quick-settings")
     }
 }
 
@@ -433,8 +447,8 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let recording = tray and not device.sound.uses.is_empty()
         let reserve = 144.0 + if sharing { 48.0 } else { 0.0 } + if recording { 48.0 } else { 0.0 }
         // A small tablet can fit the pinned apps before it can fit a
-        // separate clock, bell and person. Keep Edit desktop beside the
-        // clock menu and use the saved scale again when there is room.
+        // separate clock, bell and person. Use the saved scale again
+        // when there is room.
         let pack = compact_width == 0.0
             and s.editing == ""
             and span > 0.0
@@ -461,10 +475,10 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // Balance the two sides of the taskbar until the tray needs its
         // own space. The empty side then gives way before the apps scroll.
         let centered = s.preset == .windows and not tight
-        // Settings, time, notifications and profile need four touch targets
+        // Time, notifications and profile need three touch targets
         // plus the clock label and gaps, even with a precise pointer attached.
         // The clock grows with text size even when the touch targets stay fixed.
-        let tray_room = reserve + (5.0 * space.rem).max(72.0)
+        let tray_room = reserve + (5.0 * space.rem).max(72.0) - if s.preset == .windows and tray { 48.0 } else { 0.0 }
         // Count both halves of the tray for a centred run. Budget the
         // largest status group even when a device disconnects, so pins
         // stay still as readings arrive. Never remove a grip mid-drag.
@@ -473,7 +487,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let grips = if divider { grip_span } else { 0.0 } + if restore_divider { grip_span } else { 0.0 }
         let lane = tiles.to_float() * (54.0 * s.dock_scale).max(52.0) + grips
         let spare = (span - lane) / if centered { 2.0 } else { 1.0 } - tray_room
-        let readings = 144.0 + 3.0 * space.rem
+        let readings = 80.0 + 3.0 * space.rem
         let expanded = spare >= readings
         let controls = tray and s.dock_status and not fitting and spare >= 48.0
         row(fill, gap: if fitting or centered { .none } else { .sibling }, align: .center) {
@@ -574,7 +588,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 distribute: .end,
                 fill: if centered { 1 } else { 0 },
             ) {
-                if not space.compact {
+                if not space.compact and (s.preset != .windows or not tray) {
                     ui.Button("Edit desktop", icon: .pencil, icon_only: true, role: .plain) {
                         on press: edit_desktop(s, "dock")
                     }

@@ -3553,10 +3553,17 @@ fn taskbar_highlights_only_the_front_app() {
     assert!(notes.split_once('>').unwrap().0.contains("data-fixed"));
     assert!(notes.split_once("</button>").unwrap().0.contains("Notes"));
     assert!(active.next().is_none());
-    assert!(body.contains(r#"aria-label="Volume, 62%""#));
-    assert!(body.contains(r#"aria-label="76%""#));
-    // A small tablet keeps the editor shortcut and folds quiet status
-    // controls into the clock menu before they crowd out the apps.
+    let status = r#"aria-label="Quick settings, Volume, 62%, 76%, on the battery""#;
+    let control = body
+        .split_once(status)
+        .expect("combined readings")
+        .1
+        .split_once("</button>")
+        .unwrap()
+        .0;
+    assert_eq!(control.matches("<svg").count(), 2);
+    assert!(control.contains(">76%"), "{control}");
+    // A small tablet folds quiet status controls into the clock menu.
     for (width, packed) in [(420, true), (1280, false)] {
         let resized: Json =
             serde_json::from_str(&tilolang_web::app_resize(handle(&desktop), width, 800)).unwrap();
@@ -3566,10 +3573,10 @@ fn taskbar_highlights_only_the_front_app() {
             .split_once(r#"aria-label="Dock""#)
             .unwrap()
             .1;
-        assert!(dock.contains(r#"aria-label="Edit desktop""#) && dock.contains("4:28 PM"));
+        assert!(dock.contains("4:28 PM"));
         assert_eq!(dock.contains(r#"aria-label="Notifications""#), !packed);
         assert!(dock.contains(r#"aria-label="Tasks""#));
-        assert_eq!(dock.contains(r#"aria-label="Volume, 62%""#), !packed);
+        assert_eq!(dock.contains(status), !packed);
     }
     assert!(tilolang_web::app_close(handle(&desktop)));
 }

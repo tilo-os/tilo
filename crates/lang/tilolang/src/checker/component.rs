@@ -2168,6 +2168,9 @@ fn fits(ty: &Type, found: &Ty) -> bool {
         // An option prop takes an optional value of its own too: the item a window holds open.
         (Type::Option(inner), Ty::Option(held)) => fits(inner, held),
         (Type::Option(inner), found) => fits(inner, found),
+        // Icon names carried by a list (for example, the icons of a
+        // group of enum cases) are text. A single icon uses icon_value.
+        (Type::List(inner), Ty::List(item)) if **inner == Type::Icon && **item == Ty::Text => true,
         // A list or a set takes either of the language's.
         (Type::List(inner) | Type::Set(inner), Ty::List(item) | Ty::Set(item)) => fits(inner, item),
         // The language's maps are keyed by text.

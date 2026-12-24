@@ -882,7 +882,7 @@ view person_menu(tray: Bool) {
             ui.MenuItem("Quick settings", icon: .sliders_horizontal) {
                 on choose: device.show_surface(device.overlays, surface: "quick-settings")
             }
-            if space.compact {
+            if space.compact or shell.preset == .windows {
                 ui.MenuItem("Edit desktop", icon: .pencil) {
                     on choose: edit_desktop(shell, "dock")
                 }
@@ -969,17 +969,56 @@ view capture_status(compact: Bool) {
     }
 }
 
-/// The sound's level, and that it is muted; nothing on a device whose sound reads no level.
+/// The same readings stand alone in the bar and open together in the taskbar.
+enum StatusGlyph {
+    settings (icon: .sliders_horizontal)
+    sound (icon: .volume_2)
+    muted (icon: .volume_x)
+    wireless (icon: .wifi)
+    wired (icon: .ethernet_port)
+    offline (icon: .wifi_off)
+    battery (icon: .battery)
+    charging (icon: .battery_charging)
+}
+
+fn volume_reading(sound: device.Sound, volume: Float) -> Text {
+    // Rounded, not cut: a level of 0.65 is 65%.
+    let percent = (volume * 100.0 + 0.5).to_int()
+    if sound.muted { std.say("Volume, muted") } else { std.say("Volume, {percent}%") }
+}
+
+fn volume_glyph(sound: device.Sound) -> StatusGlyph {
+    if sound.muted { StatusGlyph.muted } else { StatusGlyph.sound }
+}
+
+fn connection_reading(joined: device.Link) -> Text {
+    if joined.kind == .wifi {
+        if let called = joined.name { std.say("Wi-Fi, {called}") } else { std.say("Wi-Fi") }
+    } else if joined.kind == .wired {
+        if let called = joined.name { std.say("Wired, {called}") } else { std.say("Wired") }
+    } else { std.say("Offline") }
+}
+
+fn connection_glyph(joined: device.Link) -> StatusGlyph {
+    if joined.kind == .wifi {
+        StatusGlyph.wireless
+    } else if joined.kind == .wired { StatusGlyph.wired } else { StatusGlyph.offline }
+}
+
+fn battery_glyph(b: device.Battery) -> StatusGlyph {
+    if b.state == "charging" or b.state == "pending-charge" {
+        StatusGlyph.charging
+    } else { StatusGlyph.battery }
+}
+
 /// A compact bar keeps the connection and the charge, what a glance looks for; the sound is a
 /// key away and a press on the others opens it.
 view volume_status() {
     let sound = device.sound
     if let volume = sound.volume {
-        // Rounded, not cut: a level of 0.65 is 65%.
-        let percent = (volume * 100.0 + 0.5).to_int()
         ui.Button(
-            if sound.muted { "Volume, muted" } else { "Volume, {percent}%" },
-            icon: if sound.muted { .volume_x } else { .volume_2 },
+            volume_reading(sound, volume),
+            icon: volume_glyph(sound).icon(),
             icon_only: true,
             role: .bar,
             size: if shell.bar_size == .small {
@@ -996,16 +1035,9 @@ view volume_status() {
 view network_status() {
     let link = device.network.link
     if let joined = link {
-        let label = if joined.kind == .wifi {
-            if let called = joined.name { "Wi-Fi, {called}" } else { "Wi-Fi" }
-        } else if joined.kind == .wired {
-            if let called = joined.name { "Wired, {called}" } else { "Wired" }
-        } else { "Offline" }
         ui.Button(
-            label,
-            icon: if joined.kind == .wifi {
-                .wifi
-            } else if joined.kind == .wired { .ethernet_port } else { .wifi_off },
+            connection_reading(joined),
+            icon: connection_glyph(joined).icon(),
             icon_only: true,
             role: .bar,
             size: if shell.bar_size == .small {
@@ -1171,7 +1203,7 @@ view battery_status(compact: Bool) {
         ui.Button(
             "{b.percentage}%",
             accessible_name: name,
-            icon: if charging { .battery_charging } else { .battery },
+            icon: battery_glyph(b).icon(),
             icon_only: compact,
             role: .bar,
             size: if shell.bar_size == .small {

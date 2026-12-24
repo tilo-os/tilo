@@ -5450,6 +5450,13 @@
           }
         },
         {
+          "name": "additional_icons",
+          "doc": "Extra glyphs after the first when several readings open the same control. Name the whole group in the label or accessible name.",
+          "type": {
+            "list": "icon"
+          }
+        },
+        {
           "name": "icon_only",
           "doc": "Show only the icon, the label naming the button to assistive technology.",
           "type": "bool"

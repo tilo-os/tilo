@@ -149,11 +149,12 @@ impl WebRender for Button {
         } else {
             ""
         };
-        let icon_only_cls = if props.icon_only && props.icon.is_some() {
-            " icon-only"
-        } else {
-            ""
-        };
+        let icon_only_cls =
+            if props.icon_only && props.icon.is_some() && props.additional_icons.is_empty() {
+                " icon-only"
+            } else {
+                ""
+            };
         let enabled = props.enabled && ctx.has_event("press");
         let disabled_attr = if enabled { "" } else { " disabled" };
 
@@ -241,7 +242,10 @@ impl WebRender for Button {
         if !props.faces.is_empty() {
             render_faces(&props.faces, out);
         } else if let Some(icon) = props.icon {
-            if props.role == Some(ButtonRole::Tile) && props.icon_only {
+            if props.role == Some(ButtonRole::Tile)
+                && props.icon_only
+                && props.additional_icons.is_empty()
+            {
                 tilo_ui_base::icons::tile::write_svg_with_time(
                     out,
                     icon,
@@ -250,6 +254,9 @@ impl WebRender for Button {
                 );
             }
             out.push_str(&ctx.icon_svg(icon));
+            for glyph in props.additional_icons {
+                out.push_str(&ctx.icon_svg(glyph));
+            }
         }
         if !props.icon_only && props.faces.is_empty() && !props.label.is_empty() {
             let _ = write!(out, "<span>{}</span>", escape(&props.label));

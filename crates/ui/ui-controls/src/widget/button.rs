@@ -73,6 +73,7 @@ pub struct Button {
     pressed_into_focus: bool,
     /// Drawn instead of (icon-only) or before (icon + label) the text.
     icon: Option<tilo_ui_base::icons::Icon>,
+    additional_icons: Box<[tilo_ui_base::icons::Icon]>,
     calendar_day: i64,
     clock_minute: Option<i64>,
     /// A picture drawn in the icon's place (an icon-only button), with an optional badge pill: what
@@ -236,6 +237,7 @@ impl Button {
             is_focused: false,
             pressed_into_focus: false,
             icon: None,
+            additional_icons: Box::default(),
             calendar_day: 0,
             clock_minute: None,
             image: None,
@@ -1556,6 +1558,7 @@ impl FaceSizer {
         label: &str,
     ) -> f64 {
         FaceContent {
+            additional_icons: &[],
             calendar_day: 0,
             clock_minute: None,
             icon,
@@ -1586,6 +1589,7 @@ fn paint_corner_badge(ctx: &mut PaintCtx<'_>, rect: Rect, label: &str) {
 }
 
 struct FaceContent<'a> {
+    additional_icons: &'a [tilo_ui_base::icons::Icon],
     calendar_day: i64,
     clock_minute: Option<i64>,
     icon: Option<tilo_ui_base::icons::Icon>,
@@ -1608,6 +1612,10 @@ struct FaceContent<'a> {
 }
 
 impl FaceContent<'_> {
+    fn extra_width(&self, side: f64, gap: f64) -> f64 {
+        tilo_ui_base::num::f64_of_usize(self.additional_icons.len()) * (side + gap)
+    }
+
     /// The narrowest face of `height` that shows everything without eliding:
     /// an icon-only face is a square, a group of faces is as wide as the faces it shows, and a
     /// labelled action is at least twice its height. A choice already shows an arrow, so
@@ -1628,6 +1636,13 @@ impl FaceContent<'_> {
                     .group_width(self.faces.len());
                 return (group + 2.0 * pad).ceil();
             }
+            if self.icon.is_some() && !self.additional_icons.is_empty() {
+                return (metrics.icon
+                    + self.extra_width(metrics.icon, metrics.icon_gap)
+                    + 2.0 * metrics.pad_x)
+                    .ceil()
+                    .max(height);
+            }
             return height;
         }
         let pad = if self.flush { 0.0 } else { metrics.pad_x };
@@ -1635,7 +1650,8 @@ impl FaceContent<'_> {
         if self.avatar.is_some() {
             width += metrics.avatar + metrics.icon_gap;
         } else if self.icon.is_some() {
-            width += metrics.icon + metrics.icon_gap;
+            width +=
+                metrics.icon + metrics.icon_gap + self.extra_width(metrics.icon, metrics.icon_gap);
         }
         if !self.faces.is_empty() {
             width += tilo_ui_base::presence::FaceStack::in_face(height)
@@ -1659,7 +1675,13 @@ impl FaceContent<'_> {
         if self.flush {
             width.ceil()
         } else {
-            width.ceil().max(if choice { height } else { 2.0 * height })
+            width
+                .ceil()
+                .max(if choice || !self.additional_icons.is_empty() {
+                    height
+                } else {
+                    2.0 * height
+                })
         }
     }
 
@@ -1712,7 +1734,20 @@ impl FaceContent<'_> {
         icon: tilo_ui_base::icons::Icon,
         rect: Rect,
         ink: vello::peniko::Color,
+        gap: f64,
     ) {
+        let mut bounds = rect;
+        for glyph in self.additional_icons {
+            bounds = bounds + vello::kurbo::Vec2::new(rect.width() + gap, 0.0);
+            tilo_ui_base::icons::draw_icon(
+                ctx.scene,
+                ctx.transform,
+                bounds,
+                *glyph,
+                ink,
+                tilo_ui_base::icons::LUCIDE_DEFAULT_STROKE_PX,
+            );
+        }
         if self.filled_icon {
             icon.draw_filled(ctx.scene, ctx.transform, rect, ink);
         } else {
@@ -1743,6 +1778,7 @@ impl FaceContent<'_> {
         let whole = role.is_primary();
         let ink = self.tone.map_or(ink, |tone| tone.colour(ctx.theme));
         let icon_px = metrics.icon.min(rect.height());
+        let extra = self.extra_width(icon_px, metrics.icon_gap);
         if self.label.is_empty() {
             if !self.faces.is_empty() {
                 let width = tilo_ui_base::presence::FaceStack::in_face(rect.height())
@@ -1778,6 +1814,7 @@ impl FaceContent<'_> {
             }
             if let Some(icon) = self.icon {
                 if role == ButtonRole::Tile
+                    && self.additional_icons.is_empty()
                     && !ctx.theme.colors_are_forced()
                     && !ctx.theme.tokens.colors.palette.high_contrast
                     && tilo_ui_base::icons::tile::paint_interactive(
@@ -1792,13 +1829,14 @@ impl FaceContent<'_> {
                 {
                     return;
                 }
-                let ix = rect.center().x - icon_px / 2.0;
+                let ix = rect.center().x - (icon_px + extra) / 2.0;
                 let iy = rect.center().y - icon_px / 2.0;
                 self.draw_icon(
                     ctx,
                     icon,
                     Rect::new(ix, iy, ix + icon_px, iy + icon_px),
                     ink,
+                    metrics.icon_gap,
                 );
             }
             return;
@@ -1808,7 +1846,7 @@ impl FaceContent<'_> {
         let lead = if self.avatar.is_some() {
             avatar_px + metrics.icon_gap
         } else if self.icon.is_some() {
-            icon_px + metrics.icon_gap
+            icon_px + metrics.icon_gap + extra
         } else {
             0.0
         } + if self.faces.is_empty() {
@@ -1838,6 +1876,7 @@ impl FaceContent<'_> {
                     icon,
                     Rect::new(leading, iy, leading + icon_px, iy + icon_px),
                     ink,
+                    metrics.icon_gap,
                 );
             }
             if let Some(who) = self.avatar {
@@ -1899,7 +1938,7 @@ impl FaceContent<'_> {
                     glyph_ink = vello::peniko::Color::from_rgb8(r, g, b);
                 }
             }
-            self.draw_icon(ctx, icon, bounds, glyph_ink);
+            self.draw_icon(ctx, icon, bounds, glyph_ink, metrics.icon_gap);
         }
         if let Some(who) = self.avatar {
             let iy = rect.center().y - avatar_px / 2.0;
@@ -2181,6 +2220,7 @@ impl FacePaint<'_> {
                 icon,
                 Rect::from_center_size(self.rect.center(), (side, side)),
                 ink.multiply_alpha(opacity),
+                self.metrics.icon_gap,
             );
         }
         true
@@ -2551,6 +2591,7 @@ impl<'a> ButtonFace<'a> {
         let label = localized_label(self.label);
         let metrics = FaceMetrics::of_role(self.control_size, self.role, theme);
         FaceContent {
+            additional_icons: &[],
             calendar_day: 0,
             clock_minute: None,
             icon: self.icon,
@@ -2626,6 +2667,7 @@ impl<'a> ButtonFace<'a> {
             on: self.on,
             interact: self.interact,
             content: FaceContent {
+                additional_icons: &[],
                 calendar_day: 0,
                 clock_minute: None,
                 icon: self.icon,
@@ -2747,6 +2789,18 @@ impl Button {
                 self.icon,
                 Some(tilo_ui_base::icons::Icon::Send | tilo_ui_base::icons::Icon::Square)
             );
+        // During a resize the allocation can shrink before the shell
+        // switches layouts. Keep secondary icons inside the hit target.
+        let mut additional_icons = self.additional_icons.as_ref();
+        if !additional_icons.is_empty() {
+            let side = metrics.icon.min(self.rect.height());
+            let fit = tilo_ui_base::num::usize_of_f64(
+                ((self.rect.width() - side) / (side + metrics.icon_gap))
+                    .floor()
+                    .max(0.),
+            );
+            additional_icons = additional_icons.get(..fit).unwrap_or(additional_icons);
+        }
         FacePaint {
             opening: 0.,
             supports_hover: self.interaction.supports_hover(),
@@ -2764,6 +2818,7 @@ impl Button {
             on,
             interact,
             content: FaceContent {
+                additional_icons,
                 calendar_day: self.calendar_day,
                 clock_minute: self.clock_minute,
                 flush: self.flush_face(label),
@@ -2825,6 +2880,7 @@ impl Button {
     #[must_use]
     pub fn icon_only_width(&self, theme: &Theme) -> Option<f64> {
         if self.icon.is_none()
+            || !self.additional_icons.is_empty()
             || !self.label.is_empty()
             || !self.faces.is_empty()
             || self.fill_width
@@ -2862,6 +2918,7 @@ impl Button {
         let metrics = self.metrics_now();
         f32_of_f64(
             FaceContent {
+                additional_icons: &self.additional_icons,
                 calendar_day: self.calendar_day,
                 clock_minute: self.clock_minute,
                 flush: self.flush_face(&label),
