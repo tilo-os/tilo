@@ -149,7 +149,11 @@ impl WebRender for Fullscreen {
 impl WebRender for Magnify {
     fn render_web(props: MagnifyProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let scale = props.scale.unwrap_or(1.0).clamp(0.75, 2.5);
-        let zoom = props.zoom.clamp(0.0, 3.0);
+        let zoom = if props.growth.is_some() {
+            0.0
+        } else {
+            props.zoom.clamp(0.0, 3.0)
+        };
         let axis = if props.axis == Some(crate::magnify::MagnifyAxis::Vertical) {
             " vertical"
         } else {
@@ -160,6 +164,9 @@ impl WebRender for Magnify {
             out,
             "<div class=\"w-magnify{tiled}{axis}\" style=\"zoom:{scale};--grow:{zoom};"
         );
+        if let Some(growth) = props.growth {
+            let _ = write!(out, "transform:scale({});", 1.0 + growth.clamp(0.0, 3.0));
+        }
         if let Some(identity) = &props.tile {
             tilo_ui_base::icons::tile::write_stops(out, identity);
         }

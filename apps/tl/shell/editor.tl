@@ -704,12 +704,15 @@ view magnification_sample(s: Shell, extra: Option<ExtraDock>, width: Float) {
     // slider. Follow its key through reordering, never a stale position.
     let picked = items.map(i -> i.key).index_of(picked_key) ?? middle
     let active = if let slot = hovered { if slot < count { slot } else { picked } } else { picked }
-    // Centre each icon on its own hit lane even at minimum zoom. At
-    // 150% the peak and its neighbour need just over three rem between
-    // centres. Scale the five-item sample together to keep that clearance.
+    // The floating shelf concentrates high zoom on the pointed tile.
+    // Each adjacent tile takes half the travel left after the peak.
+    let face = dock_face(dock_button_size(s, extra)) * (extra?.scale ?? s.dock_scale)
+    let shoulder = if look == .tiles {
+        (1.35 * face / (face + 4.0) - zoom).max(0.0).min(zoom) * 0.5
+    } else { zoom * 0.5 }
     let pitch = if count == 5 { 2.6 } else { 3.15 }
     let span = pitch * count.to_float()
-    let scale = if count == 5 { 0.82 } else { 1.0 }
+    let scale = if count < 5 { 1.0 } else if look == .tiles { 0.92 } else { 0.82 }
     row(align: .center, gap: .tight, wrap: true) {
         ui.Text("Magnification", role: .label, fill)
         layers {
@@ -720,17 +723,29 @@ view magnification_sample(s: Shell, extra: Option<ExtraDock>, width: Float) {
                 align: .center,
                 distribute: .center,
             ) {
-                ui.Swapped(shown: "{active}", motion: .brisk) {
-                    row(align: .end, gap: .none, distribute: .center) {
+                ui.Chrome(
+                    shape: if extra == .none and s.dock_fit == .full {
+                        .square
+                    } else { .rounded },
+                    material: if (extra?.finish ?? s.dock_finish) == .translucent {
+                        .glass
+                    } else { .calm },
+                ) {
+                    row(align: .end, gap: .none, distribute: .center, fill: 0) {
                         for slot in slots {
-                            let rise = preview_rise(slot, active, zoom)
+                            let rise = if slot == active {
+                                zoom
+                            } else if slot == active - 1 or slot == active + 1 {
+                                shoulder
+                            } else { 0.0 }
                             row(
                                 min: pitch * 1rem,
                                 max: pitch * 1rem,
+                                height: 2rem,
                                 align: .end,
                                 distribute: .center,
                             ) {
-                                ui.Magnify(scale: scale * (1.0 + rise), zoom: 0.0) {
+                                ui.Magnify(scale: scale, zoom: 0.0, growth: rise) {
                                     if let item = items.at(slot) {
                                         shortcut_icon(item, look, magnified: true)
                                     } else {

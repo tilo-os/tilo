@@ -2931,7 +2931,21 @@ fn preview_returns_to_the_moved_shortcut_on_its_own_dock() {
 
 #[test]
 fn the_size_panel_previews_neighbours_and_keeps_the_tapped_app_raised() {
+    use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
     use tilo_ui_base::a11y::Role;
+
+    fn collect(widget: &dyn tilo_ui_base::Widget, lane: Rect, faces: &mut Vec<Rect>) {
+        let rect = widget.get_rect();
+        if widget.name() == "Magnify" && lane.contains(rect.center()) {
+            faces.push(Rect::from_center_size(
+                rect.center(),
+                rect.size() * widget.magnification(),
+            ));
+        }
+        for child in widget.children() {
+            collect(child, lane, faces);
+        }
+    }
 
     let mut shell = StagedWindow::staged(
         "editing the desktop",
@@ -2959,21 +2973,16 @@ fn the_size_panel_previews_neighbours_and_keeps_the_tapped_app_raised() {
     };
     let lane = bounds(&shell, Role::Image, "Magnification preview");
     let slider = bounds(&shell, Role::Slider, "Magnification");
-    let check = |shell: &StagedWindow, peak: usize| {
-        let mut faces: Vec<_> = shell
-            .harness
-            .targets()
-            .into_iter()
-            .filter(|(path, rect)| {
-                path.contains("/Magnify[")
-                    && path.contains("/IconWidget[")
-                    && lane.contains(rect.center())
-            })
-            .map(|(_, rect)| rect)
-            .collect();
+    let sample = |shell: &StagedWindow| {
+        let mut faces = Vec::new();
+        collect(shell.harness.root_widget(), lane, &mut faces);
         faces.sort_by(|a, b| a.x0.total_cmp(&b.x0));
         assert_eq!(faces.len(), original.len(), "{faces:?}");
         assert!(faces.windows(2).all(|pair| pair[0].x1 <= pair[1].x0));
+        faces
+    };
+    let check = |shell: &StagedWindow, peak: usize| {
+        let faces = sample(shell);
         let neighbour = if peak == 0 { 1 } else { peak - 1 };
         let distant = if peak == 0 { 4 } else { 0 };
         assert!(faces[peak].width() > faces[neighbour].width());
@@ -2992,7 +3001,38 @@ fn the_size_panel_previews_neighbours_and_keeps_the_tapped_app_raised() {
     shell.harness.hover_at(slider.center().x, slider.center().y);
     shell.exchange();
     settle(&mut shell);
-    check(&shell, 4);
+    let normal = check(&shell, 4);
+    // At the top of the slider the live shelf concentrates the wave on one tile.
+    shell
+        .harness
+        .click_at(slider.x0 + slider.width() * 0.81, slider.center().y);
+    shell.exchange();
+    settle(&mut shell);
+    let raised = sample(&shell);
+    assert!(raised[4].width() > normal[4].width(), "{raised:?}");
+    assert!(
+        (raised[3].width() - raised[0].width()).abs() <= 1.0,
+        "{raised:?}"
+    );
+    assert_eq!(dock(&shell), original);
+
+    // After crossing the row, both icons should be in flight on the same frame.
+    let now = Instant::now();
+    with_monotonic_time(now, || shell.harness.hover_at(first.x, first.y));
+    // Flush the hover binding without waiting for the spring to settle.
+    for _ in 0..4 {
+        shell.frame_at(now);
+    }
+    shell.frame_at(now + Duration::from_millis(32));
+    let moving = sample(&shell);
+    for i in [0, 4] {
+        assert!(
+            moving[i].width() > raised[0].width() && moving[i].width() < raised[4].width(),
+            "{moving:?}"
+        );
+    }
+    assert_eq!(bounds(&shell, Role::Slider, "Magnification"), slider);
+    assert_eq!(dock(&shell), original);
 }
 
 #[test]

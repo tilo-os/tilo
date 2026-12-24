@@ -51,6 +51,7 @@ fn scaled_dock(zoom: f64, count: usize, scale: Option<f64>) -> Row {
         row = row.push(Box::new(Magnify::from_props(
             &format!("m{index}"),
             MagnifyProps {
+                growth: None,
                 active: false,
                 keep: None,
                 destination: None,
@@ -618,6 +619,7 @@ fn jumping_to_a_displaced_shortcut_keeps_it_under_the_pointer() {
             row = row.push(Box::new(Magnify::from_props(
                 &key,
                 MagnifyProps {
+                    growth: None,
                     active: false,
                     keep: None,
                     destination: None,
@@ -1024,6 +1026,7 @@ fn a_row_of_bare_tiles_at_touch_keeps_them_apart() {
         row = row.push(Box::new(Magnify::from_props(
             &format!("m{index}"),
             MagnifyProps {
+                growth: None,
                 active: false,
                 keep: None,
                 destination: None,
@@ -1190,6 +1193,7 @@ fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
     let magnify = Magnify::from_props(
         "m",
         MagnifyProps {
+            growth: None,
             active: false,
             keep: None,
             destination: None,
@@ -2516,6 +2520,7 @@ fn a_centered_dock_keeps_the_drawn_shortcut_when_a_preview_comes_and_goes() {
         Box::new(Magnify::from_props(
             key,
             MagnifyProps {
+                growth: None,
                 active: false,
                 keep: None,
                 destination: preview.then(|| "plan".to_owned()),
@@ -2604,6 +2609,7 @@ fn a_floating_docks_rim_moves_with_the_running_apps_and_reverses_in_place() {
         Box::new(Magnify::from_props(
             id,
             MagnifyProps {
+                growth: None,
                 active: false,
                 keep: None,
                 destination: None,

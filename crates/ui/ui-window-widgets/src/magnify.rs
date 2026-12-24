@@ -599,6 +599,9 @@ pub struct MagnifyProps {
     /// again as large at its middle, falling away to its own size a few items off, and `0` leaves
     /// it its size.
     pub zoom: f64,
+    /// Explicit growth above resting size for a preview with its own hit lanes.
+    /// Follows the same spring as pointer magnification, including for touch.
+    pub growth: Option<f64>,
     /// Scale at rest, independent of pointer magnification. Defaults to the control's own size.
     pub scale: Option<f64>,
     /// Icon name or app identity for a themed square behind a dock icon. Omit for a bare control.
@@ -624,6 +627,7 @@ pub struct MagnifyProps {
 
 pub struct Magnify {
     zoom: f64,
+    growth: Option<f64>,
     scale: f64,
     tile: Option<String>,
     keep: Option<String>,
@@ -685,6 +689,7 @@ pub struct Magnify {
 impl Magnify {
     fn new(zoom: f64, child: Element) -> Self {
         Self {
+            growth: None,
             zoom: zoom.clamp(0.0, 3.0),
             axis: MagnifyAxis::default(),
             edge: ChromeEdge::Bottom,
@@ -848,6 +853,9 @@ impl Magnify {
 
     /// How much larger the item is now, at the pointer: 0 at rest, `zoom` at its middle.
     fn target(&self) -> f64 {
+        if let Some(growth) = self.growth {
+            return growth;
+        }
         if self.zoom <= 0.0 || self.motion.reduced() {
             return 0.0;
         }
@@ -1050,6 +1058,10 @@ impl Magnify {
     // On a packed shelf the buttons share boundaries. Snap the extra
     // length before layout so adjacent hit areas round to the same seam.
     fn child_scale(&self, extra: f64) -> f64 {
+        // A preview owns fixed hit lanes. Grow its artwork in paint only.
+        if self.growth.is_some() {
+            return self.scale;
+        }
         let extent = self.rest_extent();
         let extra = if extent > 0.0 && self.spare < self.support(extent) * extent * self.zoom {
             let pixels = extent * f64::from(self.device_scale);
@@ -1070,6 +1082,9 @@ impl Magnify {
 
     /// Follow the pointer: set the growth's target and lay the child at what that is now.
     fn follow(&mut self, now: tilo_clock::time::Instant) {
+        if self.growth.is_some() {
+            return;
+        }
         self.retarget = false;
         self.focus = RUN.get().focus;
         // On a jump the previous face can have a tiny step while the
@@ -1145,6 +1160,7 @@ impl Described for Magnify {
     fn from_props(_key: &str, props: MagnifyProps) -> Self {
         let MagnifyProps {
             zoom,
+            growth,
             axis,
             body,
             scale,
@@ -1158,6 +1174,9 @@ impl Described for Magnify {
             Box::new(Spacer::token(tilo_ui_base::tokens::SpacingStep::S0)) as Element
         });
         let mut magnify = Self::new(zoom, child);
+        magnify.growth = growth.map(|v| v.clamp(0.0, 3.0));
+        magnify.applied = magnify.growth.unwrap_or_default();
+        magnify.extra.snap(magnify.applied);
         magnify.axis = axis.unwrap_or_default();
         magnify.scale = scale.unwrap_or(1.0).clamp(0.75, 2.5);
         magnify.tile = tile;
@@ -1209,6 +1228,17 @@ impl Described for Magnify {
             self.dirty = true;
             self.child.set_visual_scale(self.child_scale(self.applied));
             tilo_ui_base::widget::note_layout_moved();
+        }
+        let growth = props.growth.map(|v| v.clamp(0.0, 3.0));
+        if self.growth != growth {
+            let changed_mode = self.growth.is_some() != growth.is_some();
+            self.growth = growth;
+            if changed_mode {
+                self.child.set_visual_scale(self.child_scale(self.applied));
+                self.dirty = true;
+                tilo_ui_base::widget::note_layout_moved();
+            }
+            self.retarget = true;
         }
         self.zoom = props.zoom.clamp(0.0, 3.0);
         self.axis = axis;
@@ -1390,11 +1420,28 @@ impl Widget for Magnify {
         )]
         let (scene, transform, text, theme, env) = ctx.parts();
         let now = frame_now();
+        let transform = if let Some(growth) = self.growth {
+            self.retarget = false;
+            self.extra.follow_hover(
+                self.applied,
+                growth,
+                ControlChange::magnify(theme.motion()),
+                now,
+            );
+            self.applied = self.extra.get(now);
+            transform
+                * vello::kurbo::Affine::scale_about(
+                    1.0 + self.applied,
+                    Point::new(self.rect.center().x, self.rect.y1),
+                )
+        } else {
+            transform
+        };
         // The solver can visit the previous bounds on its first pass.
         // Use the same anchor as the frame the person actually sees.
         if self.refitting {
             self.refitting = false;
-            self.retarget = self.target() > 0.0;
+            self.retarget = self.growth.is_none() && self.target() > 0.0;
         }
         let held = !theme.motion().reduced() && self.child.has_held_press();
         let timing = if held {

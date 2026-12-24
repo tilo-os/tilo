@@ -12009,6 +12009,13 @@
           "type": "float"
         },
         {
+          "name": "growth",
+          "doc": "Explicit growth above resting size for a preview with its own hit lanes. Follows the same spring as pointer magnification, including for touch.",
+          "type": {
+            "option": "float"
+          }
+        },
+        {
           "name": "scale",
           "doc": "Scale at rest, independent of pointer magnification. Defaults to the control's own size.",
           "type": {
