@@ -332,6 +332,20 @@ async fn signing_in_for_api_usage_keeps_an_issued_key() {
     assert_eq!(provider.endpoint, fake.openai_api_url());
     let answered = answer(&actions, workspace_id, &ada, "Hello").await.unwrap();
     assert!(answered.starts_with("[OpenAI"), "{answered}");
+
+    // Adding a subscription alongside the API must give the plan a usable
+    // model without moving this workspace's requests off its API provider.
+    let SignInState::Done { provider: plan } =
+        signs_in(&actions, workspace_id, &ada, &fake, json!({})).await
+    else {
+        panic!("the subscription sign-in did not finish");
+    };
+    let selected = plan.default_model.as_ref().expect("the plan has a model");
+    assert!(plan.models.iter().any(|model| model.id == *selected));
+    let next = answer(&actions, workspace_id, &ada, "Still on the API?")
+        .await
+        .unwrap();
+    assert!(next.starts_with("[OpenAI"), "{next}");
     server.shutdown().await;
 }
 
