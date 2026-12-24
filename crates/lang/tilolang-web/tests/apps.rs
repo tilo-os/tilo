@@ -1206,6 +1206,45 @@ fn document_toolbar_menus_reach_their_choices() {
 }
 
 #[test]
+fn a_notes_inline_tag_field_cancels_without_creating_a_tag() {
+    use serde_json::json;
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/notes",
+        r#"{"scenario":"a first note","width":390,"height":844}"#,
+    );
+    let h = handle(&page);
+    let initial = page["body"].as_str().expect("note");
+    let editing = fire(h, button_with_label(initial, "Tag note"));
+    let field = editing["body"]
+        .as_str()
+        .expect("tag editor")
+        .split('<')
+        .find(|tag| tag.starts_with("input ") && tag.contains("Tag name"))
+        .expect("tag field");
+    assert!(field.contains("data-field-cancel") && field.contains("autofocus"));
+    let key = button_attr(field, "data-k");
+    let act = |cmd: Json| {
+        let res: Json =
+            serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("tag edit");
+        assert_eq!(res["ok"], true, "{res}");
+        res
+    };
+    let edited = act(json!({"kind":"edit","key":key,"mode":"edit","text":"Greenhouse"}));
+    assert!(
+        edited["body"]
+            .as_str()
+            .expect("draft")
+            .contains("Greenhouse")
+    );
+    let cancelled = act(json!({"kind":"fire","key":key,"event":"cancel"}));
+    let body = cancelled["body"].as_str().expect("note after cancelling");
+    assert!(body.contains("Tag note") && !body.contains("Greenhouse"));
+    assert!(cancelled["pressed"].as_array().expect("actions").is_empty());
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn nested_note_keeps_its_parent_as_a_link_above_the_heading() {
     let first = open(
         &files_json(&app_files()),

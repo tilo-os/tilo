@@ -14293,6 +14293,58 @@ test('list groups keep their folds through new rows and never count partial page
   assert.deepEqual(result,{initial:[true,true,false],preserved:true,completed:true,partial:true});
 });
 
+test('inline text fields cancel in place and return to their own button', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let editing = '';
+    function draw() {
+      const card = key => '<div class="w-card-body">' +
+        (editing !== key ? '<button data-k="' + key + '" data-ev="press">Edit</button>' :
+          (key === 'title' ? '<input' : '<textarea') +
+          ' class="w-input" data-a="edit" data-k="draft" data-field-cancel autofocus>' +
+          (key === 'title' ? '' : '</textarea>')) + '</div>';
+      return JSON.stringify({ok:true,handle:1,body:card('title') + card('instructions')});
+    }
+    export function web_open_app() { window.cancelled = []; return draw(); }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind === 'edit') return '{"ok":true}';
+      if (cmd.event === 'press') editing = cmd.key;
+      if (cmd.event === 'cancel') {
+        cancelled.push([editing, cmd.key]);
+        editing = '';
+      }
+      return draw();
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant', appId:'so.tilo.assistant', onReady}));
+  })()`);
+  for (const [name, reduced] of [['title', false], ['instructions', true]]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'},
+    ]});
+    const result = await tab.evaluate(`(() => {
+      pane.surface.querySelector('[data-k="${name}"]').click();
+      const field = document.activeElement;
+      field.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+      return [field.dataset.k, field.getAnimations().length];
+    })()`);
+    assert.deepEqual(result, ['draft', reduced ? 0 : 1]);
+    await tab.send('Input.insertText', {text:'Leave this draft alone'});
+    await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Escape',autoRepeat:true});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Escape'});
+    assert.equal(await tab.evaluate('document.activeElement.value'), 'Leave this draft alone');
+    await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Escape'});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Escape'});
+    assert.equal(await tab.evaluate('document.activeElement.dataset.k'), name);
+  }
+  assert.deepEqual(await tab.evaluate('cancelled'), [['title','draft'],['instructions','draft']]);
+});
+
 test('Calendar quick entry cancels just its draft and submits separate lines', async t => {
   const tab = await fixture(t, `
     export default function init() {}

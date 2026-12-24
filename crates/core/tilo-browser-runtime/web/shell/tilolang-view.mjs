@@ -10982,6 +10982,7 @@ export function mountTilolangApp({
   let modal = null, pickerSwipe = null;
   const origins = new WeakMap();
   const stepChoices = new WeakMap();
+  const fieldOrigins = new WeakMap();
   const blocked = [];
   // A dismissible utility panel in a layer over another view owns
   // that layer until dismissed. Inline panels and banners stay in flow.
@@ -11397,6 +11398,10 @@ export function mountTilolangApp({
     const start = movingDraft ? departingDraft(movingDraft) : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
+    // Inline editors replace their opener. Keep its action identity in the
+    // local container only, so two panels can edit the same record.
+    const region = gesture?.closest?.('.w-swapped, .w-card-body');
+    const origin = region && gesture.matches('button[data-k]') && openerKey(gesture);
     const finishTree = drawer && gesture && beforeTreeChoice(gesture);
     const finishModal = modal || features.has('w-modal-backdrop') || features.has('data-panel-dismiss')
       ? beforeModalPaint(active, gesture) : null;
@@ -11610,6 +11615,12 @@ export function mountTilolangApp({
     finishModal?.();
     const autoInput = (modal ?? surface).querySelector('input[autofocus]:not([data-autofocused="1"]), textarea[autofocus]:not([data-autofocused="1"])');
     if (autoInput && (!finishModal || doc.activeElement === autoInput)) {
+      if (origin && !finishModal && region.contains(autoInput) && autoInput.hasAttribute('data-field-cancel')) {
+        fieldOrigins.set(autoInput, {region, origin});
+        // Swapped already animates the step. In a card, reveal just the
+        // editor once, without replaying the transition on each edit.
+        if (!region.matches('.w-swapped')) revealSwap(autoInput, fadeDuration(autoInput));
+      }
       autoInput.dataset.autofocused = '1';
       try {
         autoInput.focus({preventScroll: true});
@@ -13052,6 +13063,28 @@ export function mountTilolangApp({
       trigger?.focus({preventScroll:true});
       return;
     }
+    // Cancel the focused draft before dismissing a drawer. Menus, dialogs,
+    // autocomplete and Browser's pending navigation own their own Escape.
+    if (ev.key === 'Escape' && ev.target.matches(':is(input,textarea)[data-k][data-a="edit"]:is([data-field-cancel],[data-entry-cancel])') &&
+        ev.target !== addressField() && !ev.target.closest('form[data-form-id], .w-autocomplete')) {
+      const field = ev.target;
+      if (!ev.isTrusted || field !== doc.activeElement || field.matches(':disabled,[readonly]') ||
+          field.closest('[inert],[aria-hidden=true]') || surface.querySelector('.w-modal-backdrop')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.repeat) return;
+      const prior = fieldOrigins.get(field);
+      const result = sendWebCmd({kind:'fire', level:field.dataset.lvl || 'root',
+        key:field.dataset.k, event:'cancel'});
+      if (!result?.ok) return;
+      if (field.hasAttribute('data-entry-cancel') && !field.value && field === doc.activeElement) field.blur();
+      if (prior && !field.isConnected && doc.activeElement === doc.body && surface.contains(prior.region)) {
+        const trigger = [...prior.region.querySelectorAll('button[data-k]:enabled')]
+          .find(button => openerKey(button) === prior.origin);
+        trigger?.focus({preventScroll:true});
+      }
+      return;
+    }
     if (ev.key === 'Escape' && drawer) {
       ev.preventDefault();
       closeDrawer();
@@ -13155,19 +13188,6 @@ export function mountTilolangApp({
         key: ev.target.dataset.k,
         event: 'cancel',
       });
-      return;
-    }
-    // Only the active quick entry can cancel its local draft. Menus, dialogs
-    // and autocomplete own Escape first. A held key must not clear a later edit.
-    if (ev.key === 'Escape' && ev.isTrusted && ev.target === doc.activeElement &&
-        ev.target.matches('input.entry[data-k][data-entry-cancel]:enabled:not([readonly])') &&
-        !ev.target.closest('form[data-form-id], .w-autocomplete') && !surface.querySelector('.w-modal-backdrop')) {
-      ev.preventDefault();
-      if (ev.repeat) return;
-      const field = ev.target;
-      const result = sendWebCmd({kind:'fire', level:field.dataset.lvl || 'root',
-        key:field.dataset.k, event:'cancel'});
-      if (result?.ok && !field.value && field === doc.activeElement) field.blur();
       return;
     }
     if (ev.key === 'Enter' && ev.target.matches?.('textarea[data-single-line]')) {

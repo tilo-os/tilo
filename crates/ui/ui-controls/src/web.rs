@@ -393,12 +393,25 @@ impl WebRender for TextInput {
         if invalid {
             cls.push_str(" invalid");
         }
-        let write_feedback = |out: &mut String| {
+        let submit = ctx.has_event("submit");
+        let cancel = ctx.has_event("cancel");
+        let write_field = |out: &mut String| {
             if invalid {
                 out.push_str(" aria-invalid=\"true\"");
             }
             if let Some(text) = message {
                 let _ = write!(out, " aria-description=\"{}\"", escape(text));
+            }
+            out.push_str(" data-a=\"edit\"");
+            if cancel {
+                out.push_str(if props.entry {
+                    " data-entry-cancel"
+                } else {
+                    " data-field-cancel"
+                });
+            }
+            if submit {
+                out.push_str(" data-submit=\"1\"");
             }
         };
         if props.verbatim {
@@ -427,11 +440,7 @@ impl WebRender for TextInput {
                 );
             }
             ctx.write_key_attr(out);
-            write_feedback(out);
-            out.push_str(" data-a=\"edit\"");
-            if ctx.has_event("submit") {
-                out.push_str(" data-submit=\"1\"");
-            }
+            write_field(out);
             if let Some(ph) = props.placeholder.as_deref() {
                 let _ = write!(out, " placeholder=\"{}\"", escape(ph));
             }
@@ -463,14 +472,7 @@ impl WebRender for TextInput {
             let input_type = if props.secret { "password" } else { "text" };
             let _ = write!(out, "<input type=\"{input_type}\" class=\"{cls}\"");
             ctx.write_key_attr(out);
-            write_feedback(out);
-            out.push_str(" data-a=\"edit\"");
-            if props.entry && ctx.has_event("cancel") {
-                out.push_str(" data-entry-cancel");
-            }
-            if ctx.has_event("submit") {
-                out.push_str(" data-submit=\"1\"");
-            }
+            write_field(out);
             if props.secret {
                 out.push_str(r#" spellcheck="false" autocapitalize="off" autocorrect="off""#);
             }
