@@ -536,6 +536,30 @@ impl InstallerPreview {
                                 .push(Box::new(endpoint(max))),
                         ));
                 }
+                if plan.shrink.is_some()
+                    && let Some(gib) = self.storage.without_resize_gib
+                {
+                    let keep = t("installer-storage-keep");
+                    let use_size = t_args(
+                        "installer-storage-use-size",
+                        &[("size", sized(gib << 30, Units::Gibibytes).into())],
+                    );
+                    let fit = self
+                        .resolved_button(
+                            "installer.storage.keep",
+                            &use_size,
+                            InstallerPreviewEffect::SetStorageSize { gib },
+                        )
+                        .with_accessible_name(&format!("{use_size}. {keep}"))
+                        .role(ButtonRole::Secondary);
+                    picker = picker.push(Box::new(
+                        Row::new()
+                            .with_justify(taffy::JustifyContent::SpaceBetween)
+                            .with_align_items(taffy::AlignItems::Center)
+                            .push(Box::new(Text::new(&keep).with_role(TextRole::Label)))
+                            .push(Box::new(fit)),
+                    ));
+                }
                 content = content.push(Box::new(picker));
             }
             let details = self
@@ -1312,6 +1336,10 @@ impl InstallerPreview {
     }
 
     fn button(&self, id: &str, label: &str, effect: InstallerPreviewEffect) -> Button {
+        self.resolved_button(id, &t(label), effect)
+    }
+
+    fn resolved_button(&self, id: &str, label: &str, effect: InstallerPreviewEffect) -> Button {
         let commands = self.commands.clone();
         let mut enabled = !self.busy();
         if self.journey.page == Page::Password
@@ -1319,7 +1347,7 @@ impl InstallerPreview {
         {
             enabled &= self.password_continue_enabled();
         }
-        let mut button = Button::new(id, &t(label));
+        let mut button = Button::new(id, label);
         if matches!(self.journey.page, Page::Migrate | Page::Storage)
             && matches!(id, "installer.back" | "installer.next")
             && self.rect.width() < self.profile_breakpoint

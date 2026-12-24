@@ -9,6 +9,7 @@ pub(super) struct Storage {
     pub size: tilo_ui_base::LocalState<f64>,
     pub plan: Option<Result<plan::Plan, plan::PlanError>>,
     pub bounds: Option<(u64, u64)>,
+    pub without_resize_gib: Option<u64>,
     pub details: bool,
     worker: Option<Receiver<probe::HostFacts>>,
     /// A preference is never a plan. Only a fresh probe can apply it.
@@ -24,6 +25,7 @@ impl Default for Storage {
             size: tilo_ui_base::LocalState::new(selected as f64),
             plan: None,
             bounds: None,
+            without_resize_gib: None,
             details: false,
             worker: None,
             preferred_gib: None,
@@ -91,6 +93,7 @@ impl Storage {
     pub fn accept(&mut self, facts: probe::HostFacts) {
         self.facts = Some(facts);
         self.bounds = None;
+        self.without_resize_gib = None;
         let Some(basis) = self.facts.as_ref().and_then(|facts| facts.basis.as_ref()) else {
             self.plan = None;
             return;
@@ -108,11 +111,14 @@ impl Storage {
         let max = bounds.max_bytes >> 30;
         self.bounds = (min <= max).then_some((min, max));
         if let Some((min, max)) = self.bounds {
+            let free = bounds.without_resize_bytes >> 30;
+            self.without_resize_gib = (free >= min).then_some(free);
             // A stale choice must not turn into a request for the whole disk.
             self.preferred_gib = self.preferred_gib.filter(|gib| (min..=max).contains(gib));
-            self.selected = self
-                .preferred_gib
-                .unwrap_or_else(|| (staging::DEFAULT_TARGET_BYTES >> 30).clamp(min, max));
+            self.selected = self.preferred_gib.unwrap_or_else(|| {
+                (staging::DEFAULT_TARGET_BYTES >> 30)
+                    .clamp(min, self.without_resize_gib.unwrap_or(max))
+            });
             self.size.set(self.selected as f64);
         }
         self.recompute();

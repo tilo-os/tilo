@@ -71,6 +71,8 @@ pub struct Requirements {
 pub struct TargetBounds {
     pub min_bytes: u64,
     pub max_bytes: u64,
+    /// Largest target fitting without resizing, after staging. May be below the minimum.
+    pub without_resize_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -426,18 +428,16 @@ impl Capacity {
         Self::Free { span }
     }
 
-    // Keep the adjacent layout when it fits without resizing. For size
-    // bounds (no requested size), count the largest single usable extent.
-    fn prefer_free(self, basis: &Basis, g: Geometry, need: Option<u64>) -> Self {
+    // Keep the adjacent layout when it fits without resizing.
+    fn prefer_free(self, basis: &Basis, g: Geometry, need: u64) -> Self {
         if basis.linux_btrfs_volume.is_some()
             && let Self::Shrinkable {
                 end, current_start, ..
             } = &self
-            && need.is_none_or(|size| size > end.saturating_sub(*current_start))
+            && need > end.saturating_sub(*current_start)
         {
             let gap = Self::largest_free(basis, g);
-            if gap.max_lbas() >= self.max_lbas() || need.is_some_and(|size| gap.max_lbas() >= size)
-            {
+            if gap.max_lbas() >= self.max_lbas() || gap.max_lbas() >= need {
                 return gap;
             }
         }
@@ -491,7 +491,7 @@ pub(crate) fn compute_for_stage(
     let capacity = if resume_shrink {
         capacity
     } else {
-        capacity.prefer_free(basis, g, Some(need))
+        capacity.prefer_free(basis, g, need)
     };
     let available_bytes = g.bytes(capacity.max_lbas());
     let insufficient = || PlanError::InsufficientSpace {
@@ -580,18 +580,30 @@ pub fn target_bounds(basis: &Basis, requirements: Requirements) -> Result<Target
             g.lbas(requirements.staging_root_bytes),
         ],
     )?;
-    let capacity = Capacity::of(basis, g)?.prefer_free(basis, g, None);
-    let max_target = capacity.max_lbas().saturating_sub(staging);
+    let capacity = Capacity::of(basis, g)?;
+    // Windows must stage next to C:. Linux can also use a separate gap.
+    let free = match &capacity {
+        Capacity::Free { span } => span.len(),
+        Capacity::Shrinkable { .. } if basis.linux_btrfs_volume.is_some() => {
+            Capacity::largest_free(basis, g).max_lbas()
+        }
+        Capacity::Shrinkable {
+            end, current_start, ..
+        } => end.saturating_sub(*current_start),
+    };
+    let available = capacity.max_lbas().max(free);
+    let max_target = available.saturating_sub(staging);
     let min_target = g.lbas(MIN_TARGET_BYTES);
     if max_target < min_target {
         return Err(PlanError::InsufficientSpace {
             needed_bytes: g.bytes(checked_requirement_sum(g, &[min_target, staging])?),
-            available_bytes: g.bytes(capacity.max_lbas()),
+            available_bytes: g.bytes(available),
         });
     }
     Ok(TargetBounds {
         min_bytes: g.bytes(min_target),
         max_bytes: g.bytes(max_target),
+        without_resize_bytes: g.bytes(free.saturating_sub(staging)),
     })
 }
 
@@ -984,6 +996,10 @@ pub mod tests {
             assert_layout(&plan, r);
             assert!(plan.shrink.is_none());
             assert!(plan.target_extent.first_lba > basis.disk.partitions[3].last_lba);
+
+            let free = target_bounds(&basis, req(0)).unwrap().without_resize_bytes;
+            assert!(compute(&basis, req(free)).unwrap().shrink.is_none());
+            assert!(compute(&basis, req(free + MIB)).unwrap().shrink.is_some());
 
             let resumed = compute_for_stage(&basis, r, true).unwrap();
             assert_layout(&resumed, r);

@@ -1215,6 +1215,7 @@ pub(super) mod fixture {
         let volume = basis.system_volume.as_ref().unwrap();
         Ok(TargetBounds {
             min_bytes: MIN_TARGET_BYTES,
+            without_resize_bytes: 0,
             max_bytes: volume.size_bytes
                 - volume.supported_min_bytes
                 - requirements.staging_esp_bytes
