@@ -423,8 +423,17 @@ def matrix_rows(root: Path, check: dict):
             continue
         if isinstance(value, dict) and {"from_toml", "key"} <= set(value):
             source = tomllib.loads((root / value["from_toml"]).read_text(encoding="utf-8"))
-            value = [entry[value["key"]] for entry in source.get(value["key"], [])
-                     if isinstance(entry, dict) and isinstance(entry.get(value["key"]), str)]
+            # t names the axis after the row's name, and exposes scalar
+            # fields as e.g. {board.platform} alongside {board}.
+            rows = []
+            for entry in source[value["key"]]:
+                row = {key: entry["name"]}
+                for field, item in entry.items():
+                    if not isinstance(item, (list, dict)):
+                        row[f"{key}.{field}"] = str(item).lower() if isinstance(item, bool) else str(item)
+                rows.append(row)
+            axes.append(rows)
+            continue
         if isinstance(value, list) and value:
             # A table is one choice. Its fields travel together across the
             # product with other axes (e.g. a job and its matching bundle).
@@ -434,6 +443,11 @@ def matrix_rows(root: Path, check: dict):
         yield {key: value for row in combination for key, value in row.items()}
 
 
+def expand_matrix(text: str, fields: dict[str, str]) -> str:
+    """Substitute t's literal keys without treating dotted names as Python attributes."""
+    return re.sub(r"\{([\w.-]+)\}", lambda m: fields.get(m[1], m[0]), text)
+
+
 def instances(root: Path, check: dict) -> set[str]:
     """The check's name and every instance its matrix makes (`flows/four-devices`)."""
     name = check.get("name")
@@ -441,10 +455,7 @@ def instances(root: Path, check: dict) -> set[str]:
         return set()
     names = {name}
     for fields in matrix_rows(root, check):
-        try:
-            names.add(name.format(**fields))
-        except (KeyError, IndexError):
-            continue
+        names.add(expand_matrix(name, fields))
     return names
 
 

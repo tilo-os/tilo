@@ -71,6 +71,18 @@ class InstallerPreflight(unittest.TestCase):
             for ref in ("", "main", "tag:v3.2.1", "tag:imager-v3.2.0"):
                 self.assertNotEqual(read_version(ref, "require-tag").returncode, 0, ref)
 
+    def test_only_board_publishers_need_the_registry_token(self):
+        ref = "tag:vos-2026.12.21.2"
+        jobs = release_jobs(checks(), ref)
+        self.assertIn("publish-os-release", jobs)
+        self.assertIn("os-release-reproduce-lenovo-21n1-oled", jobs)
+        self.assertNotIn("publish-site-downloads", jobs)
+        issues = blockers(jobs, [], ref, {})
+        affected = issues["missing: REGISTRY_TOKEN"]
+        self.assertIn("publish-os-release-lenovo-21n1-oled", affected)
+        self.assertIn("publish-os-release-dell-xps13-9345", affected)
+        self.assertNotIn("publish-os-release", affected)
+
     def test_candidate_needs_the_right_host_for_each_download(self):
         ref = "tag:imager-v0.1.1"
         jobs = release_jobs(checks(), ref)

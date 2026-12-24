@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Read-only installer release checks for the operator, before pushing a tag."""
+"""Read-only installer and OS release checks for the operator, before pushing a tag."""
 
 import argparse
 from collections import defaultdict
 from fnmatch import fnmatchcase
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/ci"))
-from suites import matrix_rows
+from suites import expand_matrix, matrix_rows
 
 
 def checks():
@@ -21,10 +22,7 @@ def checks():
     for check in tomllib.loads((ROOT / "t.toml").read_text())["check"]:
         for values in matrix_rows(ROOT, check):
             def expand(text):
-                for key, value in values.items():
-                    if value is not None:
-                        text = text.replace("{" + key + "}", value)
-                return text
+                return expand_matrix(text, values)
 
             found[expand(check["name"])] = {
                 **check,
@@ -39,10 +37,19 @@ def checks():
 
 def release_jobs(jobs, reference):
     """Include required dependencies even when they have no tag trigger."""
-    pending = [name for name, job in jobs.items()
-               if any(fnmatchcase(reference, trigger) for trigger in job["on"] if trigger.startswith("tag:"))]
-    if "publish-site-downloads" not in pending:
-        raise ValueError("installer tag does not trigger site publication")
+    if reference.startswith("tag:vos-"):
+        # OS publication is dispatched explicitly. Its per-board jobs have
+        # different destinations and grants from the multi-architecture index.
+        pending = [name for name, job in jobs.items()
+                   if (name == "publish-os-release" or name.startswith("publish-os-release-"))
+                   and "dispatch" in job["on"]]
+        if "publish-os-release" not in pending:
+            raise ValueError("OS publication job missing")
+    else:
+        pending = [name for name, job in jobs.items()
+                   if any(fnmatchcase(reference, trigger) for trigger in job["on"] if trigger.startswith("tag:"))]
+        if "publish-site-downloads" not in pending:
+            raise ValueError("installer tag does not trigger site publication")
     selected = {}
     while pending:
         name = pending.pop()
@@ -126,8 +133,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server-config-stdin", action="store_true",
                         help="also check grants in the t server TOML supplied on standard input")
+    parser.add_argument("--os-tag", metavar="vos-YYYY.MM.DD.N",
+                        help="check the OS index and model publishers instead of the installer")
     args = parser.parse_args()
-    tag = subprocess.check_output(
+    if args.os_tag is not None and not re.fullmatch(r"vos-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+", args.os_tag):
+        parser.error("use an OS release tag such as vos-2026.12.21.2")
+    tag = args.os_tag or subprocess.check_output(
         ["bash", "-c", 'source tools/ci/imager-release/version.sh && echo "$TILO_INSTALLER_RELEASE_TAG"'],
         cwd=ROOT, text=True, stdin=subprocess.DEVNULL).strip()
     reference = f"tag:{tag}"
@@ -136,9 +147,13 @@ def main():
         ["t", "status", "--json"], cwd=ROOT, stdin=subprocess.DEVNULL))["nodes"]
     used = subprocess.check_output(["git", "ls-remote", "--refs", "origin", f"refs/tags/{tag}"],
                                    cwd=ROOT, stdin=subprocess.DEVNULL)
-    print(f"{tag} · {len(jobs)} installer checks")
+    product = "OS" if args.os_tag else "installer"
+    print(f"{tag} · {len(jobs)} {product} checks")
     if used:
-        print("This tag already exists. Choose a new version in apps/imager/Cargo.toml and Cargo.lock.")
+        if args.os_tag:
+            print("This tag already exists. Choose a new attempt number for a new build.")
+        else:
+            print("This tag already exists. Choose a new version in apps/imager/Cargo.toml and Cargo.lock.")
     if not args.server_config_stdin:
         print("Grants unchecked. An operator can supply --server-config-stdin.")
     try:
