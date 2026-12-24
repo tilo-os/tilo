@@ -5953,7 +5953,10 @@ test('limited dock lift lights only the pointed face and yields to full magnific
       })()`));
       assert.deepEqual(lit.filter((_, i) => i !== 2), rest.filter((_, i) => i !== 2));
       await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:1, y:1});
-      await settledDock(tab, vertical);
+      // At two percent lift the last few frames can round to the
+      // resting width. Wait for the wave to release its cached geometry
+      // before changing the next sample's inline zoom.
+      await tab.waitFor("faces.every(tile => !tile.parentElement.style.getPropertyValue('--dock-lift'))");
       assert.deepEqual(await tab.evaluate('plates()'), rest);
     }
     assert.notEqual(samples[0], rest[2]);
