@@ -332,13 +332,17 @@ set -eu
 export T_NEXTEST_RUNS=flows
 # The session client owns flow_four_devices::flow_*; the desktop owns
 # the window test. Keep both for a module, a short name or a mixed run.
-empty=pass
-if [ -n "${T_TESTS:-}" ] && ! printf '%s\n' "$T_TESTS" | grep -Ev '^flow_four_devices::flow_[a-zA-Z0-9_]+$' >/dev/null; then
-  empty=fail
+run_flow() {
+  bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests="$2" -p "$1" --test it -E 'test(flow_four_devices::)'
+}
+if [ "${T_TESTS:-}" = flow_four_devices::a_window_moves_and_resizes_by_its_own_published_actions ]; then
+  run_flow tilo-session fail
+elif [ -n "${T_TESTS:-}" ] && ! printf '%s\n' "$T_TESTS" | grep -Ev '^flow_four_devices::flow_[a-zA-Z0-9_]+$' >/dev/null; then
+  run_flow tilo-session-client fail
+else
+  run_flow tilo-session-client pass
+  run_flow tilo-session pass
 fi
-bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests="$empty" -p tilo-session-client --test it -E 'test(flow_four_devices::)'
-if [ "$empty" = fail ]; then exit 0; fi
-bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session --test it -E 'test(flow_four_devices::)'
 '''
 
 [[check.matrix.set]]
