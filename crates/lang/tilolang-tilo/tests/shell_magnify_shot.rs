@@ -1252,6 +1252,33 @@ fn pressing_a_magnified_tile_keeps_its_neighbours_and_destination_still() {
     assert_eq!(shell.holds_keyboard().as_deref(), Some("Chat"));
     assert_eq!(dock(&shell), grown);
     assert_eq!(width(&shell.harness.render_rgba()), before);
+
+    // Cancel between paints, as when the compositor misses a frame. The
+    // icon should never shrink to show pressure that was already released.
+    use tilo_process_services::time::{Duration, Instant, testing::with_monotonic_time};
+    let start = Instant::now();
+    with_monotonic_time(start, || {
+        shell.harness.press_and_hold_at(centre.x, centre.y);
+        assert!(shell.harness.root_widget().has_held_press());
+    });
+    for ms in [32, 48, 80, 300] {
+        with_monotonic_time(start + Duration::from_millis(ms), || {
+            if ms == 32 {
+                shell
+                    .harness
+                    .dispatch_to_root(&tilo_ui_base::synthetic_input::named_key(
+                        ui::winit::keyboard::NamedKey::Escape,
+                    ));
+                shell
+                    .harness
+                    .dispatch_to_root(&tilo_ui_base::synthetic_input::mouse_release());
+            }
+            shell.harness.poll_frame().unwrap();
+            assert_eq!(dock(&shell), grown);
+            assert_eq!(width(&shell.harness.render_rgba()), before, "{ms} ms");
+        });
+    }
+    assert_eq!(shell.holds_keyboard().as_deref(), Some("Chat"));
 }
 
 /// Fixed-size docks respond in paint. Check the top of the coloured Files

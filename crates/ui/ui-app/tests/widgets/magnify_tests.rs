@@ -2009,6 +2009,34 @@ fn a_resting_pointer_names_the_arriving_shortcut_after_a_wheel_scroll() {
 }
 
 #[test]
+fn scrolling_a_lit_shortcut_out_of_view_lets_the_shelf_sleep() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut driver = crowded_shelf_with(theme.with_reduce_motion(false));
+        let at = driver.targets()["t2"].center();
+        driver.hover_at(at.x, at.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let face = driver.targets()["t2"];
+        // Reverse the highlight, then scroll away before it can catch up.
+        with_monotonic_time(Instant::now(), || {
+            driver.hover_at(face.x0 + 3., at.y);
+            driver.hover_at(face.x1 - 3., at.y);
+            assert!(driver.next_frame().is_some());
+            driver.send(&WindowEvent::MouseWheel {
+                device_id: DeviceId::dummy(),
+                delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(-420., 0.)),
+                phase: TouchPhase::Moved,
+            });
+        });
+        assert!(driver.targets()["t2"].x1 < 0.);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        driver.hover_at(4., 4.);
+        assert!(settle(&mut driver, &mut Vec::new()));
+    }
+}
+
+#[test]
 fn trackpad_drift_does_not_reverse_a_crowded_shelf() {
     let mut driver = crowded_shelf();
     let point = driver.targets()["t2"].center();

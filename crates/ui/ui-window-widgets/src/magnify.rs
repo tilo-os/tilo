@@ -655,6 +655,9 @@ pub struct Magnify {
     painted_light: f64,
     light_visible: bool,
     compression: MotionValue<f64>,
+    // The finger and launch pulse can overlap on a second click. Track
+    // the last painted pressure separately from the combined scale.
+    painted_pressure: f64,
     painted_compression: f64,
     /// What the child was last laid at, so a frame that moved it is laid out again.
     applied: f64,
@@ -712,6 +715,7 @@ impl Magnify {
             painted_light: 0.0,
             light_visible: false,
             compression: MotionValue::new(0.0),
+            painted_pressure: 0.0,
             painted_compression: 0.0,
             applied: 0.0,
             device_scale: 1.0,
@@ -1357,7 +1361,11 @@ impl Widget for Magnify {
             self.selection_pending = false;
             self.lift.snap(0.0);
             self.painted_lift = 0.0;
+            self.light.snap(0.0);
+            self.painted_light = 0.0;
+            self.light_visible = false;
             self.compression.snap(0.0);
+            self.painted_pressure = 0.0;
             self.painted_compression = 0.0;
             self.release = tilo_ui_base::motion::Attention::default();
         }
@@ -1448,8 +1456,15 @@ impl Widget for Magnify {
         self.painted_lift = self.lift.get(now);
         let light_at = self.shoulder(theme, now);
         self.paint_plate(scene, transform, theme, now);
-        self.compression
-            .set(if held { 0.09 } else { 0.0 }, timing, now);
+        // An interrupted press must never finish shrinking after release,
+        // even if the next frame arrives late. Preserve the visible depth.
+        self.compression.follow_hover(
+            self.painted_pressure,
+            if held { 0.09 } else { 0.0 },
+            timing,
+            now,
+        );
+        self.painted_pressure = self.compression.get(now);
         // A completed press rebounds in paint only. The wave, hit testing
         // and minimize destination keep their layout through the release.
         if self.tile.is_some()
@@ -1465,7 +1480,7 @@ impl Widget for Magnify {
         };
         // Spend most of the pulse on travel. A restore keeps the full
         // scale pulse on its badge and leaves the preview stationary.
-        self.painted_compression = self.compression.get(now)
+        self.painted_compression = self.painted_pressure
             - if self.destination.is_some() {
                 pulse
             } else {
