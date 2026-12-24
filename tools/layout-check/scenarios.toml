@@ -33,6 +33,12 @@ file = "apps/tl/assistant/0003-a-connected-assistant.scenario.tl"
 title = "a connected assistant"
 
 [[scenario]]
+name = "assistant/ready-to-start"
+app = "assistant"
+file = "apps/tl/assistant/0004-ready-to-start.scenario.tl"
+title = "ready to start"
+
+[[scenario]]
 name = "backups/nothing-set-up-yet"
 app = "backups"
 file = "apps/tl/backups/0001-nothing-set-up-yet.scenario.tl"
