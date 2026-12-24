@@ -26,6 +26,19 @@ pub struct FlexLayout {
 }
 
 impl Layout for FlexLayout {
+    // A trailing group of controls aligned as one unit can share surplus
+    // width with a leading spacer. Keep its intrinsic minimum so the last
+    // controls never push the first ones over an adjacent scroll lane.
+    fn keeps_items(&self, parts: &[Part]) -> bool {
+        self.axis == Axis::Inline
+            && !self.wrap
+            && self.distribute == Distribute::End
+            && !parts.is_empty()
+            && parts
+                .iter()
+                .all(|part| part.fit.width.fill.is_none_or(|weight| weight <= 0.0))
+    }
+
     fn name(&self) -> &'static str {
         match self.axis {
             Axis::Block => "Stack",

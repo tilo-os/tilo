@@ -232,6 +232,11 @@ pub trait Layout {
 
     fn name(&self) -> &'static str;
 
+    /// Whether sharing width must still leave room for the whole group.
+    fn keeps_items(&self, _parts: &[Part]) -> bool {
+        false
+    }
+
     /// The readable column this layout keeps what it holds in, when it is one: a page's
     /// measure, which a bar at the foot of the column stands in too.
     fn readable_column(&self) -> Option<Length> {
@@ -941,10 +946,12 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
 
     fn marks(&self) -> tilo_ui_base::widget::Marks {
         use tilo_ui_base::widget::Marks;
-        Marks::NONE.with(
-            Marks::GROW_IN_PLACE,
-            L::LAYERED && self.parts.iter().any(|part| grows_in_place(&*part.element)),
-        )
+        Marks::NONE
+            .with(Marks::KEEPS_ITS_ITEMS, self.layout.keeps_items(&self.parts))
+            .with(
+                Marks::GROW_IN_PLACE,
+                L::LAYERED && self.parts.iter().any(|part| grows_in_place(&*part.element)),
+            )
     }
 
     fn holds_parts(&self) -> bool {

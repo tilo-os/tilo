@@ -460,7 +460,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         } else { s.dock_scale }
         // Balance the two sides of the taskbar until the tray needs its
         // own space. The empty side then gives way before the apps scroll.
-        let centered = s.preset == .windows and not fitting
+        let centered = s.preset == .windows and not tight
         // Settings, time, notifications and profile need four touch targets
         // plus the clock label and gaps, even with a precise pointer attached.
         // The clock grows with text size even when the touch targets stay fixed.
@@ -476,9 +476,6 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let readings = 144.0 + 3.0 * space.rem
         let expanded = spare >= readings
         let controls = tray and s.dock_status and not fitting and spare >= 48.0
-        // The host can lay out a narrower frame before this view receives
-        // its new span. Protect the controls still present in that frame.
-        let status_room = if not controls { 0.0 } else if expanded { readings } else { 48.0 }
         row(fill, gap: if fitting or centered { .none } else { .sibling }, align: .center) {
             // Balance the move and resize controls against the tray. Opening
             // the inspector must not move a centred app under the pointer.
@@ -575,7 +572,6 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 gap: if pack { .none } else if space.compact { .related } else { .tight },
                 align: .center,
                 distribute: .end,
-                min: if centered { (tray_room + status_room) * 1dp } else { 0dp },
                 fill: if centered { 1 } else { 0 },
             ) {
                 if not space.compact {

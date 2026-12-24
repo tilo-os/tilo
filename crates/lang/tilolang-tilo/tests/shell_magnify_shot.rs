@@ -1435,7 +1435,21 @@ fn resizing_the_taskbar_keeps_shortcuts_centred_until_the_tray_needs_room() {
             })
             .expect("taskbar settings")
     };
-    for width in [960, 840, 610, 840, 1280, 610] {
+    // Before the window sends the compact size back, the old tray
+    // still shows volume and battery. Leave a usable launcher beside it.
+    shell.harness.resize((390, 800)).unwrap();
+    let launcher = dock(&shell)[0];
+    assert!(launcher.x0 >= 0. && launcher.x1 <= settings(&shell).x0);
+    assert!(shell.harness.targets().iter().any(|(path, lane)| {
+        path.ends_with("/Scrollable[0]")
+            && lane.y0 > 700.
+            && lane.contains(launcher.center())
+            && lane.x1 <= settings(&shell).x0
+    }));
+    shell.exchange();
+    shell.harness.resize((1280, 800)).unwrap();
+    shell.exchange();
+    for width in [540, 960, 840, 610, 840, 1280, 610] {
         if width == 610 {
             shell.harness.set_interaction_environment(
                 tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
@@ -1468,7 +1482,7 @@ fn resizing_the_taskbar_keeps_shortcuts_centred_until_the_tray_needs_room() {
             left >= 0. && right <= settings.x0,
             "{width}: {icons:?} {settings:?}"
         );
-        if width >= 840 {
+        if width >= 840 || width == 540 {
             assert!(
                 (left + right - f64::from(width)).abs() <= 2.,
                 "{width}: {icons:?}"
