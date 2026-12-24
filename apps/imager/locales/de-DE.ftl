@@ -312,9 +312,7 @@ installer-hardware-summary = { $supported } unterstützt, { $limited } eingeschr
 installer-hardware-summary-blocking = { $supported } unterstützt, { $limited } eingeschränkt, { $unsupported } nicht unterstützt und { $unverified } nicht geprüft. Eine Komponente, ohne die der Schreibtisch nicht startet, wird nicht unterstützt; die Installation kann erst weitergehen, wenn das geklärt ist.
 installer-hardware-summary-declared = Ein Modellname zeigt nicht, ob Tilo auf diesem Computer läuft. Benenne Hersteller, Modell und Variante oder Platine, oder importiere den dort erstellten Hardwarebericht.
 installer-hardware-summary-imported-check = Das Installationsprogramm auf diesem Computer prüft Start, Änderungen am Laufwerk und Schutz erneut, bevor es handelt.
-installer-hardware-review-status = { $component } · { $status }
-
-installer-hardware-review-unverified = Für diese Version noch nicht geprüft — { $components }.
+installer-hardware-review-unverified = Die Kompatibilität mit { $components } ist für diese Version noch nicht geprüft.
 
 installer-hardware-summary-observation = Das laufende System verwendet diese Geräte. Die gewählte Tilo-Version wurde dafür nicht geprüft.
 installer-hardware-scope-observation = Im laufenden System beobachtet, nicht mit der Tilo-Version abgeglichen.

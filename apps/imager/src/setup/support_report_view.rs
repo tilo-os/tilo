@@ -428,21 +428,14 @@ fn attention_row(component: &ComponentSupport, review: bool) -> Column {
         "setup.hardware"
     };
     let id = format!("{prefix}.{}", kind.key());
-    let mut title = component_title(kind);
-    if review {
-        title = t_args(
-            "installer-hardware-review-status",
-            &[
-                ("component", title.into()),
-                ("status", state_label(component.state).into()),
-            ],
-        );
-    }
-    let mut row = ListRow::new(&id, title)
+    let mut row = ListRow::new(&id, component_title(kind))
         .icon(component_icon(kind))
         .two_line_title()
         .secondary(reason_text(component))
         .two_line_secondary();
+    if review {
+        row = row.value(state_label(component.state));
+    }
     if !component.name.is_empty() {
         row = row.tooltip(component.name.clone());
     }

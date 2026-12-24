@@ -403,9 +403,7 @@ installer-hardware-summary-declared = A model name does not show whether Tilo ru
 
 installer-hardware-summary-imported-check = The installer on that computer checks startup, disk changes and protection again before acting.
 
-installer-hardware-review-status = { $component } · { $status }
-
-installer-hardware-review-unverified = Not yet verified for this release — { $components }.
+installer-hardware-review-unverified = Compatibility with { $components } is still unverified for this release.
 
 installer-hardware-summary-observation = These devices are what the running system uses. The selected Tilo release has not been checked against them.
 
@@ -1280,8 +1278,8 @@ installer-security-key-off = No security key
 installer-security-key-enroll = Enroll security key
 installer-method-erase = Erase disk
 installer-method-alongside = Install alongside
-installer-alongside-change-guided = Tilo will create and format three partitions (EFI, boot and encrypted root) only in unallocated space on { $device }. Your existing systems stay intact.
-installer-alongside-change-prepared = Tilo will format only the prepared boot and root partitions on { $device }. The EFI partition and other systems stay intact.
+installer-alongside-change-guided = This will create and format three partitions (EFI, boot and encrypted root) only in unallocated space on { $device }. Your existing systems stay intact.
+installer-alongside-change-prepared = This will format only the prepared boot and root partitions on { $device }. The EFI partition and other systems stay intact.
 installer-alongside-change-note = Using Windows? Save your BitLocker recovery key first. Firmware or Secure Boot changes can trigger a recovery prompt.
 installer-state-idle = Waiting
 installer-state-running = Installing
