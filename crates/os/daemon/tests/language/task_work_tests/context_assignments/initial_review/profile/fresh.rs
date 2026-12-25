@@ -282,3 +282,64 @@ fn matching_an_earlier_title_cannot_authorize_an_import_to_edit_a_property() {
         close(owner).await;
     });
 }
+
+#[test]
+fn reconnecting_with_the_last_committed_part_cannot_buy_another_profile() {
+    host::run(|host| async move {
+        use tilo_user_identity::DeviceCapabilities;
+        let (owner, script) = setup(&host).await;
+        close(owner).await;
+        let (key, cert) = host.certify("Studio Mac", DeviceCapabilities::member());
+        host.daemon()
+            .workspaces()
+            .enter(host.workspace(), (&cert, &key))
+            .await
+            .unwrap();
+        let dial = || host.dial(key.clone(), Some(cert.clone()), host.workspace());
+        let [first, middle, last] = mac_parts(
+            "reconnect",
+            &format!("{FIRST} {SECOND}"),
+            "c7fcdc658899de2bd4e8a2a84516f69aab1e4ef0494583426851fcafd7d18c66",
+        );
+        let sync = context::target(context::SYNC);
+        let mac = dial().await;
+        call(&mac, sync.clone(), first.clone()).await;
+        close(mac).await;
+        let mac = dial().await;
+        for part in [first, middle] {
+            let staged = call(&mac, sync.clone(), part).await;
+            assert_eq!(staged["hasContext"], false);
+        }
+        assert!(script.asked().is_empty());
+        profile(&script, false);
+
+        // Model the receiver committing while the sender loses the last
+        // acknowledgement. Discard its answer and reopen the same device.
+        drop(call(&mac, sync.clone(), last.clone()).await);
+        close(mac).await;
+        let mac = dial().await;
+        let receipt = call(&mac, sync.clone(), last.clone()).await;
+        let version = &receipt["devices"][0]["contentHash"];
+        assert!(version.is_string());
+        reviewed(&host).await;
+        let kept = facts(&mac).await;
+        assert_eq!(kept.facts.len(), 1);
+        assert_eq!(kept.facts[0].text, FIRST);
+        assert_eq!(script.asked().len(), 7);
+        assert_eq!(balance(&host), (7, 0));
+        close(mac).await;
+        restart(&host, &script).await;
+
+        let mac = dial().await;
+        let settled = call(&mac, sync, last).await;
+        assert_eq!(settled["devices"][0]["contentHash"], *version);
+        assert_eq!(settled["devices"][0]["distilledHash"], *version);
+        assert_eq!(settled["distillationPending"], false);
+        assert_eq!(settled["briefingReady"], true);
+        assert_eq!(facts(&mac).await, kept);
+        assert_eq!(script.asked().len(), 7);
+        assert_eq!(balance(&host), (7, 0));
+        check_chat(&host, &mac, &script).await;
+        close(mac).await;
+    });
+}

@@ -206,30 +206,32 @@ async fn assert_scout_member(host: &Host, owner: &Member) {
     );
 }
 
-async fn mac_scan(owner: &Member, id: &str, excerpt: &str, scan_hash: &str) -> Value {
+fn mac_parts(id: &str, excerpt: &str, scan_hash: &str) -> [Value; 3] {
     let groups = [
         json!({"messages":[]}),
         json!({"notes":[{"title":"Workshop notebook","folder":"Classes",
             "modifiedIso":"2026-12-16T09:00:00Z","origin":"appleNotes","excerpt":excerpt}]}),
         json!({"mail":[]}),
     ];
-    let mut receipt = Value::Null;
-    for (index, sections) in groups.into_iter().enumerate() {
+    std::array::from_fn(|index| {
+        let sections = &groups[index];
         let hash = if index == 2 {
             scan_hash
         } else {
             context::PARTIAL_UPLOAD_HASH
         };
-        receipt = call(
-            owner,
-            context::target(context::SYNC),
-            json!({
-                "deviceId":"mac-notebook","deviceName":"Notebook","platform":"macos",
-                "enabledSources":["mail","messages","notes"],"clearDisabled":index==0,
-                "transfer":{"id":id,"count":3,"index":index},"contentHash":hash,"sections":sections
-            }),
-        )
-        .await;
+        json!({
+            "deviceId":"mac-notebook","deviceName":"Notebook","platform":"macos",
+            "enabledSources":["mail","messages","notes"],"clearDisabled":index==0,
+            "transfer":{"id":id,"count":3,"index":index},"contentHash":hash,"sections":sections
+        })
+    })
+}
+
+async fn mac_scan(owner: &Member, id: &str, excerpt: &str, scan_hash: &str) -> Value {
+    let mut receipt = Value::Null;
+    for part in mac_parts(id, excerpt, scan_hash) {
+        receipt = call(owner, context::target(context::SYNC), part).await;
     }
     assert_eq!(receipt["distillationPending"], true);
     receipt["devices"][0]["contentHash"].clone()
