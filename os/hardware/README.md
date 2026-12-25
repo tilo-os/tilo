@@ -684,13 +684,21 @@ If the hashes differ, stop. Otherwise run
 py -3 -I .\collect-x1e80100-dell-latitude-7455.pyz
 ```
 
-The collector reads the Windows Driver Store and writes the selected
-firmware and `manifest.json` beside the collector in a folder named after
-the profile. Nothing is uploaded. Copy **only that folder** into
+The collector asks Windows which [drivers belong to devices present on the
+laptop](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-device-driverinfpath).
+It looks up their [Driver Store folders](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupgetinfdriverstorelocationw)
+and ignores older packages kept for rollback. It never updates a driver.
+If a required file is missing or two packages disagree, it stops.
+
+On success, the collector writes the selected firmware and `manifest.json`
+beside it in a folder named after the profile. Nothing is uploaded.
+Copy **only that folder** into
 `os/hardware/firmware/` on the builder. Keep an existing folder separate.
 The builder verifies the profile and SHA-256 hashes before using the files.
 
-If Windows denies access or files are missing, use
+### If collection stops
+
+If Windows cannot list the drivers, denies access or reports missing files, use
 [PnPUtil](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-command-syntax#export-driver)
 in an elevated PowerShell window to export drivers to a new private folder.
 
@@ -713,8 +721,9 @@ the two paths below with the folders that cover all the requested files.
 py -3 -I .\collect-x1e80100-dell-latitude-7455.pyz --source "C:\path\to\audio" --source "C:\path\to\other"
 ```
 
-Keep each DSP and its device tree in the same selection. The collector checks
-for conflicting copies but cannot tell which release is installed. If you're
+Keep each DSP and its device tree in the same selection. With `--source`,
+the collector checks for conflicting copies only in the folders you name.
+It cannot check an export against the installed drivers. If you're
 unsure which folders match, stop before building an image.
 
 If you already have a private export on the builder, skip the collector
