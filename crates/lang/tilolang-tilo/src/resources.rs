@@ -453,6 +453,9 @@ struct Inner {
     /// The page of each document's newest versions last read, by document, and what moved in it
     /// since ([`NewestPage`]).
     newest: RefCell<HashMap<DocId, NewestPage>>,
+    /// Rows the last activity page found no creations from. The history of each unseen
+    /// row follows that same link. A creation can land anywhere, so any write expires this.
+    without_creations: RefCell<HashSet<String>>,
     /// How far this device's changes of each record have gone, as last asked, by record: until
     /// the record moves or this store writes ([`Store::reach`]).
     reach: RefCell<HashMap<DocId, RecordReach>>,
@@ -840,6 +843,7 @@ impl ResourceStore {
                 wrote: RefCell::default(),
                 versions: RefCell::default(),
                 newest: RefCell::default(),
+                without_creations: RefCell::default(),
                 reach: RefCell::default(),
                 sample: RefCell::default(),
                 refused: RefCell::default(),
@@ -1773,6 +1777,7 @@ impl ResourceStore {
         self.inner.versions.borrow_mut().clear();
         self.inner.queried.borrow_mut().clear();
         self.inner.newest.borrow_mut().clear();
+        self.inner.without_creations.borrow_mut().clear();
     }
 
     /// Records of the workspace moved on: another window or device wrote them, or this
@@ -1788,6 +1793,7 @@ impl ResourceStore {
         }
         // A window elsewhere on this device can remove the record whose past was read here.
         self.inner.past.borrow_mut().take();
+        self.inner.without_creations.borrow_mut().clear();
         // Each move may be how far this device's changes went, or a write that adds to them.
         self.inner.reach.borrow_mut().clear();
         let mut whole = BTreeSet::new();
@@ -1952,6 +1958,7 @@ impl ResourceStore {
     /// each: an item's id is under the ids of what holds it (`doc/item`). A write whose resources
     /// it does not name (an undo) forgets them all.
     fn forget_versions_of(&self, command: &Command) {
+        self.inner.without_creations.borrow_mut().clear();
         // Reading a collection at a change caches its children's fields and content. A
         // device-only child may have just lost the whole history that authorized that read.
         self.inner.past.borrow_mut().take();
@@ -2072,13 +2079,19 @@ impl ResourceStore {
         if !items.is_empty() {
             let ids = items.iter().map(|(id, _)| id.clone()).collect();
             if let Reply::MadeFrom(links) = self.command(Command::MadeFrom { ids })? {
-                for ((_, last), made) in items.into_iter().zip(links) {
+                let mut empty = HashSet::new();
+                for ((id, last), made) in items.into_iter().zip(links) {
+                    if made.is_empty() {
+                        empty.insert(id.clone());
+                        continue;
+                    }
                     if let Some(change) = self.latest_creation(made)?
                         && change.at >= last.at
                     {
                         *last = change;
                     }
                 }
+                *self.inner.without_creations.borrow_mut() = empty;
             }
         }
         // Most recent first: versions of one second in the order their changes were made.
@@ -5902,10 +5915,11 @@ impl ResourceStore {
 
     /// Items created from this resource, in creation order.
     fn creations(&self, at: &ResourceRef) -> Result<Vec<(String, String)>, StoreError> {
-        let Reply::MadeFrom(mut made) = self.command(Command::MadeFrom {
-            ids: vec![id_of(at)],
-        })?
-        else {
+        let id = id_of(at);
+        if self.inner.without_creations.borrow().contains(&id) {
+            return Ok(Vec::new());
+        }
+        let Reply::MadeFrom(mut made) = self.command(Command::MadeFrom { ids: vec![id] })? else {
             return Ok(Vec::new());
         };
         Ok(made.pop().unwrap_or_default())

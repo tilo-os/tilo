@@ -339,9 +339,7 @@ fn a_batch_refreshes_window_activity_in_a_bounded_number_of_reads() {
     t.rt.set_clock(|| "2026-01-01T00:00:01Z".into());
     let activity = |s: &ResourceStore| s.newest_page(&t.list.doc, 10).unwrap();
     let before = activity(&store);
-    for i in 0..15 {
-        t.add(&format!("item {i}"));
-    }
+    let rows: Vec<_> = (0..15).map(|i| t.add(&format!("item {i}"))).collect();
     port.1.take();
     let after = activity(&store);
     let reads = port.1.take();
@@ -351,6 +349,39 @@ fn a_batch_refreshes_window_activity_in_a_bounded_number_of_reads() {
     let fresh = ResourceStore::new(port.clone());
     fresh.declare(&t.meta);
     assert_eq!(after, activity(&fresh));
+
+    // The catch-up reads each unseen row's history. The page has already answered
+    // which rows have no linked creations, without asking separately for each.
+    let shown: Vec<_> = rows
+        .iter()
+        .filter(|row| after.0.iter().any(|(id, _)| *id == row.id_string()))
+        .collect();
+    assert!(shown.len() > 1);
+    port.1.take();
+    for row in &shown {
+        assert!(!store.versions(row).unwrap().is_empty());
+    }
+    assert!(
+        !port
+            .1
+            .take()
+            .iter()
+            .any(|c| matches!(c, Command::MadeFrom { .. }))
+    );
+
+    // A creation from one of these rows can live in another document.
+    fresh.moved_records(&[collab_types::store::MovedRecord::whole("another")]);
+    port.1.take();
+    assert_eq!(
+        fresh.versions(shown[0]).unwrap(),
+        store.versions(shown[0]).unwrap()
+    );
+    assert!(
+        port.1
+            .take()
+            .iter()
+            .any(|c| matches!(c, Command::MadeFrom { .. }))
+    );
 
     t.rt.set_clock(|| "2026-01-01T00:00:02Z".into());
     t.call(
