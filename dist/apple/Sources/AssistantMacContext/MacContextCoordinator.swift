@@ -213,7 +213,7 @@ public final class MacContextCoordinator {
     private var session: MacContextScope?
     private var verifyPrimary: @MainActor () async -> Bool = { false }
     private let startLocal: @MainActor (MacContextCoordinator) -> Void
-    private var localStarted = false
+    private(set) var localStarted = false
     private var learningOffer: MacLearningOffer?
     private var readingStatus = false
     private var continuing = false
@@ -321,7 +321,11 @@ public final class MacContextCoordinator {
     }
 
     private func beginLocalWork() {
-        guard current != nil, state.allowsLocalContext, !state.isBriefingReady else { return }
+        guard current != nil, state.allowsLocalContext else { return }
+        // An injected startup observer does not start Mac services. Only
+        // the platform implementation enables permission probes and scans.
+        localStarted = true
+        guard !state.isBriefingReady else { return }
         publish { $0.vaultImport.bwCLIAvailable = MacMigration.findBitwardenCLI() != nil }
     }
 
@@ -382,6 +386,7 @@ public final class MacContextCoordinator {
         refreshPermissions()
     }
     public func openSettings(_ kind: MacContextPermissionKind) {
+        guard localStarted, state.allowsLocalContext, current != nil else { return }
         observeReturn(fromSettings: true)
         MacContextPermissionsManager.openSettings(for: kind)
     }
@@ -1263,10 +1268,7 @@ public final class MacContextCoordinator {
         if await readLearning(in: scope, status: status, revision: revision) { return }
         let starting = state.contextCheck == .checking
         applyRemoteStatus(status, confirmed: confirmed)
-        if state.allowsLocalContext, !localStarted {
-            localStarted = true
-            startLocal(self)
-        }
+        if state.allowsLocalContext, !localStarted { startLocal(self) }
         if starting, state.isAnalyzing { pollDistillationCompletion() }
     }
 

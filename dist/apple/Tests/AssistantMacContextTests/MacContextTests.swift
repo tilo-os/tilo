@@ -278,7 +278,11 @@ final class MacContextTests: XCTestCase {
         let suite = "tilo.test.mac-context.\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "TiloMacContextOnboarded"); defaults.set("stale-hash", forKey: "TiloMacContextLastHash")
-        let coord = MacContextCoordinator(engine: TiloEngine(settings: try ShellSettings(site: "https://tilo.example.com"), store: .keepsNothing), defaults: defaults)
+        let engine = TiloEngine(settings: try ShellSettings(site: "https://tilo.example.com"), store: .keepsNothing)
+        engine.loads = { _ in }
+        let coord = MacContextCoordinator(engine: engine, defaults: defaults) { _ in
+            XCTFail("An unchecked session must never activate local Mac services")
+        }
         XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)
         coord.handleSignedIn(personID: "person-1", workspaceID: "ws-old", verifyPrimary: { false })
         XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)

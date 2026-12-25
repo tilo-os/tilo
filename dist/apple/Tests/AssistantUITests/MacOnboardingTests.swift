@@ -35,7 +35,9 @@ final class MacOnboardingTests: XCTestCase {
             self.engine = engine
             engine.loads = { _ in }
             source = TiloSource(engine: engine, mainChat: .assistant, livesInOwn: true, defaults: defaults)
-            source.macContextCoordinator = MacContextCoordinator(engine: engine, defaults: defaults) { _ in }
+            source.macContextCoordinator = MacContextCoordinator(engine: engine, defaults: defaults) { coordinator in
+                XCTAssertFalse(coordinator.localStarted, "This visit must never activate Mac permission probes or collectors")
+            }
             model = AssistantModel(source: source, snapshots: snapshot)
             model.start()
             window = HeldWindow.make(NSRect(x: 0, y: 0, width: 1180, height: 900), [.borderless])
