@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 use serde_json::Value as Json;
@@ -439,7 +440,7 @@ pub struct Core {
     pub(crate) person_shown: std::cell::Cell<bool>,
     /// The jobs whose work is the app's own action ([`crate::step_jobs`]), each as it stands:
     /// the batches still to run, and the record every reader follows.
-    pub(crate) step_jobs: RefCell<Vec<crate::step_jobs::StepJob>>,
+    pub(crate) step_jobs: RefCell<VecDeque<crate::step_jobs::StepJob>>,
     /// Who the innermost action being run acts for: the invoker a job its code starts runs its
     /// batches as, so a job an agent's call started runs as that agent.
     pub acting: RefCell<Option<crate::ids::Actor>>,

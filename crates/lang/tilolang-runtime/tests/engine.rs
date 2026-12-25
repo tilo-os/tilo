@@ -263,7 +263,7 @@ action refused(p: Page) {
                 .borrow_mut()
                 .push((app.to_owned(), op.to_owned(), input.to_owned()));
             self.1.borrow_mut().push(handlers.clone());
-            Ok(JOB.to_owned())
+            Ok(format!("devices/ab/jobs/paint-{}", self.1.borrow().len()))
         }
 
         fn job(&self, path: &str) -> Result<Option<serde_json::Value>, String> {
@@ -682,6 +682,21 @@ action refused(p: Page) {
                 "progress only goes on to the whole: {dones:?}"
             );
             assert_eq!(dones.last().copied(), Some(12));
+        }
+
+        phase a_second_import_shares_the_turns_with_the_first;
+        {
+            let bench = Bench::new(true);
+            bench.begin(12, 5);
+            bench.begin(18, 3);
+            for expected in [5, 3, 10, 6, 12, 9] {
+                assert!(bench.rt.pump_step_job());
+                assert_eq!(
+                    bench.rt.read(&bench.page, "steps").unwrap(),
+                    Value::Int(expected)
+                );
+            }
+            assert_eq!(bench.pump(), 3);
         }
 
         phase the_job_ends_once_and_its_done_runs_once;

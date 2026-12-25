@@ -54,7 +54,7 @@ impl Runtime {
             .jobs_followed
             .borrow_mut()
             .insert(path.to_owned(), crate::core::JobSource::Step);
-        self.core.step_jobs.borrow_mut().push(StepJob {
+        self.core.step_jobs.borrow_mut().push_back(StepJob {
             path: path.to_owned(),
             step,
             actor,
@@ -74,7 +74,7 @@ impl Runtime {
     /// runs on this thread, as the job's invoker, so what it writes lands before the next one.
     #[must_use]
     pub fn pump_step_job(&self) -> bool {
-        let Some(mut job) = self.core.step_jobs.borrow_mut().pop() else {
+        let Some(mut job) = self.core.step_jobs.borrow_mut().pop_front() else {
             return false;
         };
         if job.cancelled {
@@ -144,7 +144,7 @@ impl Runtime {
         job.record = standing(&job.record, "running", &detail);
         let (path, record) = (job.path.clone(), job.record.clone());
         self.tell_step_job(&path, &record);
-        self.core.step_jobs.borrow_mut().push(job);
+        self.core.step_jobs.borrow_mut().push_back(job);
         true
     }
 
