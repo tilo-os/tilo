@@ -259,7 +259,12 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         {
             return Ok(known);
         }
-        let root = self.level(&resolved.provider, "", levels).await?;
+        let root = if resolved.node.is_none() {
+            self.app_root(&resolved.app_id, &resolved.provider, levels)
+                .await?
+        } else {
+            self.level(&resolved.provider, "", levels).await?
+        };
         let reading_item = |found: &ActionDescriptor| {
             resolved.node.is_none()
                 || found

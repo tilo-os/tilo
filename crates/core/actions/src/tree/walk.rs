@@ -2135,7 +2135,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
     /// a path segment may name a type the way a program types it
     /// (`tasks.Task`), as a listing names it. `reaching` is how far what an
     /// app's own page merges from its containers is read: a listing's end and
-    /// one resource past it, or every one ([`Self::app_children_listed`]).
+    /// one resource past it, or every one ([`Self::app_children_reading`]).
     pub async fn resolve_in(
         &self,
         parsed: &Address,
@@ -2196,12 +2196,12 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
                 // An action named on the app is found on the app's own level first
                 // ([`Self::pick_action_in`]): `notes#create-page` is the notebook's, and
                 // reading every note to find it would grow with the notebook.
-                let mut root = if list {
-                    self.app_children_listed(&provider, levels, reaching)
-                        .await?
-                } else {
-                    self.level(&provider, "", levels).await?
-                };
+                let mut root = self.app_root(&app_id, &provider, levels).await?;
+                if list {
+                    root = self
+                        .app_children_reading(&provider, levels, root, Some(reaching))
+                        .await?;
+                }
                 as_the_service(&provider, &mut root);
                 root
             }
@@ -3474,6 +3474,77 @@ mod tests {
             params: Vec::new(),
             view: None,
         }
+    }
+
+    #[tokio::test]
+    async fn an_import_cannot_answer_for_an_apps_missing_or_denied_action() {
+        use crate::remote::{CatalogueRow, TestProvider};
+        use crate::tree::{CallAsk, Calling};
+
+        const APP: &str = "so.tilo.calendar";
+        const IMPORT: &str = "tl:so.tilo.tasks:root-list";
+        let mut denied =
+            resource_action("Calendars", "tl:so.tilo.calendar:root-calendar", "new_task");
+        denied.contract.availability = crate::Availability::not_allowed(None);
+        let service = TestProvider::new().with_catalogue(move |_, query| {
+            assert_eq!(query.provider.as_deref(), Some("7"));
+            let mut rows = Vec::new();
+            if query.parent_resource.is_none() {
+                for action in [
+                    resource_action("Tasks", IMPORT, "new_task"),
+                    resource_action("Tasks", IMPORT, "assign"),
+                    denied.clone(),
+                ] {
+                    if query
+                        .action
+                        .as_ref()
+                        .is_none_or(|name| *name == action.address.action)
+                    {
+                        rows.push(CatalogueRow::for_action("7", APP, action));
+                    }
+                }
+            }
+            Ok(CataloguePage {
+                rows,
+                exhausted: true,
+                ..Default::default()
+            })
+        });
+        let walk = Walk::new(Tree::new(
+            Arc::new(service),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ));
+        let call = |path: String| {
+            let walk = walk.clone();
+            async move {
+                let parsed = Address::parse(&path).unwrap();
+                walk.call(CallAsk {
+                    parsed: &parsed,
+                    action: parsed.action.as_deref().unwrap(),
+                    arguments: &serde_json::Map::new(),
+                    wait_ms: None,
+                    forms: None,
+                    acting: Some((APP.into(), "7".into(), true)),
+                })
+                .await
+            }
+        };
+        assert!(matches!(call(format!("{APP}#new_task")).await,
+            Err(why) if why.to_string().starts_with("not_permitted:")));
+        assert!(matches!(
+            call(format!("{APP}#assign")).await,
+            Ok(Calling::Unnamed { .. })
+        ));
+        // A path naming that resource explicitly still reaches its own offer.
+        let Ok(Calling::At(found)) = call(format!("{APP}/{IMPORT}#new_task")).await else {
+            panic!("the imported resource offers new_task")
+        };
+        assert_eq!(
+            found.action.address,
+            crate::ActionAddress::new(IMPORT, "new_task")
+        );
     }
 
     #[tokio::test]

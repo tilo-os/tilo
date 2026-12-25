@@ -346,6 +346,21 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         Ok(Ok(read))
     }
 
+    /// The roots that can speak for the app itself. An instance also publishes
+    /// the packages it uses. Keep those addressable by their own paths, but
+    /// exclude them before looking into containers or merging verbs by name.
+    pub(super) async fn app_root(
+        &self,
+        app: &str,
+        provider: &str,
+        levels: &mut Levels,
+    ) -> Result<Level, Unresolved> {
+        let mut root = self.level(provider, "", levels).await?;
+        root.children
+            .retain(|node| !node.id.starts_with("tl:") || super::kept_by(&node.id, app));
+        Ok(root)
+    }
+
     /// The resources an app's path starts from: its top-level resources and
     /// the resources inside its containers (a notebook's pages are the app's
     /// own), with the containers' own actions (`notes#new-page`). A root
@@ -358,7 +373,9 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         provider: &str,
         levels: &mut Levels,
     ) -> Result<Level, Unresolved> {
-        self.app_children_reading(provider, levels, None).await
+        let root = self.level(provider, "", levels).await?;
+        self.app_children_reading(provider, levels, root, None)
+            .await
     }
 
     /// [`Self::app_children`] for a listing: what each container and chain
@@ -375,7 +392,8 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         levels: &mut Levels,
         reaching: usize,
     ) -> Result<Level, Unresolved> {
-        self.app_children_reading(provider, levels, Some(reaching))
+        let root = self.level(provider, "", levels).await?;
+        self.app_children_reading(provider, levels, root, Some(reaching))
             .await
     }
 
@@ -396,13 +414,13 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         self.level_reaching(provider, parent, near, reaching).await
     }
 
-    async fn app_children_reading(
+    pub(super) async fn app_children_reading(
         &self,
         provider: &str,
         levels: &mut Levels,
+        mut root: Level,
         listing: Option<usize>,
     ) -> Result<Level, Unresolved> {
-        let mut root = self.level(provider, "", levels).await?;
         // The app's own resources, before a container's items are listed beside them: a root
         // resource is one of these, and what it offers is the app's to name.
         let roots: Vec<Node> = root.children.clone();

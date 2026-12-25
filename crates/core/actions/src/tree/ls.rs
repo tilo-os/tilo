@@ -1445,7 +1445,9 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             // The app's own level first: an action one of its top resources offers by that id
             // (`notes#create-page` is the notebook's) is found without reading what the
             // containers hold, so finding it costs the same however many notes there are.
-            let top = self.level(&resolved.provider, "", &mut levels).await?;
+            let top = self
+                .app_root(&resolved.app_id, &resolved.provider, &mut levels)
+                .await?;
             if let Some((path, action)) =
                 only_by_id(name, &published_on(&top.children, &[], &levels))
             {
@@ -1455,7 +1457,9 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                     resolved.provider.clone(),
                 ));
             }
-            let root = self.app_children(&resolved.provider, &mut levels).await?;
+            let root = self
+                .app_children_reading(&resolved.provider, &mut levels, top, None)
+                .await?;
             // What a container publishes of its own, read with what it holds, is the app's as
             // its root's own actions are.
             if let Ok(action) = pick_action(name, &root.own, &resolved.path) {
