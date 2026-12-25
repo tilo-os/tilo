@@ -24,6 +24,7 @@ struct MacLearningCard: View {
             case .submitting: message(.learnSubmitting, .learnWaiting, busy: true)
             case .consumed: message(.learnConsumedTitle, .learnConsumed)
             case .held: message(.learnHeldTitle, .learnHeld)
+            case .spendLimitRequired: message(.learnLimitTitle, .learnLimit)
             case .uncertain: message(.learnUnknown, .learnUncertain)
             }
         }
@@ -90,7 +91,13 @@ struct MacLearningCard: View {
                 row(.learnSaved, review.recorded.formatted(.dateTime.day().month().year().hour().minute().second().timeZone().locale(language)))
                 row(.learnParts, String(review.parts), width: 62).frame(width: 168, alignment: .leading)
             }
-            row(.learnSources, review.sources.map(\.label).joined(separator: ", "))
+            row(.learnSources, review.sources.map { source in
+                switch source {
+                case .notes: AssistantWords.learnNotes.said
+                case .calendar: AssistantWords.learnCalendar.said
+                default: source.label
+                }
+            }.joined(separator: ", "))
             HStack(alignment: .top, spacing: 0) {
                 row(.model, review.model)
                 row(.learnDestination, review.destination, width: 100)

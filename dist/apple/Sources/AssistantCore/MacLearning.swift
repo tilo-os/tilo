@@ -24,6 +24,6 @@ public struct MacLearningReview: Equatable, Sendable, CustomReflectable, CustomS
 }
 
 package enum MacLearning: Equatable, Sendable {
-    case idle, offered(MacLearningReview), submitting, held, consumed, uncertain
+    case idle, offered(MacLearningReview), submitting, held, spendLimitRequired, consumed, uncertain
 }
 #endif

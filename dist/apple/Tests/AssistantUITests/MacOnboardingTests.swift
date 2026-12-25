@@ -224,6 +224,8 @@ final class MacOnboardingTests: XCTestCase {
         await visit.drive.settle()
         XCTAssertTrue(visit.drive.shows(AssistantWords.learnCost.said))
         XCTAssertTrue(visit.drive.shows(AssistantWords.learnScope.said))
+        XCTAssertTrue(visit.drive.shows(AssistantWords.learnNotes.said))
+        XCTAssertFalse(visit.drive.shows("Apple Notes"))
         XCTAssertTrue(visit.drive.shows(AssistantWords.learnVerified.said(["version": "7"])))
         XCTAssertFalse(visit.drive.has(AssistantWords.tryAgain.said, role: "AXButton"))
         XCTAssertFalse(visit.drive.has(AssistantWords.setupMacContinue.said, role: "AXButton"))
@@ -433,6 +435,26 @@ final class MacOnboardingTests: XCTestCase {
         }
     }
 
+    func testMissingDailyLimitExplainsTheWorkspaceDecisionWithoutSettingIt() async throws {
+        let visit = try open("{held:false,stopped:true,full:3,limitMissing:true}")
+        defer { visit.close() }
+        try await visit.chooseModel()
+        await visit.drive.until("owner's daily limit decision") { visit.drive.shows(AssistantWords.learnLimit.said) }
+        XCTAssertFalse(visit.drive.has(approve, role: "AXButton"))
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            visit.window.appearance = NSAppearance(named: appearance)
+            visit.window.setContentSize(NSSize(width: 880, height: 560))
+            await visit.drive.settle(280)
+            visit.drive.picture("limit-\(appearance.rawValue)", of: visit.window.contentView)
+        }
+        try await visit.run("records.limitMissing = false")
+        visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+        await visit.drive.until("a separate decision after an external limit change") {
+            visit.drive.has(self.approve, role: "AXButton")
+        }
+        try await visit.assertWrites(["create-agent", "set-assignments"])
+    }
+
     func testApprovalCardAtBothMacSizesAndAppearances() async throws {
         if let fonts = ProcessInfo.processInfo.environment["TILO_FONTS_DIR"] {
             Typeface.register(in: URL(fileURLWithPath: fonts))
@@ -512,6 +534,7 @@ final class MacOnboardingTests: XCTestCase {
           if (records.full !== 3 || !options?.strict || !options.invocation || args.version !== 3) return unknown();
           const receipt = value => ({...done(value),invocation:options.invocation});
           if (action === 'analysis-offer') {
+            if (records.limitMissing) return receipt({state:'held',reason:'spendLimitRequired'});
             if (records.refused) return receipt({state:'held',reason:'unverifiedUpload'});
             if (records.attempt && !records.uncertain) return receipt(records.lost ? {state:'consumed'} :
               {state:'learned',facts:records.different ? 2 : 5});

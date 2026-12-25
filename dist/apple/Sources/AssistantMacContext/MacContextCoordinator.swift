@@ -1236,7 +1236,8 @@ public final class MacContextCoordinator {
             learningOffer = offer
             publish { $0.learning = .offered(offer.displayed) }
         case .consumed: publish { $0.learning = .consumed }
-        case .held, .spendLimitRequired: publish { $0.learning = .held }
+        case .held: publish { $0.learning = .held }
+        case .spendLimitRequired: publish { $0.learning = .spendLimitRequired }
         case .notStarted: unavailable()
         case .learned: publish { $0.learning = .uncertain }
         }
