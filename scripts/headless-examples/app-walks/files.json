@@ -362,8 +362,7 @@
     },
     {
       "id": "music",
-      "answers_in_any_order": true,
-      "said": "Allow Music to use the internet and approve Play song once to play the chosen audio file",
+      "said": "Allow Music to use the internet, play the chosen file and replay it from listening history",
       "requires": ["open"],
       "ops": [
         {
@@ -374,13 +373,6 @@
             "app": "so.tilo.music",
             "action": "session.asks#answer",
             "words": "Music wants to use the internet",
-            "resolution": "approve"
-          }
-        },
-        {
-          "answer": {
-            "app": "so.tilo.music",
-            "action": "so.tilo.music#play_song",
             "resolution": "approve"
           }
         },
@@ -414,6 +406,13 @@
             "see": ["walk", "Pause"]
           }
         },
+        {"press": "Pause"},
+        {"must": ["Play"]},
+        {"press": {"doing": "nav-shell-back"}},
+        {"press": "Queue"},
+        {"must": ["Listening history", {"doing": "play_from_history"}]},
+        {"press": {"doing": "play_from_history"}},
+        {"must": ["walk", "Pause"]},
         {
           "read": {
             "handler_root": "tl:so.tilo.music:root-aymfw7yu",

@@ -289,6 +289,11 @@ d-ijpx3myl = Link öffnen
     .doc = Öffnet einen `music://`-Link: der Titel, den er benennt, wird gespielt, und das Album, der Künstler oder die Wiedergabeliste, das er benennt, öffnet sich auf seiner Seite.
 d-ijpx3myl-link = Link
 
+d-d6xrt3i5 = In der Sitzung abspielen
+    .doc = Spielt einen Titel im gemeinsamen Player ab und speichert ihn im Hörverlauf.
+    .w-play-this-song-on-spotify = Spiele diesen Titel auf Spotify ab
+d-jkbrg6ds = In der Sitzung abspielen~present
+
 d-luhqjplo = Titel abspielen
     .doc = Spielt einen Titel allein ab: was ein Druck auf eine Zeile tut.
 

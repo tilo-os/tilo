@@ -1823,7 +1823,7 @@ fn audio_kinds() -> List<Text> {
 
 /// Opens an audio file: the file a person picked, or one Files handed over, and plays it. The
 /// song it already made opens instead of a second copy, so its place in history stays one.
-primary action open_audio_file(lib: Library, file: File) -> Track (
+primary action open_audio_file(lib: Library, file: File) -> Track uses time (
     icon: .file_plus,
     did: "added a song",
     key: "Ctrl+O",
@@ -1857,7 +1857,7 @@ primary action open_audio_file(lib: Library, file: File) -> Track (
     } else {
         lib.tracks.insert(Track(title: stem(file.name), stream: file.url))
     }
-    play_song(song)
+    play_in_session(song)
     song
 }
 
@@ -1893,17 +1893,24 @@ fn item_of(t: Track) -> playback.Item {
     )
 }
 
-/// Plays one song, alone: what a row's press does. The place is the shared session's own
-/// record, so the song continues on this device or another.
-action play_song(t: Track) uses time (icon: .play) {
+/// Plays a song in the shared player and keeps it in listening history.
+action play_in_session(t: Track) uses time (icon: .play) {
+    require not t.stream.starts_with("spotify:") "Play this song on Spotify"
     let lib = root Library
     lib.player_trouble = ""
     record_history(lib, t)
+    playback.play_list(session(lib), [item_of(t)], at: 0)
+}
+
+/// Plays one song, alone: what a row's press does. The place is the shared session's own
+/// record, so the song continues on this device or another.
+action play_song(t: Track) uses time (icon: .play) {
     if t.stream.starts_with("spotify:") {
+        let lib = root Library
+        lib.player_trouble = ""
+        record_history(lib, t)
         outside("music.spotify", ["play", t.stream])
-    } else {
-        playback.play_list(session(lib), [item_of(t)], at: 0)
-    }
+    } else { play_in_session(t) }
 }
 
 /// Sets the playback rate multiplier (0.5× to 2.0×).

@@ -2549,12 +2549,13 @@ class AnsweringCalls(unittest.TestCase):
                 "id": "music", "said": "Play a song", "answers_in_any_order": any_order,
                 "ops": [{"answer": self.NETWORK}, {"answer": self.PLAY}, {"must": ["walk"]}]})
 
-    def test_only_the_two_explicit_music_questions_can_be_taken_together(self):
+    def test_opening_a_workspace_song_needs_only_musics_network_question(self):
         spec = walk.load_walk("files")[1]
-        step, = [s for s in spec["steps"] if s.get("answers_in_any_order")]
-        self.assertEqual(step["id"], "music")
-        self.assertEqual([op["answer"] for op in step["ops"] if "answer" in op],
-                         [self.NETWORK, self.PLAY])
+        step, = [s for s in spec["steps"] if s["id"] == "music"]
+        self.assertFalse(step.get("answers_in_any_order"))
+        self.assertEqual([op["answer"] for op in step["ops"] if "answer" in op], [self.NETWORK])
+
+    def test_only_the_two_explicit_music_questions_can_be_taken_together(self):
         self.session.rows = [self.play, self.network]
         self.session.after = [[self.play], []]
         result = self.music_step(any_order=True)

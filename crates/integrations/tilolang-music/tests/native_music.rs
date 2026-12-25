@@ -335,6 +335,59 @@ fn poll(host: &Host, origin: &mut MusicOrigin) {
 }
 
 #[test]
+fn opening_a_file_keeps_one_readable_song_that_plays_again_from_history() {
+    use tilolang_tilo::ReadAsk;
+    use tilolang_tilo::runtime::{blob::FileValue, meta::EffectClass};
+
+    let host = workspace();
+    let meta = host.package(APP).unwrap().meta;
+    let class = |name| meta.action_named(name).unwrap().class;
+    assert_eq!(class("open_audio_file"), EffectClass::Undoable);
+    assert_eq!(class("play_song"), EffectClass::Outside);
+    assert_eq!(class("play_from_history"), EffectClass::Outside);
+
+    let library = Value::resource(&host.root_of(APP).unwrap());
+    let file = FileValue::new("walk.wav", "audio/wav", 4, "walk");
+    let open = || {
+        let args = vec![library.clone(), Value::file(file.clone())];
+        invoke(&host, "open_audio_file", args);
+        assert!(state_is(&host, "playing"));
+    };
+    let pause = || {
+        invoke(&host, "pause", vec![Value::resource(&playing(&host))]);
+        assert!(state_is(&host, "paused"));
+    };
+
+    open();
+    let [song]: [_; 1] = held(&host, "Library", "tracks").try_into().unwrap();
+    let [entry]: [_; 1] = held(&host, "Library", "history").try_into().unwrap();
+    let track = field(&host, &entry, "PlayHistoryEntry", "track_id");
+    assert_eq!(track, Value::text(song.id_string()));
+    let id = tilolang_tilo::naming::resource_id(APP, &song.id_string());
+    let read = host
+        .read_resource(&ReadAsk::of(Some(&id)), &host.reads_for(host.viewer()))
+        .unwrap();
+    assert_eq!(read["fields"]["stream"], file.url());
+
+    // Press the listening history row. A replay that found no song would succeed
+    // and leave the player paused.
+    pause();
+    let replay = action_id(&host, "play_from_history");
+    let args = vec![library.clone(), Value::resource(&entry)];
+    host.runtime()
+        .invoke_pressed_through(&ada(), None, (replay.as_str(), args), None)
+        .unwrap();
+    assert!(state_is(&host, "playing"));
+    assert_eq!(played(&host, "track"), track);
+
+    pause();
+    open();
+    assert_eq!(held(&host, "Library", "tracks"), [song]);
+    assert_eq!(held(&host, "Library", "history"), [entry]);
+    assert!(host.runtime().pending_effects().is_empty());
+}
+
+#[test]
 fn playing_a_song_writes_what_plays_and_where_it_stands() {
     let host = workspace();
     let key = song(&host, "vid1", "First Light", "Aurora Skies");
@@ -770,6 +823,38 @@ fn spotify_origin(scripted: Scripted) -> MusicOrigin {
         Arc::new(scripted) as Arc<dyn Service>,
         Arc::new(AtomicBool::new(false)),
     )
+}
+
+#[test]
+fn a_spotify_song_cannot_be_played_as_a_file() {
+    let host = workspace();
+    let mut service = scripted();
+    service.searches.insert("ava".to_owned(), spotify_search());
+    let mut origin = spotify_origin(service);
+    deliver(
+        &host,
+        &mut origin,
+        "music.search",
+        &serde_json::json!("ava"),
+    );
+    let song = song_at(&host, "spotify:track:track-1");
+    let local = action_id(&host, "play_in_session");
+    let error = host
+        .runtime()
+        .invoke_action(&ada(), (local.as_str(), vec![Value::resource(&song)]))
+        .unwrap_err();
+    assert!(error.to_string().contains("Play this song on Spotify"));
+    assert!(held(&host, "Library", "history").is_empty());
+    assert!(host.runtime().pending_effects().is_empty());
+
+    invoke(&host, "play_song", vec![Value::resource(&song)]);
+    let effects = host.runtime().pending_effects();
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].capability, "music.spotify");
+    assert_eq!(
+        effects[0].payload,
+        serde_json::json!(["play", "spotify:track:track-1"])
+    );
 }
 
 #[test]
