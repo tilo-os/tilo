@@ -162,27 +162,7 @@ fn document<'a>(
     }
 }
 
-/// Only separate complete statements. In particular a period inside an
-/// identifier or number is part of the evidence.
-pub(super) fn statements(mut text: &str) -> impl Iterator<Item = &str> {
-    std::iter::from_fn(move || {
-        text = text.trim_start();
-        if text.is_empty() {
-            return None;
-        }
-        let end = text
-            .match_indices(['.', '!', '?'])
-            .filter_map(|(i, end)| i.checked_add(end.len()))
-            .find(|&i| {
-                text.get(i..)
-                    .is_some_and(|tail| tail.starts_with(char::is_whitespace))
-            })
-            .unwrap_or(text.len());
-        let (sentence, rest) = text.split_at(end);
-        text = rest;
-        Some(sentence.trim_end())
-    })
-}
+pub(super) use tilo_workspace_agent::learned::statements;
 
 /// A dated qualification belongs in the property key. A complete field
 /// value can have spaces, but a review cannot silently absorb a period of

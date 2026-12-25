@@ -1031,5 +1031,21 @@ async fn real_owner_edits_survive_moved_citations_and_grouped_unkeyed_review() {
         .unwrap();
     let before = s.learned_version(&ws).unwrap();
     assert!(keep("The archive is stored downstairs!", "[src:note-008]", None).is_err());
+    assert!(
+        s.keep_learned_fact(
+            who,
+            &ws,
+            "scout",
+            (
+                &format!("The workshop is open. {another}"),
+                "[src:note-032]"
+            )
+        )
+        .is_err()
+    );
+    assert!(
+        s.keep_learned_fact(who, &ws, "scout", (line, "[src:note-017]"))
+            .is_err()
+    );
     assert_eq!(s.learned_version(&ws).unwrap(), before);
 }

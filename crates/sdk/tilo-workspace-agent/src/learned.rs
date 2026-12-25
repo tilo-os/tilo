@@ -120,6 +120,28 @@ pub struct Learned {
     forgotten: BTreeMap<String, i64>,
 }
 
+/// Only separate complete statements. In particular a period inside an
+/// identifier or number is part of the evidence.
+pub fn statements(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        text = text.trim_start();
+        if text.is_empty() {
+            return None;
+        }
+        let end = text
+            .match_indices(['.', '!', '?'])
+            .filter_map(|(i, end)| i.checked_add(end.len()))
+            .find(|&i| {
+                text.get(i..)
+                    .is_some_and(|tail| tail.starts_with(char::is_whitespace))
+            })
+            .unwrap_or(text.len());
+        let (sentence, rest) = text.split_at(end);
+        text = rest;
+        Some(sentence.trim_end())
+    })
+}
+
 // A numbered citation is local to one upload. A reviewer can also group
 // statements or omit a value hint, losing the dated property key. Remember
 // the declined statement independently in the same member's tombstones.
@@ -137,7 +159,7 @@ fn statement_key(person: &str, text: &str) -> String {
 impl Learned {
     #[must_use]
     pub fn declined_statement(&self, person: &str, text: &str) -> bool {
-        self.forgotten.contains_key(&statement_key(person, text))
+        statements(text).any(|line| self.forgotten.contains_key(&statement_key(person, line)))
     }
 
     #[must_use]
@@ -164,6 +186,15 @@ impl Learned {
         let text = clean_text(text)?;
         let source = clean_source(source)?;
         let about = about(cx);
+        // The ordinary full review can submit a group as one general fact.
+        // A new citation cannot authorize a declined statement in the group.
+        if let Some(person) = about.as_deref()
+            && writer(cx).is_some()
+            && source.contains("src:")
+            && self.declined_statement(person, &text)
+        {
+            return Err(Refusal::new("This statement was corrected or forgotten."));
+        }
         let known = self
             .facts
             .iter()
@@ -341,8 +372,9 @@ impl Learned {
             && writer(cx).is_none()
             && (found.observation.is_some() || found.source.contains("src:"))
         {
-            self.forgotten
-                .insert(statement_key(person, &found.text), i64::MAX);
+            self.forgotten.extend(
+                statements(&found.text).map(|line| (statement_key(person, line), i64::MAX)),
+            );
             found.authority = Some(AUTHORITY_PERSON.to_owned());
         }
         found.text = text;
@@ -372,8 +404,9 @@ impl Learned {
             && writer(cx).is_none()
             && (removed.observation.is_some() || removed.source.contains("src:"))
         {
-            self.forgotten
-                .insert(statement_key(person, &removed.text), i64::MAX);
+            self.forgotten.extend(
+                statements(&removed.text).map(|line| (statement_key(person, line), i64::MAX)),
+            );
         }
         if let (Some(person), Some(observation)) = (about, &removed.observation) {
             // A person's decision survives later reviews. An agent retiring
