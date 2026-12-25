@@ -71,6 +71,24 @@ final class ContextAccessTests: XCTestCase {
         XCTAssertFalse(scope.allowsBackground([.mail], in: defaults))
     }
 
+    func testLearningFromSavedDataCannotResumeLocalCollectionOnRestart() throws {
+        let suite = "tilo.test.context-learning.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = try session()
+        XCTAssertTrue(first.recordLocalScan([.notes], response: try receipt(device: "mac"), in: defaults))
+        XCTAssertTrue(first.allowsBackground([.notes], in: defaults))
+        first.rememberAttempt(["mac": "server-version"], in: defaults)
+        XCTAssertFalse(try session().allowsBackground([.notes], in: defaults))
+        first.confirmLearning(in: defaults)
+        let reopened = try session()
+        XCTAssertFalse(reopened.allowsBackground([.notes], in: defaults))
+        XCTAssertTrue(reopened.acknowledge(try receipt(device: "mac"), in: defaults))
+        XCTAssertFalse(reopened.allowsBackground([.notes], in: defaults))
+        XCTAssertTrue(reopened.recordLocalScan([.notes], response: try receipt(device: "mac", hash: "new"), in: defaults))
+        XCTAssertTrue(reopened.allowsBackground([.notes], in: defaults))
+    }
+
     func testWorkCannotFinishInAnotherSessionEvenAtTheSameAddress() throws {
         let original = try session()
         XCTAssertTrue(original.matches(route))

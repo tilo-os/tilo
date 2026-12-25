@@ -392,6 +392,7 @@ public final class MacContextCoordinator {
     private func beginLocalWork() {
         guard current != nil, state.allowsLocalContext else { return }
         if backgroundAllowed { installSystemObservers() }
+        if state.isBriefingReady && !backgroundAllowed { return }
         publish { $0.vaultImport.bwCLIAvailable = MacMigration.findBitwardenCLI() != nil }
         // Restore approved watchers without starting a scan on launch.
         updateSourceWatchers()
@@ -1326,7 +1327,7 @@ public final class MacContextCoordinator {
             localStarted = true
             // A status check after a stop must not resume a previous scan.
             // A new launch or a newly approved local scan can restore watchers.
-            backgroundAllowed = starting && allowStartupScan
+            backgroundAllowed = starting && allowStartupScan && scope.allowsBackground(state.enabledSources, in: defaults)
             startLocal(self)
         }
         if starting, state.isAnalyzing { pollDistillationCompletion() }
@@ -1433,7 +1434,7 @@ public final class MacContextCoordinator {
             observers.append(c.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in if let self { await f(self) } } })
         }
         observe(.default, NSApplication.didBecomeActiveNotification) { me in
-            guard me.current != nil, me.localStarted else { return }
+            guard me.backgroundScope != nil else { return }
             me.refreshPermissions(); await me.refreshMCPConnectionStates()
             if let scope = me.current, me.state.isAnalyzing || me.state.distillationPending {
                 await me.refreshRemoteStatus()
