@@ -112,7 +112,11 @@ fn select_profile(
         || board_id.starts_with("hardkernel,odroid-")
         || (vendor.eq_ignore_ascii_case("Hardkernel") && model.eq_ignore_ascii_case("ODROID-M2"))
         || board_id.starts_with("radxa,rock-")
-        || (vendor.eq_ignore_ascii_case("Radxa") && model.to_ascii_lowercase().starts_with("rock"))
+        || board_id.starts_with("radxa,zero-")
+        || (vendor.eq_ignore_ascii_case("Radxa")
+            && ["rock", "zero"]
+                .iter()
+                .any(|prefix| model.to_ascii_lowercase().starts_with(prefix)))
     {
         return Err("installer-preview-target-sd-board");
     }
