@@ -36,12 +36,15 @@ pub fn send_with_fds(sock: impl AsFd, payload: &[u8], fds: &[BorrowedFd<'_>]) ->
             "descriptor bundle exceeds the control buffer",
         ));
     }
-    let sent = rustix::net::sendmsg(
-        sock,
-        &[IoSlice::new(payload)],
-        &mut control,
-        SendFlags::empty(),
-    )?;
+    // EINTR precedes delivery. A short send may already have transferred the rights.
+    let sent = rustix::io::retry_on_intr(|| {
+        rustix::net::sendmsg(
+            &sock,
+            &[IoSlice::new(payload)],
+            &mut control,
+            SendFlags::empty(),
+        )
+    })?;
     if sent != payload.len() {
         return Err(io::Error::new(
             io::ErrorKind::WriteZero,
@@ -83,7 +86,11 @@ fn recv_bundle(
     let flags = RecvFlags::CMSG_CLOEXEC;
     #[cfg(not(target_os = "linux"))]
     let flags = RecvFlags::empty();
-    let received = rustix::net::recvmsg(sock, &mut [IoSliceMut::new(buf)], &mut control, flags)?;
+    // A signal can interrupt a timed receive while the supervisor opens the shell.
+    // Keep waiting on this socket without replaying the request.
+    let received = rustix::io::retry_on_intr(|| {
+        rustix::net::recvmsg(&sock, &mut [IoSliceMut::new(buf)], &mut control, flags)
+    })?;
     // Every SCM_RIGHTS descriptor is owned immediately, including those
     // delivered with MSG_CTRUNC, so every rejection below closes them.
     let mut descriptors = Vec::new();
