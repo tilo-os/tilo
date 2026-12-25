@@ -2265,6 +2265,10 @@ if [ -d /run/tilo-installer/setup-handoff ]; then
   if [ -d "$HANDOFF_VAR/lib/tilo/device/certs" ] && [ ! -L "$HANDOFF_VAR/lib/tilo/device/certs" ]; then
     find "$HANDOFF_VAR/lib/tilo/device/certs" -maxdepth 1 -type f -name '*.bin' -exec chmod 0644 {} +
   fi
+  if [ -f "$HANDOFF_SRC/etc/credstore/tilo.ticket" ]; then
+    label_installed_tilo_path "$DEPLOY_ETC/credstore" /etc/credstore
+    label_installed_tilo_path "$DEPLOY_ETC/credstore/tilo.ticket" /etc/credstore/tilo.ticket
+  fi
   if [ -d "$DEPLOY_ETC/NetworkManager/system-connections" ]; then
     find "$DEPLOY_ETC/NetworkManager/system-connections" -type f -name 'tilo-setup.nmconnection' -exec chmod 0600 {} +
     # Label new request files with their installed policy paths so

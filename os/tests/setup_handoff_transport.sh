@@ -23,6 +23,7 @@ key = b"k" * 32
 wifi = b"ssid=studio\n"
 parts = [
     b"etc/marker\n4\nwifi",
+    b"etc/credstore/tilo.ticket\n7\none-use",
     b"var/lib/tilo/device-private/keypair.bin\n" + str(len(key)).encode() + b"\n" + key,
     b"etc/NetworkManager/system-connections/tilo-setup.nmconnection\n"
     + str(len(wifi)).encode()
@@ -43,6 +44,8 @@ TILO_INSTALLER_PROFILE_ALLOW_FILE=1 \
 TILO_INSTALLER_PROFILE_OUT_DIR="$out" \
   "$extractor"
 test "$(cat "$out/setup-handoff/etc/marker")" = wifi
+test "$(cat "$out/setup-handoff/etc/credstore/tilo.ticket")" = one-use
+test "$(stat -c %a "$out/setup-handoff/etc/credstore/tilo.ticket")" = 600
 test "$(stat -c %a "$out/setup-handoff/var/lib/tilo/device-private/keypair.bin")" = 600
 test "$(stat -c %a "$out/setup-handoff/etc/NetworkManager/system-connections/tilo-setup.nmconnection")" = 600
 python3 - "$media" <<'PY'
@@ -125,6 +128,8 @@ PATH="$work/bin:$PATH" BASH_ENV="$work/bash-env" TILO_TEST_MEDIA="$media" \
 TILO_INSTALLER_PROFILE_ALLOW_FILE=1 TILO_INSTALLER_PROFILE_OUT_DIR="$work/discovered" \
   bash "$extractor"
 test "$(cat "$work/discovered/setup-handoff/etc/marker")" = wifi
+test "$(cat "$work/discovered/setup-handoff/etc/credstore/tilo.ticket")" = one-use
+test "$(stat -c %a "$work/discovered/setup-handoff/etc/credstore/tilo.ticket")" = 600
 test "$(stat -c %a "$work/discovered/setup-handoff/etc/NetworkManager/system-connections/tilo-setup.nmconnection")" = 600
 
 echo "setup handoff transport ok"
