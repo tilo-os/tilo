@@ -51,6 +51,29 @@ tilo_test_env::scenario! {
         assert_eq!(codes(&service), ["E113"]);
     }
 
+    phase the_catalogue_supplies_song_fields_but_does_not_keep_the_library;
+    {
+        use tilolang::types::EffectClass;
+
+        let tracks = r#"
+            type Song (origin: music.track) { title: Text }
+            type Library { songs: Collection<Song> }
+            action add(l: Library) { l.songs.insert(Song(title: "Sunrise")) }
+            action forget(l: Library, s: Song) { l.songs.remove(s) }
+            action sync(l: Library) {
+                add(l)
+                outside("music.spotify", ["play", ""])
+            }
+        "#;
+        let app = compile_body(tracks);
+        let class = |name| app.meta.action_named(name).unwrap().class;
+        assert_eq!(class("add"), EffectClass::Undoable);
+        assert_eq!(class("forget"), EffectClass::Undoable);
+        assert_eq!(class("sync"), EffectClass::Outside);
+        let edit = format!("{tracks}\naction rename(s: Song) {{ s.title = \"New\" }}");
+        assert_eq!(codes(&edit), ["E113"]);
+    }
+
     phase an_outside_effect_goes_to_a_capability_the_platform_has;
     {
         let ok =

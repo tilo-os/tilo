@@ -10,8 +10,8 @@
 //! `unread`, `flagged` and `mailbox`): a change of one applies at once and becomes final when the
 //! service accepts it. The service sets it back as readily: undo writes the field as it stood and
 //! the service is told that too, so such a change is undoable, an agent's goes by its grants and a
-//! press of it acts at once. Putting a kept record into a collection or taking one out is told to
-//! the service for good, and reaches outside. Code writing any other field of the kind is refused
+//! press of it acts at once. Where the service keeps the collection, putting a record in or
+//! taking one out reaches outside. Code writing any other field of the kind is refused
 //! (E113), except in a scenario, whose seed data stands in for the service.
 //!
 //! Some kinds are the origin's to derive: the time, the shell, who is here, the workspaces on the
@@ -1377,6 +1377,11 @@ pub fn is_capability(capability: &str) -> bool {
 /// read or keep in step what an outside service holds.
 pub const LEAVING: &[&str] = &["post", "smtp.send", "caldav.answer", "imap.purge"];
 
+/// Kinds whose collection belongs to the workspace even when a service supplies fields.
+/// Music reads catalogue answers into tracks. Only explicit effects such as `music.spotify`
+/// reach the service, never adding a file to the library or removing a track from it.
+const LOCAL_COLLECTIONS: &[&str] = &["music.track"];
+
 /// Whether `capability` leaves the system ([`LEAVING`]).
 #[must_use]
 pub fn leaves(capability: &str) -> bool {
@@ -1384,6 +1389,12 @@ pub fn leaves(capability: &str) -> bool {
 }
 
 impl OriginKind {
+    /// Whether inserting or removing a record tells the service to do the same.
+    #[must_use]
+    pub fn syncs_collection(&self) -> bool {
+        !self.derived && !LOCAL_COLLECTIONS.contains(&self.name)
+    }
+
     /// The field of the kind named `name`.
     #[must_use]
     pub fn field(&self, name: &str) -> Option<&'static OriginField> {

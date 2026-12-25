@@ -1167,7 +1167,7 @@ impl Checker<'_> {
                 .type_info(key)
                 .and_then(|info| info.origin.as_deref())
                 .and_then(crate::origin::kind)
-                .filter(|kind| !kind.derived)
+                .filter(|kind| kind.syncs_collection())
         };
         match &field.ty {
             Ty::Collection(item) | Ty::List(item) => match item.as_ref() {
