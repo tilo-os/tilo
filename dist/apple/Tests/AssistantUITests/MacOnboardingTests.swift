@@ -139,6 +139,12 @@ final class MacOnboardingTests: XCTestCase {
     }
 
     func testMatchedBriefingFinishesFromDefaultDayAndReopensInDesktop() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let prefix = "TiloMacContext.https://tilo.test.studio." + String(repeating: "7d", count: 32) + ":press"
+        defaults.set("studio", forKey: "TiloMacContextDeviceId")
+        defaults.set(["notes"], forKey: prefix + ".selected")
+        defaults.set(["notes"], forKey: prefix + ".scanned")
+        defaults.set("v4", forKey: prefix + ".baseHash")
         let visit = try open("{held:true}")
         let records: String
         do {
@@ -154,6 +160,9 @@ final class MacOnboardingTests: XCTestCase {
             records = try await visit.run("return JSON.stringify(records)")
         }
         try await checkRestart(records)
+        XCTAssertNil(defaults.object(forKey: prefix + ".scanned"))
+        XCTAssertNil(defaults.object(forKey: prefix + ".baseHash"))
+        XCTAssertEqual(defaults.stringArray(forKey: prefix + ".selected"), ["notes"])
     }
 
     func testPreFeatureHoldOnlyChecksStatusAndCannotAdvanceOnAnOlderSummary() async throws {

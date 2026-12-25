@@ -23,70 +23,57 @@ final class ContextAccessTests: XCTestCase {
         ]).decode()
     }
 
-    func testSkippingSetupAndRemoteProfilesCannotAuthorizeLocalSync() throws {
+    func testOnlyACompleteRevisionFromThisMacAcknowledgesASnapshot() throws {
+        let scope = try session()
+        XCTAssertFalse(scope.acknowledgesSnapshot(try receipt(device: "phone")))
+        for incomplete in ["", "uploading"] {
+            XCTAssertFalse(scope.acknowledgesSnapshot(try receipt(device: "mac", hash: incomplete)))
+        }
+        XCTAssertTrue(scope.acknowledgesSnapshot(try receipt(device: "mac")))
+    }
+
+    func testManualSelectionIsScopedAndDoesNotGrantFutureScans() throws {
         let suite = "tilo.test.context-access.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let original = try session()
-        defaults.set([original.key], forKey: "TiloMacContextOnboardedWorkspaces")
-        defaults.set([original.key: "old hash"], forKey: "TiloMacContextLastHashesByWorkspace")
         original.select([.mail, .notes], in: defaults)
-        XCTAssertFalse(original.allowsBackground([.mail], in: defaults))
-        original.recordLocalScan([.mail, .notes], response: try receipt(device: "phone"), in: defaults)
-        XCTAssertFalse(original.allowsBackground([.mail], in: defaults))
-
-        original.recordLocalScan([.mail, .notes], response: try receipt(device: "mac"), in: defaults)
-        let again = try session()
-        XCTAssertEqual(again.baseHash(in: defaults), "server-version")
-        XCTAssertTrue(again.allowsBackground(again.selected(in: defaults), in: defaults))
-        XCTAssertFalse(again.allowsBackground([.mail, .files], in: defaults))
+        XCTAssertTrue(original.acknowledgesSnapshot(try receipt(device: "mac")))
+        XCTAssertEqual(try session().selected(in: defaults), [.mail, .notes])
         for other in [try session(device: "other-mac"), try session(person: "bo"),
                       try session(workspace: "two"), try session(site: "https://other.example")] {
-            XCTAssertFalse(other.allowsBackground([.mail], in: defaults))
+            XCTAssertEqual(other.selected(in: defaults), Set(MacContextSource.allCases))
         }
-        again.revoke(.notes, in: defaults)
-        XCTAssertFalse(again.allowsBackground([.notes], in: defaults))
-        XCTAssertTrue(again.allowsBackground([.mail], in: defaults))
-        again.revoke(nil, in: defaults)
-        XCTAssertNil(again.baseHash(in: defaults))
-        XCTAssertFalse(original.allowsBackground([.mail], in: defaults))
+        XCTAssertEqual(defaults.persistentDomain(forName: suite)?.keys.sorted(),
+                       ["TiloMacContext.https://site.example.mac.ada:one.selected"])
     }
 
-    func testOnlyAConfirmedLocalRevisionCanEnableBackgroundDeltas() throws {
-        let suite = "tilo.test.context-base.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let scope = try session()
-        for incomplete in ["", "uploading"] {
-            XCTAssertFalse(scope.recordLocalScan([.mail], response: try receipt(device: "mac", hash: incomplete), in: defaults))
-            XCTAssertFalse(scope.allowsBackground([.mail], in: defaults))
-        }
-        XCTAssertTrue(scope.recordLocalScan([.mail, .files], response: try receipt(device: "mac"), in: defaults))
-        XCTAssertTrue(scope.allowsBackground([.mail], in: defaults))
-        XCTAssertFalse(scope.allowsBackground([.files], in: defaults))
-        XCTAssertTrue(scope.acknowledge(try receipt(device: "mac", hash: "next"), in: defaults))
-        XCTAssertEqual(scope.baseHash(in: defaults), "next")
-        XCTAssertNil(try session(site: "https://other.example").baseHash(in: defaults))
-        XCTAssertFalse(scope.acknowledge(try receipt(device: "phone"), in: defaults))
-        XCTAssertFalse(scope.allowsBackground([.mail], in: defaults))
-    }
-
-    func testLearningFromSavedDataCannotResumeLocalCollectionOnRestart() throws {
+    func testRetiringInferredAccessPreservesTheOwnerAndUnfinishedReview() throws {
         let suite = "tilo.test.context-learning.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "TiloMacContext.https://site.example.mac.ada:one"
+        let other = "TiloMacContext.https://site.example.mac.ada:two"
+        for prefix in [key, other] {
+            defaults.set(["mail"], forKey: prefix + ".scanned")
+            defaults.set("previous", forKey: prefix + ".baseHash")
+        }
         let first = try session()
-        XCTAssertTrue(first.recordLocalScan([.notes], response: try receipt(device: "mac"), in: defaults))
-        XCTAssertTrue(first.allowsBackground([.notes], in: defaults))
+        first.select([.notes], in: defaults)
         first.rememberAttempt(["mac": "server-version"], in: defaults)
-        XCTAssertFalse(try session().allowsBackground([.notes], in: defaults))
-        first.confirmLearning(in: defaults)
+        first.recordReceipt(5, in: defaults)
+        first.rememberContinue(["mac": "previous"], in: defaults)
         let reopened = try session()
-        XCTAssertFalse(reopened.allowsBackground([.notes], in: defaults))
-        XCTAssertTrue(reopened.acknowledge(try receipt(device: "mac"), in: defaults))
-        XCTAssertFalse(reopened.allowsBackground([.notes], in: defaults))
-        XCTAssertTrue(reopened.recordLocalScan([.notes], response: try receipt(device: "mac", hash: "new"), in: defaults))
-        XCTAssertTrue(reopened.allowsBackground([.notes], in: defaults))
+        reopened.retireAutomaticScans(in: defaults)
+        XCTAssertNil(defaults.object(forKey: key + ".scanned"))
+        XCTAssertNil(defaults.object(forKey: key + ".baseHash"))
+        XCTAssertEqual(defaults.stringArray(forKey: other + ".scanned"), ["mail"])
+        XCTAssertEqual(defaults.string(forKey: other + ".baseHash"), "previous")
+        XCTAssertEqual(reopened.selected(in: defaults), [.notes])
+        XCTAssertEqual(reopened.attempt(in: defaults), ["mac": "server-version"])
+        XCTAssertTrue(reopened.matchesReceipt(5, in: defaults))
+        XCTAssertFalse(reopened.matchesReceipt(4, in: defaults))
+        XCTAssertEqual(defaults.dictionary(forKey: key + ".continued") as? [String: String], ["mac": "previous"])
     }
 
     func testWorkCannotFinishInAnotherSessionEvenAtTheSameAddress() throws {

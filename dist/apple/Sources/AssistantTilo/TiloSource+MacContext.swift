@@ -35,7 +35,7 @@ extension TiloSource {
     public func addMacProjectFolder(_ url: URL) async throws { try await macContextCoordinator?.addProjectFolder(url) }
 
     public func setMacContextSource(_ source: MacContextSource, enabled: Bool) async throws { try await runMac { try await $0.setSource(source, enabled: enabled) } }
-    public func scanMacContextNow() async throws { try await runMac(surveyAfter: true) { try await $0.scanAndSyncNow(forceUpload: true) } }
+    public func scanMacContextNow() async throws { try await runMac(surveyAfter: true) { try await $0.scanAndSyncNow() } }
     public func approveMacLearning(_ review: MacLearningReview) async { await macContextCoordinator?.approveLearning(review) }
     public func cancelMacLearning(_ review: MacLearningReview) { macContextCoordinator?.cancelLearning(review) }
     public func retryMacReview(_ attempt: MacReviewRetry) async throws { try await runMac { try await $0.retryReview(attempt) } }

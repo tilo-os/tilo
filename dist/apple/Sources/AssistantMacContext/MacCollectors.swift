@@ -278,8 +278,8 @@ public enum MacContextScraper {
         return c
     }
 
-    /// Background scans never carry the explicit scan's provenance. It must
-    /// not itself look like an edit and trigger a new transfer on the next scan.
+    /// Compare against the same snapshot without optional provenance so that
+    /// adding an origin cannot displace a note at the upload limit.
     static func scanComparison(_ sections: DeviceContextSectionsPayload) -> DeviceContextSectionsPayload {
         guard let notes = sections.notes, notes.contains(where: { $0.origin != nil }) else { return sections }
         var local = sections
