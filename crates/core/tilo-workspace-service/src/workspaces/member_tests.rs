@@ -1935,6 +1935,17 @@ async fn served_value_became(
 /// is sealed under a key the founding device does not hold yet: it is taken in once that arrives.
 #[tokio::test]
 async fn served_answers_once_the_serving_device_holds_the_write() {
+    served_before_keys(false).await;
+}
+
+/// A busy lookup says nothing about whether the device has the keys. The device must
+/// still keep and acknowledge the sealed write before it can open it.
+#[tokio::test]
+async fn a_busy_lookup_does_not_block_delivery_until_the_keys_arrive() {
+    served_before_keys(true).await;
+}
+
+async fn served_before_keys(busy: bool) {
     let serving_state = tempfile::tempdir().unwrap();
     let member_state = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
@@ -1960,7 +1971,13 @@ async fn served_answers_once_the_serving_device_holds_the_write() {
         .await
         .expect("the invitation is redeemed");
     catching_up(&copies, workspace_id).await;
-    founding.hold_nothing();
+    let mut arriving = serving.workspaces().admitted_writes();
+    if busy {
+        founding.hold_openings();
+        founding.key_service_in_a_pass(1);
+    } else {
+        founding.hold_nothing();
+    }
     copies
         .own_record_write(
             &workspace,
@@ -1984,10 +2001,21 @@ async fn served_answers_once_the_serving_device_holds_the_write() {
             .expect("the serving device answers the write");
     })
     .await;
+    // The acknowledgement is for storage. Wait separately for the link to finish taking
+    // the frame in: it must not wait for a group to open on that same link.
+    tilo_test_env::within("the serving device takes in the sealed write", async {
+        tokio::select! {
+            _ = next_write_of(&mut arriving, &document) => {}
+            () = founding.opening_waits() => panic!("receiving a sealed write opened a group"),
+        }
+        assert!(!founding.in_a_pass());
+    })
+    .await;
     let mut told = serving.workspaces().document_writes();
     // A window opened after the frame landed still reads the old value until the keys arrive.
     let mut window = serving.workspaces().admitted_writes();
     founding.hand_every_member_of(&group_keys(), &workspace);
+    founding.let_openings_go();
     served_value_became(
         serving.workspaces(),
         &workspace,

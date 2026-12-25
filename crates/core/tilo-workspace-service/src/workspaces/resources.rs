@@ -1859,9 +1859,8 @@ pub(super) enum Taken {
     /// the workspace let go, and the write is taken again then
     /// ([`super::wanted_keys::write_with_keys`]).
     Keys(super::wanted_keys::WantedKeys),
-    /// The keys that open the write are here, but the key service was in a pass of its own when
-    /// the write looked them up. The pass is waited out with the workspace let go, and the write
-    /// is taken again then: its keys never change for it, so nothing else would take it again.
+    /// The key service was in a pass, so the lookup could not tell whether the keys are
+    /// here. Wait for that pass outside the workspace lock and try the lookup again.
     Busy(super::wanted_keys::WantedKeys),
     /// The write was sealed under keys of its group that lost to another genesis: this device
     /// will never hold them, and only the write's author can make it again under the keys that
@@ -2466,8 +2465,7 @@ impl HostedWorkspace {
         };
         let keys = match keys {
             KeysNow::Keys(keys) => keys,
-            // The keys are here and the service is in a pass: told apart from their absence, the
-            // write is taken again once the pass is over, as nothing about its keys changes.
+            // A busy service has not looked for the keys yet.
             KeysNow::Busy => {
                 return Ok(OpenedWrite::Waiting(Taken::Busy(WantedKeys::new(
                     device,
@@ -3206,8 +3204,7 @@ impl Workspaces {
                 }
             }
             Ok(Taken::Refused(_)) => Restored::NotOurs,
-            // Its keys are here and the key service was in a pass of its own: kept as one that
-            // waits, and taken in again once the pass is over, as no change of its keys will.
+            // Retry after the pass. If the keys are here, no key change will wake this write.
             Ok(Taken::Busy(wanted)) => {
                 self.take_in_after_the_pass(hosted, wanted);
                 match envelope.encryption {
@@ -3317,13 +3314,12 @@ impl Workspaces {
                 &mut refused,
             )
             .await;
-        // Its keys are here and the key service was in a pass: the pass is waited out with the
-        // workspace let go, and the write taken again. Its keys never change for it, so no later
-        // arrival of keys takes it in, and the store would read the record without it for good.
+        // Wait only for the pass. If the keys are absent, take_resources keeps the sealed
+        // write and asks for them without blocking receipt of the rest of the action.
         while let Ok(Taken::Busy(wanted)) = &taken {
             let wanted = wanted.clone();
             drop(hosted);
-            wanted.arrive().await?;
+            wanted.wait_for_pass().await;
             hosted = std::sync::Arc::clone(&held).lock_owned().await;
             drop(self.store_of(&mut hosted));
             refused.clear();

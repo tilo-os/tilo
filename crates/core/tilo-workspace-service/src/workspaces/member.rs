@@ -3593,8 +3593,8 @@ impl Workspaces {
     }
 
     /// Take `hosted`'s kept writes in again once the key service is through the pass of its own
-    /// that answered a write's lookup of `wanted` busy. The keys that open the write were here all
-    /// along, so no change of them comes to take it in, and every later change of its record
+    /// that answered a write's lookup of `wanted` busy. The keys may be here already, in which
+    /// case no change of them comes to take it in, and every later change of its record
     /// builds on it: without this, the record would read as it stood before that write for good,
     /// whatever else its writer typed after it. A take-in that already waits for the pass takes
     /// this write in with the rest.
@@ -3609,7 +3609,7 @@ impl Workspaces {
         hosted.after_the_pass = true;
         let workspaces = self.downgrade();
         tokio::spawn(async move {
-            let arrived = wanted.arrive().await;
+            wanted.wait_for_pass().await;
             // A key lookup can finish while the same replay is still visiting
             // thousands of writes. Keep them under one retry until that pass
             // releases the workspace. The retry itself can request another.
@@ -3622,10 +3622,6 @@ impl Workspaces {
                     Held::Hosts
                 }
             };
-            if let Err(error) = arrived {
-                tracing::debug!(%workspace, %error, "a write's keys did not answer once the key service's pass was over");
-                return;
-            }
             if let Some(workspaces) = workspaces.upgrade() {
                 workspaces.take_in_kept(&workspace, held).await;
             }

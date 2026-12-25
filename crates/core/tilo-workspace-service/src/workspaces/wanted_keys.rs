@@ -42,6 +42,16 @@ impl WantedKeys {
         (&self.group, &self.readers)
     }
 
+    /// Wait out a busy lookup without opening a group. The next lookup under the workspace
+    /// lock decides whether the keys are here. A receiving link must stay free to carry the
+    /// frames that let this device in if they are not.
+    pub(in crate::workspaces) async fn wait_for_pass(&self) {
+        let _ = self
+            .device
+            .group_keys(&self.group, &self.readers, false)
+            .await;
+    }
+
     /// Wait for the keys, opening the group when it has none yet: called with no workspace's
     /// lock taken.
     ///
