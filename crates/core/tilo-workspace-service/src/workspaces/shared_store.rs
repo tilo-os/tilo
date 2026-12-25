@@ -172,6 +172,26 @@ impl StoreGuard<'_> {
         self.store.written_kinds(write)
     }
 
+    /// Loading record content and history fills the document cache alone. A read
+    /// between two receives must not publish the pending index or clear an earlier write.
+    pub(super) fn content_document(
+        &mut self,
+        kind: &str,
+        id: &str,
+    ) -> Result<Option<&automerge::Automerge>, tilo_resource_store::StoreError> {
+        self.store.content_document(kind, id)
+    }
+
+    pub(super) fn read_versions(
+        &mut self,
+        kind: &str,
+        id: &str,
+        end: Option<bool>,
+        may_read: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<collab_types::history::Version>, tilo_resource_store::StoreError> {
+        self.store.read_versions(kind, id, end, may_read)
+    }
+
     /// Reading can bring a saved document into memory without changing the
     /// index. Keep the published copy and any earlier write's changed flag.
     pub(super) fn read_sourced(

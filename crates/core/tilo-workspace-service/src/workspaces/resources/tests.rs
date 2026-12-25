@@ -346,6 +346,14 @@ fn a_batch_publishes_new_documents_before_return_and_keeps_other_writers() {
         receive_task(&mut resources, &mut source, kind, true);
         assert!(Arc::ptr_eq(&before, &shared.index()));
         assert!(shared.lock().index().get(kind, kind).is_some());
+        assert!(super::record_in(&mut shared.lock(), kind, kind).is_none());
+        assert!(Arc::ptr_eq(&before, &shared.index()));
+        let versions = shared
+            .lock()
+            .read_versions(kind, kind, None, &|_| true)
+            .unwrap();
+        assert!(!versions.is_empty());
+        assert!(Arc::ptr_eq(&before, &shared.index()));
         assert_eq!(
             resources.known_readers(&format!("*/{kind}#0")).as_deref(),
             Some("*")
@@ -361,10 +369,12 @@ fn a_batch_publishes_new_documents_before_return_and_keeps_other_writers() {
     receive_task(&mut resources, &mut source, "other", true);
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            shared
-                .lock()
+            let mut store = shared.lock();
+            store
                 .put("task", "second", new_task("second"), &Stamp::default())
                 .unwrap();
+            assert!(super::record_in(&mut store, "task", "second").is_none());
+            drop(store);
             assert!(shared.index().get("task", "second").is_some());
         });
     });
