@@ -7,7 +7,10 @@ use super::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tilo_actions::ActionAddress;
-use tilo_actions::remote::{RemoteActionTarget, person_day};
+use tilo_actions::remote::{
+    RemoteActionTarget, WORKSPACE_AGENT_CREATE, WORKSPACE_AGENT_UPDATE, person_day,
+};
+use tilo_member_types::MemberId;
 use tilo_person_services::model_answers::protocol::{Content, Role};
 use tilo_person_services::person_learned as learned;
 
@@ -49,7 +52,7 @@ async fn check_chat(host: &Host, owner: &Member, script: &ScriptedProvider) {
         provider: "so.tilo.chat".into(),
         address: ActionAddress::new("tl:so.tilo.chat", "write_to"),
     };
-    let who = tilo_member_types::MemberId::agent("scout", host.person());
+    let who = MemberId::agent("scout", host.person());
     call(owner, chat, json!({"who":who, "body":"Hello, Scout."})).await;
     let asked = tilo_test_env::within("the private chat turn", async {
         loop {
@@ -178,6 +181,123 @@ fn a_clean_initial_review_keeps_the_audited_fact_for_chat() {
 #[test]
 fn retrying_the_initial_review_keeps_the_same_audited_fact_for_chat() {
     check_profile(true);
+}
+
+async fn assert_scout_member(host: &Host, owner: &Member) {
+    let me = MemberId::person(host.person());
+    let scout = MemberId::agent("scout", host.person());
+    let rows = owner.members(host.workspace()).await.unwrap();
+    assert!(
+        rows.iter()
+            .filter_map(|row| collab_types::Member::from_members_row(row, &me))
+            .any(|member| member.id == scout && !member.removed)
+    );
+}
+
+async fn mac_scan(owner: &Member, id: &str, excerpt: &str, scan_hash: &str) -> Value {
+    let groups = [
+        json!({"messages":[]}),
+        json!({"notes":[{"title":"Workshop notebook","folder":"Classes",
+            "modifiedIso":"2026-12-16T09:00:00Z","excerpt":excerpt}]}),
+        json!({"mail":[]}),
+    ];
+    let mut receipt = Value::Null;
+    for (index, sections) in groups.into_iter().enumerate() {
+        let hash = if index == 2 {
+            scan_hash
+        } else {
+            context::PARTIAL_UPLOAD_HASH
+        };
+        receipt = call(
+            owner,
+            context::target(context::SYNC),
+            json!({
+                "deviceId":"mac-notebook","deviceName":"Notebook","platform":"macos",
+                "enabledSources":["mail","messages","notes"],"clearDisabled":index==0,
+                "transfer":{"id":id,"count":3,"index":index},"contentHash":hash,"sections":sections
+            }),
+        )
+        .await;
+    }
+    assert_eq!(receipt["distillationPending"], true);
+    receipt["devices"][0]["contentHash"].clone()
+}
+
+#[test]
+fn a_paused_assistant_keeps_membership_and_receives_the_latest_mac_fact_after_restart() {
+    host::run(|host| async move {
+        let owner = host.member("Notebook", host.workspace()).await;
+        let governance =
+            |action| RemoteActionTarget::workspace_governance(host.workspace(), action);
+        call(
+            &owner,
+            governance(WORKSPACE_AGENT_CREATE),
+            json!({"name":"Scout","id":"scout"}),
+        )
+        .await;
+        let model = host.scripted_models([]);
+        let update = governance(WORKSPACE_AGENT_UPDATE);
+        call(
+            &owner,
+            update.clone(),
+            json!({"action":"pause-agent","arguments":{"agent":"scout"}}),
+        )
+        .await;
+        assert_scout_member(&host, &owner).await;
+
+        // Two full transfers from one Mac. Only the final part carries the
+        // Mac's scan hash. The service returns its own revision for each.
+        let prior = mac_scan(
+            &owner,
+            "prior",
+            "I used to teach at Elm Hall.",
+            "7b54f90752d5b36c238f8da65e9b9569452230237d6158258fea7f29108ac1e0",
+        )
+        .await;
+        let latest = mac_scan(
+            &owner,
+            "latest",
+            &format!("{FIRST} {SECOND}"),
+            "5f2c5e7085707b9468f78112cfad6a83da7b43bdbb339948217e4909979275f0",
+        )
+        .await;
+        assert_ne!(prior, latest);
+        close(owner).await;
+        restart(&host, &model).await;
+
+        let owner = host.member("Returning owner", host.workspace()).await;
+        assert_scout_member(&host, &owner).await;
+        let held = call(
+            &owner,
+            context::target(context::DISTILL),
+            json!({"holdIntro":true}),
+        )
+        .await;
+        assert_eq!(held["devices"][0]["contentHash"], latest);
+        assert_eq!(held["distillationPending"], true);
+        assert!(model.asked().is_empty());
+        profile(&model, false);
+        call(
+            &owner,
+            update,
+            json!({"action":"resume-agent","arguments":{"agent":"scout"}}),
+        )
+        .await;
+        call(&owner, context::target(context::DISTILL), json!({})).await;
+        reviewed(&host).await;
+        let status = call(&owner, context::target(context::STATUS), json!({})).await;
+        assert_eq!(status["devices"][0]["distilledHash"], latest);
+        close(owner).await;
+        restart(&host, &model).await;
+
+        let owner = host.member("Chat", host.workspace()).await;
+        assert_scout_member(&host, &owner).await;
+        let kept = facts(&owner).await;
+        assert_eq!(kept.facts.len(), 1);
+        assert_eq!(kept.facts[0].by.as_deref(), Some("scout"));
+        check_chat(&host, &owner, &model).await;
+        close(owner).await;
+    });
 }
 
 #[test]

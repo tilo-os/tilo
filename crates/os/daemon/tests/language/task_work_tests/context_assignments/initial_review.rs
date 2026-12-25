@@ -15,7 +15,7 @@ use tilo_actions::remote::{
 };
 use tilo_person_services::PersonServices;
 use tilo_person_services::model_answers::scripted::{Reply, ScriptedProvider};
-use tilo_person_services::model_answers::{Interaction, Spender};
+use tilo_person_services::model_answers::{Interaction, ModelProvider, Spender};
 use tilo_server_protocol::WorkspaceId;
 use tilo_test_env::SpawnUnderEnvLock as _;
 
@@ -73,8 +73,12 @@ async fn observe_in(
     status
 }
 
-async fn restart(host: &Host, provider: &Arc<WhileAway>) {
+async fn restart(host: &Host, provider: &Arc<impl ModelProvider + 'static>) {
     host.daemon().workspaces().stop();
+    // The test host starts the daemon directly. Apply the same saved-profile
+    // check as the executable before relying on any reopened membership.
+    tilo_workspace_service::workspaces::preflight_workspaces(host.daemon().workspaces().dir())
+        .unwrap();
     host.restart().await;
     PersonServices::of(host.daemon().workspaces()).answer_models_with(provider.clone());
 }
