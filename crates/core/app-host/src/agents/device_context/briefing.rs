@@ -4,7 +4,8 @@ use super::{evidence, handoff};
 
 use std::time::Duration;
 use tilo_actions::remote::{
-    person_device_context::AnalysisHold, person_initiative::SnapshotOptions,
+    person_device_context::{AnalysisDayLimit, AnalysisHold},
+    person_initiative::SnapshotOptions,
 };
 use tilo_person_services::model_answers::{ModelDescriptor, estimated_text_tokens};
 use tilo_person_services::person_device_context::analysis::{
@@ -121,7 +122,7 @@ pub(in crate::agents) async fn analysis_route(
     person: &[u8; 32],
     assistant: &str,
     check: AnalysisCheck<'_>,
-) -> Result<(SnapshotOptions, u64), AnalysisHold> {
+) -> Result<(SnapshotOptions, AnalysisDayLimit), AnalysisHold> {
     let route = briefing_model(
         workspaces,
         workspace,
@@ -141,7 +142,11 @@ pub(in crate::agents) async fn analysis_route(
     Ok((route.options, route.limit))
 }
 
-fn check(scope: &AnalysisScope, current: &SnapshotOptions, limit: u64) -> Result<(), AnalysisHold> {
+fn check(
+    scope: &AnalysisScope,
+    current: &SnapshotOptions,
+    limit: AnalysisDayLimit,
+) -> Result<(), AnalysisHold> {
     if scope.route.is_empty()
         || scope.activation.is_empty()
         || scope.assistant.is_empty()
@@ -149,7 +154,6 @@ fn check(scope: &AnalysisScope, current: &SnapshotOptions, limit: u64) -> Result
         || scope.model != current.model
         || scope.destination != current.destination
         || scope.day_limit_micros != limit
-        || limit == 0
     {
         return Err(AnalysisHold::Changed);
     }

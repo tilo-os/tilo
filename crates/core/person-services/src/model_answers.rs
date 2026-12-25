@@ -988,7 +988,7 @@ impl ModelAnswerer {
             || self.workspace.as_ref().map(ToString::to_string).as_deref()
                 != Some(input.workspace.as_str())
             || !matches!(self.spenders.as_slice(), [(payer, _)] if payer.workspace == input.workspace && payer.agent == input.scope.assistant
-                && payer.limit_micros == Some(input.scope.day_limit_micros))
+                && payer.limit_micros == input.scope.day_limit_micros.micros())
         {
             return Err(AnalysisHold::Changed);
         }
@@ -1160,6 +1160,7 @@ impl ModelAnswerer {
                 self.spenders.clone(),
                 estimate.max(self.reserve_micros),
                 self.turn_budget.as_ref(),
+                self.analysis.is_some(),
             )
             .map_err(ModelRefusal::from)
     }

@@ -151,7 +151,7 @@ async fn exactly_one_original_record_and_all_receipt_parts_are_required() {
 fn each_visible_and_hidden_term_and_the_signer_are_bound() {
     let mut upload = Verified {
         revision: "test".into(),
-        approval: AnalysisApproval::LearnFromSavedContextOnce,
+        review: Review::Historical,
         observed_at_ms: 123,
         parts: 3,
         enabled: vec![],
@@ -163,10 +163,10 @@ fn each_visible_and_hidden_term_and_the_signer_are_bound() {
         route: "route".into(),
         model: "fiction".into(),
         destination: "local".into(),
-        day_limit_micros: 21,
+        day_limit_micros: AnalysisDayLimit::from_setting(Some(21)).unwrap(),
     };
     let original = upload.binding(&scope).unwrap();
-    for field in 0..6 {
+    for field in 0..7 {
         let mut revised = scope.clone();
         match field {
             0 => revised.assistant.push('x'),
@@ -174,7 +174,8 @@ fn each_visible_and_hidden_term_and_the_signer_are_bound() {
             2 => revised.route.push('x'),
             3 => revised.model.push('x'),
             4 => revised.destination.push('x'),
-            _ => revised.day_limit_micros += 1,
+            5 => revised.day_limit_micros = AnalysisDayLimit::from_setting(Some(22)).unwrap(),
+            _ => revised.day_limit_micros = AnalysisDayLimit::Unmetered,
         }
         assert_ne!(original, upload.binding(&revised).unwrap());
     }
@@ -182,7 +183,7 @@ fn each_visible_and_hidden_term_and_the_signer_are_bound() {
     upload.enabled.push(ContextSource::Notes);
     let mixed = upload.binding(&scope).unwrap();
     assert_ne!(original, mixed);
-    upload.approval = AnalysisApproval::RetryFailedSavedContextOnce;
+    upload.review = Review::FailedProfile;
     assert_ne!(mixed, upload.binding(&scope).unwrap());
     let bound = offer(&original, None, &[1; 32], 100).unwrap();
     assert_ne!(bound, offer(&original, None, &[2; 32], 100).unwrap());
@@ -205,6 +206,7 @@ use std::sync::Arc;
 struct TestRoute {
     checked: tokio::sync::Notify,
     paused: std::sync::atomic::AtomicBool,
+    unmetered: bool,
     refuse: Option<(DeviceContextSections, i64)>,
 }
 impl ReviewConsent for TestRoute {
@@ -245,7 +247,10 @@ impl ReviewConsent for TestRoute {
                 route: "fiction".into(),
                 model: "local".into(),
                 destination: "example".into(),
-                day_limit_micros: 250_000,
+                day_limit_micros: AnalysisDayLimit::from_setting(
+                    (!self.unmetered).then_some(250_000),
+                )
+                .unwrap(),
             })
         })
     }
@@ -436,13 +441,76 @@ fn accept(status: AnalysisStatus, state: &DeviceContextStore) -> AnalyzeOnceRequ
     assert_eq!(recorded_at_ms, state.devices["desk"].updated_at_ms);
     assert_eq!(parts, 3);
     assert_eq!(enabled_sources, state.devices["desk"].enabled_sources);
-    assert_eq!(day_limit_micros, 250_000);
+    assert_eq!(day_limit_micros.micros(), Some(250_000));
     AnalyzeOnceRequest {
         version,
         approval,
         offer_id,
         expires_at_ms,
     }
+}
+
+#[tokio::test]
+async fn historical_unmetered_offer_requires_its_own_intent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = crate::fixtures::hosting_device();
+    let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+    let services = PersonServices::of(host.workspaces());
+    let who = &owner.user_public_key;
+    let signer = &owner.device_public_key;
+    let ws = crate::fixtures::hosted(host.workspaces()).await.0;
+    let state = saved_upload(&services, who, &ws, "old-mac");
+    save(&services, who, &state);
+    let route: Arc<dyn ReviewConsent> = Arc::new(TestRoute {
+        unmetered: true,
+        ..TestRoute::default()
+    });
+    services.bind_review_consent(Arc::downgrade(&route));
+    let AnalysisStatus::FullOffered {
+        version,
+        approval,
+        offer_id,
+        expires_at_ms,
+        day_limit_micros: AnalysisDayLimit::Unmetered,
+        notes_scope: Some(AnalysisNotesScope::MixedSavedExcerpts),
+        max_calls: 7,
+        ..
+    } = current(&services, who, &ws, signer).await.unwrap()
+    else {
+        panic!("missing historical review")
+    };
+    assert_eq!(
+        approval,
+        AnalysisApproval::LearnFromSavedContextOnceUnmetered
+    );
+    let mut request = AnalyzeOnceRequest {
+        version,
+        approval,
+        offer_id,
+        expires_at_ms,
+    };
+    for wrong in [
+        AnalysisApproval::LearnFromSavedContextOnce,
+        AnalysisApproval::RetryFailedSavedContextOnceUnmetered,
+    ] {
+        request.approval = wrong;
+        assert!(matches!(
+            services
+                .claim_analysis_once(who, &ws, &request, None, signer)
+                .await,
+            Err(AnalysisHold::Changed)
+        ));
+    }
+    assert_eq!(services.load_device_context_store(who).unwrap(), state);
+    request.approval = approval;
+    services
+        .claim_analysis_once(who, &ws, &request, None, signer)
+        .await
+        .unwrap();
+    assert!(matches!(
+        current(&services, who, &ws, signer).await,
+        Ok(AnalysisStatus::Consumed)
+    ));
 }
 
 #[tokio::test]
@@ -550,6 +618,18 @@ async fn simultaneous_claims_cannot_replay_or_skip_a_stage_even_after_reopen() {
             .analysis_scope(who, &ws, AnalysisCheck::Current)
             .await
             .unwrap();
+        old.offer_id = fingerprint((
+            ("learn-saved-context-v3", 7),
+            upload.binding(&route).unwrap(),
+            None::<String>,
+            signer,
+            old.expires_at_ms,
+        ))
+        .unwrap();
+        assert!(matches!(
+            s.claim_analysis_once(who, &ws, &old, None, signer).await,
+            Err(AnalysisHold::Changed)
+        ));
         let old_binding = fingerprint((&upload.revision, route)).unwrap();
         old.offer_id = fingerprint((
             ("learn-current-version-once-v3", 6),

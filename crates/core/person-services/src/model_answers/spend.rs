@@ -175,9 +175,14 @@ fn current_day<'a>(days: &'a mut Days, spender: &Spender) -> Option<&'a mut Coun
 /// The workspace total can include calls from other devices. This host's
 /// log can include calls the workspace has yet to record. Both count the
 /// same day, so keep the higher total and add pending holds separately.
-fn observe_day(days: &mut Days, spender: &Spender, prior: u64) -> Result<u64, ReserveRefusal> {
+fn observe_day(
+    days: &mut Days,
+    spender: &Spender,
+    prior: u64,
+    require_accounting: bool,
+) -> Result<u64, ReserveRefusal> {
     let Some(counted) = current_day(days, spender) else {
-        return if spender.limit_micros.is_some() {
+        return if require_accounting || spender.limit_micros.is_some() {
             Err(ReserveRefusal::InsufficientBudget {
                 estimated_micros: 0,
                 remaining_micros: 0,
@@ -230,7 +235,6 @@ impl Log {
         prior: u64,
         estimate: u64,
     ) -> Result<(), ReserveRefusal> {
-        let limit = spender.limit_micros.ok_or(ReserveRefusal::Unreadable)?;
         let state = self.state.lock_recover();
         let mut cold = BTreeMap::new();
         let days = match state.people.get(root) {
@@ -242,14 +246,17 @@ impl Log {
         if let Some(counted) = days.get(&key) {
             preview.insert(key.clone(), counted.clone());
         }
-        let spent = observe_day(&mut preview, spender, prior)?;
+        let spent = observe_day(&mut preview, spender, prior, true)?;
         let held = state
             .in_flight
             .get(&(root.to_path_buf(), key, spender.day.clone()))
             .copied()
             .unwrap_or_default();
         drop(state);
-        checked_hold(estimate, limit.saturating_sub(spent.saturating_add(held))).map(|_| ())
+        if let Some(limit) = spender.limit_micros {
+            checked_hold(estimate, limit.saturating_sub(spent.saturating_add(held)))?;
+        }
+        Ok(())
     }
 
     pub(super) fn check_available(
@@ -274,7 +281,7 @@ impl Log {
             let Some(limit_micros) = spender.limit_micros else {
                 continue;
             };
-            let spent = observe_day(days, spender, *prior)?;
+            let spent = observe_day(days, spender, *prior, false)?;
             let reserved = in_flight
                 .get(&(root.to_path_buf(), spender.key(), spender.day.clone()))
                 .copied()
@@ -299,6 +306,7 @@ impl Log {
         spenders: Vec<(Spender, u64)>,
         estimate: Option<u64>,
         turn: Option<&TurnBudget>,
+        require_accounting: bool,
     ) -> Result<Reservation, ReserveRefusal> {
         let mut reservation = Reservation {
             log: Arc::clone(self),
@@ -319,7 +327,11 @@ impl Log {
             let State { people, in_flight } = &mut *state;
             let Ok(days) = load_days(people, root) else {
                 drop(state);
-                return if spenders.iter().any(|(s, _)| s.limit_micros.is_some()) {
+                // A signed review must always have a chargeable ledger, even
+                // when the payer has no daily ceiling.
+                return if require_accounting
+                    || spenders.iter().any(|(s, _)| s.limit_micros.is_some())
+                {
                     Err(ReserveRefusal::Unreadable)
                 } else {
                     Ok(reservation)
@@ -331,7 +343,7 @@ impl Log {
             );
             for (spender, prior) in spenders {
                 let key = spender.key();
-                let spent = observe_day(days, &spender, prior)?;
+                let spent = observe_day(days, &spender, prior, require_accounting)?;
                 let existing = in_flight
                     .get(&(root.clone(), key.clone(), spender.day.clone()))
                     .copied()

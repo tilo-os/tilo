@@ -1,5 +1,7 @@
 //! Explicit, bounded learning from one verified saved version.
 
+use std::num::NonZeroU64;
+
 use super::{ContextSource, Deserialize, NoteOrigin, Serialize};
 
 pub const ANALYSIS_OFFER: &str = "analysis-offer";
@@ -38,6 +40,8 @@ pub enum AnalysisApproval {
     RetryFailedProfileOnce,
     LearnFromSavedContextOnce,
     RetryFailedSavedContextOnce,
+    LearnFromSavedContextOnceUnmetered,
+    RetryFailedSavedContextOnceUnmetered,
 }
 
 /// The Notes switch covers a combined, signed collection of documents.
@@ -57,6 +61,10 @@ impl TryFrom<String> for AnalysisApproval {
             "retryFailedProfileOnce" => Ok(Self::RetryFailedProfileOnce),
             "learnFromSavedContextOnce" => Ok(Self::LearnFromSavedContextOnce),
             "retryFailedSavedContextOnce" => Ok(Self::RetryFailedSavedContextOnce),
+            "learnFromSavedContextOnceUnmetered" => Ok(Self::LearnFromSavedContextOnceUnmetered),
+            "retryFailedSavedContextOnceUnmetered" => {
+                Ok(Self::RetryFailedSavedContextOnceUnmetered)
+            }
             _ => Err("expected explicit approval of one full review"),
         }
     }
@@ -78,6 +86,50 @@ pub enum AnalysisHold {
     SpendLimitRequired,
 }
 
+/// The workspace's spending setting for an eligible review. A stop cannot be offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "serde_json::Value")]
+pub enum AnalysisDayLimit {
+    Unmetered,
+    #[serde(untagged)]
+    Finite(NonZeroU64),
+}
+
+impl AnalysisDayLimit {
+    pub fn from_setting(limit: Option<u64>) -> Result<Self, AnalysisHold> {
+        match limit {
+            None => Ok(Self::Unmetered),
+            Some(amount) => NonZeroU64::new(amount)
+                .map(Self::Finite)
+                .ok_or(AnalysisHold::SpendLimitRequired),
+        }
+    }
+
+    #[must_use]
+    pub const fn micros(self) -> Option<u64> {
+        match self {
+            Self::Finite(amount) => Some(amount.get()),
+            Self::Unmetered => None,
+        }
+    }
+}
+
+impl TryFrom<serde_json::Value> for AnalysisDayLimit {
+    type Error = &'static str;
+
+    fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
+        // Only the explicit wire string can express the absence of a ceiling.
+        match value {
+            serde_json::Value::String(s) if s == "unmetered" => Ok(Self::Unmetered),
+            value => value
+                .as_u64()
+                .and_then(NonZeroU64::new)
+                .map(Self::Finite)
+                .ok_or("expected positive daily limit in micros or unmetered"),
+        }
+    }
+}
+
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "state",
@@ -87,7 +139,7 @@ pub enum AnalysisHold {
 )]
 pub enum AnalysisStatus {
     /// The timestamp records the saved content on the host, not a sender clock.
-    /// The cap is the daily limit in USD micros, not a quotation or remaining balance.
+    /// A finite cap is the daily limit in USD micros, independent of remaining balance.
     FullOffered {
         version: u8,
         /// A failed first profile may already have incurred a charge.
@@ -103,7 +155,7 @@ pub enum AnalysisStatus {
         enabled_sources: Vec<ContextSource>,
         model: String,
         destination: String,
-        day_limit_micros: u64,
+        day_limit_micros: AnalysisDayLimit,
         max_calls: u8,
     },
     Held {
@@ -132,6 +184,8 @@ impl AnalyzeOnceRequest {
                 self.approval,
                 AnalysisApproval::LearnFromSavedContextOnce
                     | AnalysisApproval::RetryFailedSavedContextOnce
+                    | AnalysisApproval::LearnFromSavedContextOnceUnmetered
+                    | AnalysisApproval::RetryFailedSavedContextOnceUnmetered
             )
             && self.expires_at_ms > 0
             && self.offer_id.len() == 64
@@ -175,8 +229,17 @@ mod tests {
             assert!(!valid(action.clone()));
         }
         action["version"] = json!(3);
-        action["approval"] = json!("retryFailedSavedContextOnce");
-        assert!(valid(action.clone()));
+        for intent in [
+            "retryFailedSavedContextOnce",
+            "learnFromSavedContextOnceUnmetered",
+            "retryFailedSavedContextOnceUnmetered",
+        ] {
+            action["approval"] = json!(intent);
+            assert!(valid(action.clone()));
+            let mut extra = action.clone();
+            extra["dayLimitMicros"] = json!("unmetered");
+            assert!(!valid(extra));
+        }
         for other in [
             "analyzeCurrentSavedVersionOnce",
             "analyzeSavedUploadOnce",
@@ -228,6 +291,28 @@ mod tests {
         });
         let status: AnalysisStatus = from_value(wire.clone()).unwrap();
         assert_eq!(to_value(status).unwrap(), wire);
+        let mut unlimited = wire.clone();
+        unlimited["dayLimitMicros"] = json!("unmetered");
+        unlimited["approval"] = json!("learnFromSavedContextOnceUnmetered");
+        let status: AnalysisStatus = from_value(unlimited.clone()).unwrap();
+        assert_eq!(to_value(status).unwrap(), unlimited);
+        for bad in [
+            json!(null),
+            json!(""),
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(true),
+            json!("100"),
+            json!("Unmetered"),
+            json!({"unmetered":null}),
+            json!([]),
+        ] {
+            unlimited["dayLimitMicros"] = bad;
+            assert!(from_value::<AnalysisStatus>(unlimited.clone()).is_err());
+        }
+        unlimited.as_object_mut().unwrap().remove("dayLimitMicros");
+        assert!(from_value::<AnalysisStatus>(unlimited).is_err());
         let mut missing = wire;
         missing.as_object_mut().unwrap().remove("approval");
         assert!(from_value::<AnalysisStatus>(missing).is_err());

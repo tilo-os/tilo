@@ -11,7 +11,8 @@ mod analysis;
 mod evidence;
 pub use analysis::{
     ANALYSIS_FULL_VERSION, ANALYSIS_MAX_CALLS, ANALYSIS_OFFER, ANALYZE_ONCE, AnalysisApproval,
-    AnalysisHold, AnalysisNotesScope, AnalysisOfferRequest, AnalysisStatus, AnalyzeOnceRequest,
+    AnalysisDayLimit, AnalysisHold, AnalysisNotesScope, AnalysisOfferRequest, AnalysisStatus,
+    AnalyzeOnceRequest,
 };
 pub use evidence::{MAX_PROFILE_NOTES, shareable_profile_field};
 

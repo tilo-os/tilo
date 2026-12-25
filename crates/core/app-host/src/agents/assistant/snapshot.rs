@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
-use tilo_actions::remote::person_device_context::AnalysisHold;
+use tilo_actions::remote::person_device_context::{AnalysisDayLimit, AnalysisHold};
 use tilo_actions::remote::{ActionCallError, person_initiative as pi};
 use tilo_agent_session::transform::{self, Interaction, TransformModel};
 use tilo_clock::time::Duration;
@@ -157,7 +157,7 @@ async fn selected(
 pub(in crate::agents) struct BriefingModel {
     pub options: pi::SnapshotOptions,
     pub descriptor: ModelDescriptor,
-    pub limit: u64,
+    pub limit: AnalysisDayLimit,
     selected: Selected,
 }
 
@@ -175,11 +175,7 @@ pub(in crate::agents) async fn briefing_model(
     if selected.agent.id.0 != assistant {
         return Err(AnalysisHold::Changed);
     }
-    let limit = selected
-        .spender
-        .limit_micros
-        .filter(|cap| *cap > 0)
-        .ok_or(AnalysisHold::SpendLimitRequired)?;
+    let limit = AnalysisDayLimit::from_setting(selected.spender.limit_micros)?;
     if check_budget {
         if tilo_model_gateway::pricing::listed_price_of(&selected.descriptor.id).is_none() {
             return Err(AnalysisHold::Budget);

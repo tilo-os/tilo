@@ -1143,6 +1143,24 @@ async fn concurrent_priced_calls_share_holds_and_retries_check_the_new_request()
     assert_eq!(person.reserved_by(&day), 0);
 }
 
+#[test]
+fn signed_reviews_require_accounting_even_without_a_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Arc::new(spend::Log::default());
+    let day = scout("2026-11-17", None);
+    let root = dir.path();
+    assert!(log.check_analysis_reserve(root, &day, 10, 70).is_ok());
+    assert_eq!(log.reserved(root, &day), 0);
+    // Loss of access between preview and dispatch cannot become a free call.
+    let bad_root = root.join("file");
+    std::fs::write(&bad_root, b"not a directory").unwrap();
+    assert!(log.check_analysis_reserve(&bad_root, &day, 10, 70).is_err());
+    assert!(
+        log.reserve(bad_root, vec![(day, 10)], Some(70), None, true)
+            .is_err()
+    );
+}
+
 /// Settle yesterday's calls after today's first charge. The old receipts
 /// still belong to their turn, while today's total and holds stay intact.
 #[test]
@@ -1159,6 +1177,7 @@ fn late_settlement_preserves_the_newer_day_and_its_holds() {
             vec![(spender.clone(), 0)],
             Some(price),
             None,
+            false,
         )
     };
     let late = log
@@ -1167,6 +1186,7 @@ fn late_settlement_preserves_the_newer_day_and_its_holds() {
             vec![(yesterday.clone(), 40)],
             Some(30),
             Some(&turn),
+            false,
         )
         .unwrap();
     let unknown = reserve(&yesterday, 10).unwrap();
@@ -1208,6 +1228,15 @@ async fn unpriced_calls_still_count_unknown_usage_and_the_full_reported_cost() {
         [Reply::text("Unpriced"), Reply::text("Reported").costing(20)],
     )
     .await;
+    let (review, _) = model.clone().reviewed().unwrap();
+    let payer = scout("2026-11-17", None);
+    assert_eq!(
+        review
+            .spending_as(payer)
+            .check_analysis_reserve(&[(4, 512); 7]),
+        Err(AnalysisHold::Budget)
+    );
+    assert!(scripted.asked().is_empty());
     let day = scout("2026-11-17", Some(100));
     let turn = TurnBudget::new(10);
     let model = model

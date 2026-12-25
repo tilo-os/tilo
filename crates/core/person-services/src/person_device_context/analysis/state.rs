@@ -9,14 +9,37 @@ use super::{
     AnalysisStatus, AnalyzeOnceRequest, DeviceContextSections, PersonServices,
 };
 use tilo_actions::remote::person_device_context::{
-    AnalysisApproval, AnalysisNotesScope, ContextSource,
+    AnalysisApproval, AnalysisDayLimit, AnalysisNotesScope, ContextSource,
 };
 
 const OFFER_MS: i64 = 10 * 60 * 1000;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Review {
+    Historical,
+    FailedProfile,
+}
+
+impl Review {
+    fn approval(self, limit: AnalysisDayLimit) -> AnalysisApproval {
+        use AnalysisApproval::{
+            LearnFromSavedContextOnce, LearnFromSavedContextOnceUnmetered,
+            RetryFailedSavedContextOnce, RetryFailedSavedContextOnceUnmetered,
+        };
+        match (self, limit) {
+            (Self::Historical, AnalysisDayLimit::Finite(_)) => LearnFromSavedContextOnce,
+            (Self::Historical, AnalysisDayLimit::Unmetered) => LearnFromSavedContextOnceUnmetered,
+            (Self::FailedProfile, AnalysisDayLimit::Finite(_)) => RetryFailedSavedContextOnce,
+            (Self::FailedProfile, AnalysisDayLimit::Unmetered) => {
+                RetryFailedSavedContextOnceUnmetered
+            }
+        }
+    }
+}
+
 struct Verified {
     revision: String,
-    approval: AnalysisApproval,
+    review: Review,
     observed_at_ms: i64,
     parts: u32,
     enabled: Vec<ContextSource>,
@@ -29,13 +52,13 @@ fn fingerprint(value: impl serde::Serialize) -> Result<String, AnalysisHold> {
 }
 
 impl DeviceContextStore {
-    fn saved_approval(
+    fn saved_review(
         &self,
         workspace: &str,
         device: &super::super::DeviceSummary,
-    ) -> Result<AnalysisApproval, AnalysisHold> {
+    ) -> Result<Review, AnalysisHold> {
         if self.upload_attempts.is_empty() {
-            return Ok(AnalysisApproval::LearnFromSavedContextOnce);
+            return Ok(Review::Historical);
         }
         let Some(attempt) = self.attempt(device).filter(|a| {
             self.upload_attempts.len() == 1
@@ -48,7 +71,7 @@ impl DeviceContextStore {
             return Err(AnalysisHold::AlreadyAttempted);
         };
         match attempt.state {
-            initial::State::FailedProfile(_) => Ok(AnalysisApproval::RetryFailedSavedContextOnce),
+            initial::State::FailedProfile(_) => Ok(Review::FailedProfile),
             // A read during the original worker must not spend the peer's
             // one-time decision. Sent alone cannot say how the turn ended.
             initial::State::Sent
@@ -87,7 +110,7 @@ impl DeviceContextStore {
             return Err(Changed);
         }
         let device = self.devices.values().next().ok_or(UnverifiedUpload)?;
-        let approval = self.saved_approval(workspace, device)?;
+        let review = self.saved_review(workspace, device)?;
         if matches!(
             self.publication.analysis_once,
             Some(AnalysisRecord::Published { .. })
@@ -110,7 +133,7 @@ impl DeviceContextStore {
         let id = &device.device_id;
         let slot = self.slots.get(id).ok_or(UnverifiedUpload)?;
         let receipt = self.receipts.get(id).ok_or(UnverifiedUpload)?;
-        if receipt.whole && approval != AnalysisApproval::RetryFailedSavedContextOnce {
+        if receipt.whole && review != Review::FailedProfile {
             return Err(UnverifiedUpload);
         }
         if device.present_sources.is_empty() || self.slots.len() != 1 || self.receipts.len() != 1 {
@@ -148,12 +171,18 @@ impl DeviceContextStore {
         // Keep the historical contract byte-for-byte. A repeat requires a
         // distinct decision bound to the exact failed dispatch.
         let revision = match self.attempt(device) {
-            Some(attempt) => fingerprint((&revision, &approval, attempt))?,
+            // The dispatch tag is part of existing published revisions. The
+            // owner's spend-specific intent is bound separately below.
+            Some(attempt) => fingerprint((
+                &revision,
+                AnalysisApproval::RetryFailedSavedContextOnce,
+                attempt,
+            ))?,
             None => revision,
         };
         Ok(Verified {
             revision,
-            approval,
+            review,
             observed_at_ms: device.updated_at_ms,
             parts: u32::try_from(receipt.part_count()).map_err(|_| UnverifiedUpload)?,
             enabled: device.enabled_sources.clone(),
@@ -183,14 +212,11 @@ impl Verified {
         if scope.route.is_empty() || scope.model.is_empty() || scope.destination.is_empty() {
             return Err(AnalysisHold::Unavailable);
         }
-        if scope.day_limit_micros == 0 {
-            return Err(AnalysisHold::SpendLimitRequired);
-        }
         // Recreated from the verified upload at every handoff and release.
         fingerprint((
             &self.revision,
             scope,
-            self.approval,
+            self.review.approval(scope.day_limit_micros),
             self.notes_scope(),
             ANALYSIS_MAX_CALLS,
         ))
@@ -203,7 +229,7 @@ fn offer(
     signer: &[u8; 32],
     expires: i64,
 ) -> Result<String, AnalysisHold> {
-    let domain = ("learn-saved-context-v3", ANALYSIS_MAX_CALLS);
+    let domain = ("learn-saved-context-v3-profile-limits", ANALYSIS_MAX_CALLS);
     fingerprint((
         domain,
         binding,
@@ -504,6 +530,7 @@ impl PersonServices {
         };
         let scope = self.analysis_scope(person, workspace, check).await?;
         let binding = upload.binding(&scope)?;
+        let approval = upload.review.approval(scope.day_limit_micros);
         self.check_analysis_signer(person, workspace, signer)?;
         match &state.publication.analysis_once {
             Some(AnalysisRecord::Published {
@@ -523,7 +550,7 @@ impl PersonServices {
                 // Only an already published, fully verified historical receipt
                 // can still be read with its old binding. Never issue or claim it.
                 let matches = saved == &binding
-                    || (upload.approval == AnalysisApproval::LearnFromSavedContextOnce
+                    || (approval == AnalysisApproval::LearnFromSavedContextOnce
                         && *saved == fingerprint((&upload.revision, &scope))?);
                 if !matches
                     || revision != &upload.revision
@@ -558,7 +585,7 @@ impl PersonServices {
                 )?;
                 Ok(AnalysisStatus::FullOffered {
                     version,
-                    approval: upload.approval,
+                    approval,
                     notes_scope: upload.notes_scope(),
                     generation: state.publication.generation.to_string(),
                     recorded_at_ms: upload.observed_at_ms,
@@ -656,13 +683,13 @@ impl PersonServices {
         if state.publication.analysis_once.is_some() {
             return Err(AlreadyAttempted);
         }
-        if request.approval != upload.approval {
-            return Err(Changed);
-        }
         check_expiry(request.expires_at_ms, DeviceContextRuntime::now_ms())?;
         let scope = self
             .analysis_scope(person, workspace, upload.offer_check())
             .await?;
+        if request.approval != upload.review.approval(scope.day_limit_micros) {
+            return Err(Changed);
+        }
         let learned_before = self
             .learned_version(workspace)
             .map_err(|_| AnalysisHold::Unavailable)?;

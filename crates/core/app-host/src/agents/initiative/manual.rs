@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 
 use tilo_action_policy::WorkspacePolicy;
 use tilo_actions::ActionParam;
-use tilo_actions::remote::person_device_context::{self, AnalysisHold};
+use tilo_actions::remote::person_device_context::{self, AnalysisDayLimit, AnalysisHold};
 use tilo_actions::remote::person_initiative as pi;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CatalogueProvider, CatalogueQuery, CatalogueRow,
@@ -278,14 +278,15 @@ impl Initiative {
 /// is the initial activation only when the identity fields were made with
 /// the row and its history has never written state. A deletion is not a
 /// return to that initial activation.
-fn activation(doc: &automerge::Automerge, agent: &str, bind_limit: bool) -> Option<String> {
+fn activation(doc: &automerge::Automerge, agent: &Agent, bind_limit: bool) -> Option<String> {
     use automerge::ReadDoc as _;
+    use std::fmt::Write as _;
 
     if doc.queued_changes().next().is_some() {
         return None;
     }
     let mut row = automerge::ROOT;
-    for key in ["agents", agent] {
+    for key in ["agents", &agent.id.0] {
         let entries = doc.get_all(&row, key).ok()?;
         let [(_, id)] = entries.as_slice() else {
             return None;
@@ -305,43 +306,49 @@ fn activation(doc: &automerge::Automerge, agent: &str, bind_limit: bool) -> Opti
     let versions = doc.get_all(&row, "state").ok()?;
     let op = match versions.as_slice() {
         [(_, op)] => op,
-        [] => {
-            // Inspect only writes within this row, stopping at its creation.
-            // Refuse a missing history or a formerly explicit state.
-            let mut history = doc.change_hashes().iter().rev();
-            loop {
-                let hash = history.next()?;
-                if doc.change_writes_within(hash, &row) {
-                    let touches = doc.change_touches(&doc.get_change_by_hash(hash)?)?;
-                    if touches
-                        .writes
-                        .iter()
-                        .any(|(obj, key)| *obj == row && key.as_deref() == Some("state"))
-                    {
-                        return None;
-                    }
-                }
-                if *hash == made {
-                    break;
-                }
-            }
-            &row
-        }
+        [] => &row,
         _ => return None,
     };
     // Display is counter@actor and omits the transient actor-table index.
     let mut identity = format!("{}:{op}", doc.hash_for_opid(op)?);
+    let mut cleared = false;
     if bind_limit {
-        // Restoring a former amount after a stop is a new authorization.
-        // Do not bind the changing daily spend counter or unrelated edits.
         let limits = doc.get_all(&row, "spend_limit_micros").ok()?;
-        match limits.as_slice() {
-            [(_, limit)] => {
-                use std::fmt::Write as _;
+        match (limits.as_slice(), agent.spend_limit_micros) {
+            ([(_, limit)], Some(_)) => {
                 write!(identity, ":{}:{limit}", doc.hash_for_opid(limit)?).ok()?;
             }
-            [] => {}
+            ([], None) => cleared = true,
             _ => return None,
+        }
+    }
+    if versions.is_empty() || cleared {
+        // Option::None deletes the key, leaving no visible op. Bind only
+        // changes to that field, including concurrent clears in stable order.
+        // Charging the daily counter must leave the approval intact.
+        let mut edits = Vec::new();
+        let mut history = doc.change_hashes().iter().rev();
+        loop {
+            let hash = history.next()?;
+            if doc.change_writes_within(hash, &row) {
+                let touches = doc.change_touches(&doc.get_change_by_hash(hash)?)?;
+                for (object, key) in touches.writes {
+                    if object == row {
+                        match key.as_deref() {
+                            Some("state") if versions.is_empty() => return None,
+                            Some("spend_limit_micros") if cleared => edits.push(*hash),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            if *hash == made {
+                break;
+            }
+        }
+        edits.sort_unstable();
+        for edit in edits {
+            write!(identity, ":cleared:{edit}").ok()?;
         }
     }
     Some(blake3::hash(identity.as_bytes()).to_hex().to_string())
@@ -382,7 +389,7 @@ impl Initiative {
             .map(|agent| (agent.id.0.clone(), agent))
             .collect();
         let primary = discovery::primary_assistants(&roster).remove(person)?;
-        let state = activation(doc.document(), &primary.id.0, bind_limit)?;
+        let state = activation(doc.document(), &primary, bind_limit)?;
         Some((primary, state))
     }
 }
@@ -433,9 +440,7 @@ impl tilo_person_services::person_device_context::ReviewConsent for Initiative {
             ) {
                 return Err(AnalysisHold::Paused);
             }
-            if primary.spend_limit_micros.unwrap_or_default() == 0 {
-                return Err(AnalysisHold::SpendLimitRequired);
-            }
+            let expected = AnalysisDayLimit::from_setting(primary.spend_limit_micros)?;
             let (options, day_limit_micros) =
                 crate::agents::device_context::briefing::analysis_route(
                     workspaces,
@@ -445,7 +450,7 @@ impl tilo_person_services::person_device_context::ReviewConsent for Initiative {
                     check,
                 )
                 .await?;
-            if day_limit_micros == 0 || primary.spend_limit_micros != Some(day_limit_micros) {
+            if day_limit_micros != expected {
                 return Err(AnalysisHold::Budget);
             }
             let (current, now) = self

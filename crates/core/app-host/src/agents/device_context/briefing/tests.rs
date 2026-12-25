@@ -199,14 +199,15 @@ fn no_unpriced_overflow_or_expired_call_and_no_larger_output_than_declared() {
 }
 
 #[test]
-fn route_and_finite_cap_remain_required_after_spend() {
+fn route_and_daily_limit_must_still_match_after_spend() {
+    let finite = AnalysisDayLimit::from_setting(Some(2_000_000)).unwrap();
     let scope = AnalysisScope {
         assistant: "a".into(),
         activation: "v".into(),
         route: "b".into(),
         model: "model".into(),
         destination: "origin".into(),
-        day_limit_micros: 2_000_000,
+        day_limit_micros: finite,
     };
     let options = SnapshotOptions {
         route: scope.route.clone(),
@@ -214,15 +215,16 @@ fn route_and_finite_cap_remain_required_after_spend() {
         destination: scope.destination.clone(),
         vision: false,
     };
-    assert_eq!(check(&scope, &options, 2_000_000), Ok(()));
-    for cap in [0, 1, 1_999_999, 2_000_001] {
+    assert_eq!(check(&scope, &options, finite), Ok(()));
+    for amount in [None, Some(1), Some(1_999_999), Some(2_000_001)] {
+        let cap = AnalysisDayLimit::from_setting(amount).unwrap();
         assert_eq!(check(&scope, &options, cap), Err(AnalysisHold::Changed));
     }
     for field in ["route", "model", "destination"] {
         let mut value = json!(&options);
         value[field] = json!("different");
         assert_eq!(
-            check(&scope, &serde_json::from_value(value).unwrap(), 2_000_000),
+            check(&scope, &serde_json::from_value(value).unwrap(), finite),
             Err(AnalysisHold::Changed)
         );
     }

@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 use tilo_actions::remote::person_device_context::{
-    ANALYSIS_FULL_VERSION, ANALYSIS_MAX_CALLS, AnalysisHold, AnalysisOfferRequest, AnalysisStatus,
-    AnalyzeOnceRequest,
+    ANALYSIS_FULL_VERSION, ANALYSIS_MAX_CALLS, AnalysisDayLimit, AnalysisHold,
+    AnalysisOfferRequest, AnalysisStatus, AnalyzeOnceRequest,
 };
 use tilo_actions::remote::{ActionCallError, ExecutionLease, InvokeRequest};
 use tilo_lock::MutexRecover as _;
@@ -26,7 +26,7 @@ pub struct AnalysisScope {
     pub route: String,
     pub model: String,
     pub destination: String,
-    pub day_limit_micros: u64,
+    pub day_limit_micros: AnalysisDayLimit,
 }
 
 /// Clones share the original lease and claim. Only the durable transition consumes it.
