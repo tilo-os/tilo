@@ -2922,6 +2922,15 @@ impl Driver {
         if let Some(found) = found {
             return Ok(found.id.clone());
         }
+        let own = self
+            .app
+            .inspect_node(node, |widget| {
+                widget
+                    .accessibility()
+                    .and_then(|access| access.action_target)
+            })
+            .ok()
+            .flatten();
         if let Some(target) = semantic_target {
             // A widget may name its own node with a target; a row's element may be published by
             // the list around it.
@@ -2930,21 +2939,18 @@ impl Driver {
                 .find(|candidate| {
                     candidate.widget_taffy_id == Some(raw)
                         && candidate.semantic_target.is_none()
-                        && self
-                            .app
-                            .inspect_node(node, |widget| {
-                                widget
-                                    .accessibility()
-                                    .and_then(|access| access.action_target)
-                            })
-                            .ok()
-                            .flatten()
-                            .as_deref()
-                            == Some(target)
+                        && own.as_deref() == Some(target)
                 })
                 .map(|candidate| candidate.id.clone())
                 .or_else(|| by_target(target))
                 .ok_or_else(|| format!("widget {name:?} has no semantic target {target:?}"));
+        }
+        // A field and its submit button share a layout node. With no explicit target,
+        // prefer the widget's own action over a child's, independent of tree order.
+        if let Some(field) = tree.iter().find(|candidate| {
+            candidate.widget_taffy_id == Some(raw) && candidate.semantic_target == own
+        }) {
+            return Ok(field.id.clone());
         }
         tree.iter()
             .find(|candidate| candidate.widget_taffy_id == Some(raw))

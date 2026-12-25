@@ -728,8 +728,7 @@ fn select_all_on_a_russian_source_selects_the_field() {
     );
 }
 
-#[test]
-fn a_focus_asked_of_the_field_takes_the_keyboard_it_types_into() {
+fn submitting_field() -> (Driver, Rc<std::cell::RefCell<Vec<String>>>) {
     let submitted = Rc::new(std::cell::RefCell::new(Vec::new()));
     let sink = Rc::clone(&submitted);
     let field = TextInput::local()
@@ -744,6 +743,27 @@ fn a_focus_asked_of_the_field_takes_the_keyboard_it_types_into() {
         tilo_ui_base::permissions::MemberId::person("fixture-user"),
     );
     driver.relayout();
+    (driver, submitted)
+}
+
+#[test]
+fn a_field_and_its_submit_button_take_their_own_actions() {
+    use tilo_ui_base::{a11y::Action, accesskit_bridge::SUBMIT_TARGET};
+
+    let (mut driver, submitted) = submitting_field();
+    driver
+        .perform_named("field", &Action::SetValue("hello".into()))
+        .unwrap();
+    assert!(submitted.borrow().is_empty());
+    driver
+        .perform_semantic_named("field", Some(SUBMIT_TARGET), &Action::Activate)
+        .unwrap();
+    assert_eq!(*submitted.borrow(), ["hello"]);
+}
+
+#[test]
+fn a_focus_asked_of_the_field_takes_the_keyboard_it_types_into() {
+    let (mut driver, submitted) = submitting_field();
     driver
         .perform_named("field", &tilo_ui_base::a11y::Action::Focus)
         .expect("the field takes a focus asked of it");
