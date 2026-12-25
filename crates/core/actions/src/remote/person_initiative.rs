@@ -83,6 +83,14 @@ pub const SNAPSHOT_ROUTE_CHANGED: &str = "Review the model and destination again
 /// their evidence for a retry or send it again after reconnecting.
 #[must_use]
 pub fn is_snapshot(target: &RemoteActionTarget) -> bool {
+    use super::person_device_context as context;
+
+    if target.provider == context::PROVIDER && target.address.resource == context::RESOURCE {
+        return matches!(
+            target.address.action.as_str(),
+            context::ANALYSIS_OFFER | context::ANALYZE_ONCE
+        );
+    }
     target.provider == PROVIDER
         && target.address.resource == PROPOSALS
         && matches!(
