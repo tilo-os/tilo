@@ -133,6 +133,13 @@ fn only_enabled_profile_evidence_reaches_the_audit_and_critique() {
         });
     }
     let prepared = Prepared::new(&raw, observed()).unwrap();
+    let (_, master) = prepared
+        .shards
+        .people_input
+        .split_once("## Verified Knowledge Graph Entity Master")
+        .unwrap();
+    assert!(master.contains("**Arden Kite**"));
+    assert!(!master.contains(OMIT));
     let audit = DeterministicAudit::analyze(&prepared.evidence);
     let mut draft = DistillOutput::default();
     audit.audit_distill_output(&mut draft);

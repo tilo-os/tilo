@@ -41,7 +41,7 @@ impl<'a> ProfileGraph<'a> {
         }
     }
 
-    pub(in crate::agents::device_context) fn input(&self, evidence: &str) -> String {
+    pub(in crate::agents::device_context) fn baseline(&self, evidence: &str) -> String {
         let snapshot = self.snapshot.get_or_init(|| {
             // The audit knows which IDs exist. An ID must also have survived
             // selection and the raw evidence limit on this specific request.
@@ -57,7 +57,11 @@ impl<'a> ProfileGraph<'a> {
                 graph,
             }
         });
-        let master = snapshot.graph.baseline();
+        snapshot.graph.baseline()
+    }
+
+    pub(in crate::agents::device_context) fn input(&self, evidence: &str) -> String {
+        let master = self.baseline(evidence);
         truncate_utf8(
             &format!("{evidence}{master}{}", format_stage2_sort_block(self.sort)),
             MAX_DISTILL_INPUT_BYTES + 160 * 1024,

@@ -5,7 +5,10 @@ use tilo_actions::remote::person_device_context::{
     CompanyBlueprintRecord, DeviceContextSections, Stage2SortSummaryRecord, truncate_utf8,
 };
 
-use super::{DistillOutput, build_project_analysis_input, build_section_slices};
+use super::{
+    DistillOutput, build_project_analysis_input, build_section_slices,
+    truth_audit::{DeterministicAudit, synthesis::ProfileGraph},
+};
 
 pub(super) const STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT: &str = "\
 You are Stage 2A (People & Entities Classifier) of a 5-stage personal & company intelligence pipeline.
@@ -310,6 +313,8 @@ pub(super) fn build_stage2_shard_inputs(
     decision_triage: &str,
     ai_chats_block: &str,
     live_mcp: &str,
+    audit: &DeterministicAudit,
+    observed: i64,
 ) -> Stage2ShardInputs {
     const SHARD_CAP: usize = 450 * 1024;
     let slices = build_section_slices(device_name, sections);
@@ -328,17 +333,27 @@ pub(super) fn build_stage2_shard_inputs(
         truncate_utf8(&combined, SHARD_CAP)
     };
 
+    // The profiler appends the deterministic master after capping the people
+    // shard. Its citations must be visible in this shard, before any sort or
+    // model guesses exist. Saved reviews price this same assembled input.
+    let mut people_input = join(&[
+        &slices.header,
+        &slices.profile,
+        company_signals,
+        &slices.contacts,
+        &slices.mail,
+        &slices.messages,
+        &slices.calendar,
+        live_mcp,
+    ]);
+    let empty = Stage2SortSummaryRecord {
+        updated_at_ms: observed,
+        ..Default::default()
+    };
+    let master = ProfileGraph::new(sections, &empty, audit).baseline(&people_input);
+    people_input.push_str(&master);
     Stage2ShardInputs {
-        people_input: join(&[
-            &slices.header,
-            &slices.profile,
-            company_signals,
-            &slices.contacts,
-            &slices.mail,
-            &slices.messages,
-            &slices.calendar,
-            live_mcp,
-        ]),
+        people_input,
         projects_input: join(&[
             &slices.header,
             &slices.profile,

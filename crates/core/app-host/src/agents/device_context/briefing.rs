@@ -32,6 +32,8 @@ Give a personal lifeSummary with the most important findings first. Cite each bu
 
 struct Prepared {
     evidence: DeviceContextSections,
+    audit: DeterministicAudit,
+    observed: i64,
     shards: prompts::Stage2ShardInputs,
     base: String,
 }
@@ -47,9 +49,13 @@ impl Prepared {
         let mut base = super::build_distill_input(&name, &evidence);
         let counts = evidence::coverage(sections);
         base.push_str(&counts);
-        let shards = prompts::build_stage2_shard_inputs(&name, &evidence, &counts, "", "");
+        let audit = DeterministicAudit::analyze(&evidence);
+        let shards =
+            prompts::build_stage2_shard_inputs(&name, &evidence, &counts, "", "", &audit, observed);
         Ok(Self {
             evidence,
+            audit,
+            observed,
             shards,
             base,
         })
@@ -65,9 +71,11 @@ impl Prepared {
         let critical = format!("{}{instructions}", prompts::CRITICAL_REVIEW_SYSTEM_PROMPT);
         // Price every known input, including the deterministic entity master,
         // before any claim. Generated additions are priced again on dispatch.
-        let audit = DeterministicAudit::analyze(&self.evidence);
-        let sort = Stage2SortSummaryRecord::default();
-        let graph = ProfileGraph::new(&self.evidence, &sort, &audit);
+        let sort = Stage2SortSummaryRecord {
+            updated_at_ms: self.observed,
+            ..Default::default()
+        };
+        let graph = ProfileGraph::new(&self.evidence, &sort, &self.audit);
         let graph_bytes = graph.input(&self.base).len();
         let plan_bytes = graph_bytes.saturating_add(
             prompts::format_stage3_company_block(&CompanyBlueprintRecord::default()).len(),
@@ -247,10 +255,11 @@ pub(in crate::agents) async fn execute_analysis(
 ) -> Result<(), AnalysisHold> {
     let Prepared {
         evidence,
+        mut audit,
         shards,
         base,
+        ..
     } = Prepared::new(&input.sections, input.observed_at_ms)?;
-    let mut audit = DeterministicAudit::analyze(&evidence);
     let review = Review {
         workspaces,
         input,

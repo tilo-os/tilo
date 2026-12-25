@@ -1,5 +1,6 @@
 //! A paired device goes through the ordinary upload attempt. Only the provider
 //! replies are scripted, including mistakes made despite the source labels.
+mod scope;
 mod synthesis;
 
 use super::*;
