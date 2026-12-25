@@ -265,6 +265,10 @@ public protocol AssistantSource: Sendable {
     func macContext() -> AsyncStream<MacContextState>; func refreshMacContextPermissions() async; func refreshMacContextStatus() async
     func requestMacContextPermission(_ kind: MacContextPermissionKind) async; func openMacContextSettings(_ kind: MacContextPermissionKind) async
     func setMacContextSource(_ source: MacContextSource, enabled: Bool) async throws; func scanMacContextNow() async throws
+    #if os(macOS)
+    @MainActor func approveMacLearning(_ review: MacLearningReview) async
+    @MainActor func cancelMacLearning(_ review: MacLearningReview)
+    #endif
     func retryMacReview(_ attempt: MacReviewRetry) async throws
     func clearMacContext(source: MacContextSource?) async throws; func completeMacContextOnboarding() async; func autoConnectMacServices() async throws
     func authorizeMacMCP(_ id: String) async throws; func connectMacMCPWithToken(_ id: String, token: Secret) async throws
@@ -595,6 +599,10 @@ extension AssistantSource {
     public func refreshMacContextPermissions() async {}; public func requestMacContextPermission(_ kind: MacContextPermissionKind) async {}
     public func openMacContextSettings(_ kind: MacContextPermissionKind) async {}; public func setMacContextSource(_ source: MacContextSource, enabled: Bool) async throws {}
     public func scanMacContextNow() async throws {}; public func clearMacContext(source: MacContextSource?) async throws {}; public func completeMacContextOnboarding() async {}
+    #if os(macOS)
+    @MainActor public func approveMacLearning(_ review: MacLearningReview) async {}
+    @MainActor public func cancelMacLearning(_ review: MacLearningReview) {}
+    #endif
     public func retryMacReview(_ attempt: MacReviewRetry) async throws { throw SourceProblem.unreachable }
 }
 

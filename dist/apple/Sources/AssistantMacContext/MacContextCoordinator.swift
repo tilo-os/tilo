@@ -116,6 +116,38 @@ struct MacContextScope: Equatable {
         await update(latest)
     }
 
+    @MainActor
+    func learning(using engine: TiloEngine, approval: FullAnalysisReview? = nil) async throws -> FullAnalysisResult {
+        guard matches(engine.state) else { throw CancellationError() }
+        if let approval { return try await engine.learnOnce(approval, person: person, workspace: workspace) }
+        return try await engine.fullAnalysisOffer(person: person, workspace: workspace)
+    }
+
+    // Only watermarks and the receipt count survive a lost reply. No offer or consent can
+    // be reconstructed after a relaunch.
+    func attempt(in defaults: UserDefaults) -> [String: String]? {
+        defaults.dictionary(forKey: preference + ".learning") as? [String: String]
+    }
+
+    func rememberAttempt(_ revisions: [String: String], in defaults: UserDefaults) {
+        defaults.set(revisions, forKey: preference + ".learning")
+    }
+
+    func recordReceipt(_ count: Int, in defaults: UserDefaults) {
+        defaults.set(count, forKey: preference + ".learningFacts")
+    }
+
+    func matchesReceipt(_ count: Int, in defaults: UserDefaults) -> Bool {
+        let recorded = defaults.integer(forKey: preference + ".learningFacts")
+        return recorded == 0 || count == recorded
+    }
+
+    func confirmLearning(in defaults: UserDefaults) {
+        defaults.removeObject(forKey: preference + ".learningFacts")
+        defaults.set(true, forKey: preference + ".oneOff")
+        defaults.removeObject(forKey: preference + ".learning")
+    }
+
     func selected(in defaults: UserDefaults) -> Set<MacContextSource> {
         let names = defaults.stringArray(forKey: preference + ".selected") ?? defaults.stringArray(forKey: "TiloMacContextEnabledSources")
         return names.map { Set($0.compactMap(MacContextSource.init(rawValue:))) } ?? Set(MacContextSource.allCases)
@@ -150,6 +182,7 @@ struct MacContextScope: Equatable {
     func recordLocalScan(_ sources: Set<MacContextSource>, response: DeviceContextStatusDTO, in defaults: UserDefaults) -> Bool {
         guard acknowledge(response, in: defaults),
               let own = response.devices.first(where: { $0.deviceId == deviceID }) else { return false }
+        defaults.removeObject(forKey: preference + ".oneOff")
         allowBackground(sources.filter { own.enabledSources.contains($0.rawValue) }, in: defaults)
         return true
     }
@@ -163,7 +196,8 @@ struct MacContextScope: Equatable {
     }
 
     func allowsBackground(_ sources: Set<MacContextSource>, in defaults: UserDefaults) -> Bool {
-        guard baseHash(in: defaults) != nil, !sources.isEmpty,
+        guard !defaults.bool(forKey: preference + ".oneOff"), attempt(in: defaults) == nil,
+              baseHash(in: defaults) != nil, !sources.isEmpty,
               let allowed = defaults.stringArray(forKey: preference + ".scanned") else { return false }
         return sources.allSatisfy { allowed.contains($0.rawValue) }
     }
@@ -192,6 +226,7 @@ public final class MacContextCoordinator {
     private var localStarted = false
     private var backgroundAllowed = false
     private var allowStartupScan = false
+    private var learningOffer: MacLearningOffer?
     private var readingStatus = false
     private var continuing = false
     private var introHeld = false
@@ -371,6 +406,7 @@ public final class MacContextCoordinator {
     }
 
     public func suspend() {
+        discardLearning()
         session = nil; retryingReview = nil; readingStatus = false; continuing = false; introHeld = false
         briefingRevisions = nil
         releaseUnconfirmed = false
@@ -1120,7 +1156,130 @@ public final class MacContextCoordinator {
 
     // MARK: Remote status, polling & live observers
 
+    private func discardLearning() {
+        learningOffer = nil
+        engine.discardFullAnalysis()
+        state.learning = .idle
+    }
+
+    public func cancelLearning(_ review: MacLearningReview) {
+        guard learningOffer?.displayed == review else { return }
+        discardLearning()
+        publish { $0.learning = .idle }
+    }
+
+    /// The caller has verified the primary and read ordinary signed status.
+    /// No legacy retry ID, model selection or local permission can stand in for
+    /// the host's explicit full-version offer.
+    private func readLearning(in scope: MacContextScope, status: DeviceContextStatusDTO, revision: Int) async -> Bool {
+        guard !state.hasCompletedOnboardingStep, !releaseUnconfirmed else { return false }
+        let attempted = scope.attempt(in: defaults)
+        guard attempted != nil || MacLearningOffer.pending(status) != nil else { return false }
+        if let offer = learningOffer, offer.matches(status), Date.now < offer.displayed.expires { return true }
+        if learningOffer != nil { discardLearning() }
+        let result = try? await scope.learning(using: engine)
+        guard current == scope, statusRevision == revision else { return true }
+        guard await verifyPrimary(), current == scope, statusRevision == revision else {
+            if current == scope, statusRevision == revision { unavailable() }
+            return true
+        }
+        if let attempted {
+            acceptLearning(result, status: status, expected: attempted, in: scope)
+            return true
+        }
+        // A pre-feature host can only provide the ordinary check or retry.
+        guard let result else { return false }
+        applyRemoteStatus(status)
+        switch result {
+        case .offered(let value):
+            guard let offer = MacLearningOffer(value, status: status) else { engine.discardFullAnalysis(); return true }
+            learningOffer = offer
+            publish { $0.learning = .offered(offer.displayed) }
+        case .consumed: publish { $0.learning = .consumed }
+        case .held: publish { $0.learning = .held }
+        case .learned: publish { $0.learning = .uncertain }
+        }
+        return true
+    }
+
+    public func approveLearning(_ displayed: MacLearningReview) async {
+        guard let scope = current, !readingStatus, !continuing, !state.isScanning, retryingReview == nil,
+              !state.hasCompletedOnboardingStep, !releaseUnconfirmed, scope.attempt(in: defaults) == nil,
+              let offer = learningOffer, offer.displayed == displayed, state.learning == .offered(displayed) else { return }
+        readingStatus = true
+        defer { if session == scope { readingStatus = false } }
+        let revision = statusRevision
+        guard let latest = try? await scope.status(using: engine), current == scope, statusRevision == revision,
+              await verifyPrimary(), current == scope, statusRevision == revision else {
+            if current == scope, statusRevision == revision { unavailable() }
+            return
+        }
+        // Back, Cancel and a new session all invalidate this particular press.
+        guard learningOffer?.displayed == displayed else { return }
+        guard offer.matches(latest), Date.now < displayed.expires else {
+            unavailable()
+            return
+        }
+        learningOffer = nil
+        scope.rememberAttempt(offer.revisions, in: defaults)
+        publish { $0.learning = .submitting }
+        // The user can leave while WebKit is waiting. A cancelled waiter
+        // must not strand the panel in its submitting state.
+        defer {
+            if session == scope, state.learning == .submitting {
+                unavailable()
+                publish { $0.learning = .uncertain }
+            }
+        }
+        let reply = try? await scope.learning(using: engine, approval: offer.value)
+        guard current == scope, statusRevision == revision else { return }
+        if case .learned(let count) = reply { scope.recordReceipt(count, in: defaults) }
+        // An invocation receipt alone is not evidence that the facts survived.
+        // On interruption the same read path is available on Check and restart.
+        let durable = try? await scope.learning(using: engine)
+        guard current == scope, statusRevision == revision else { return }
+        guard let status = try? await scope.status(using: engine), current == scope, statusRevision == revision,
+              await verifyPrimary(), current == scope, statusRevision == revision else {
+            if current == scope, statusRevision == revision { unavailable() }
+            return
+        }
+        let confirmed = reply == nil || reply == durable ? durable : nil
+        acceptLearning(confirmed, status: status, expected: offer.revisions, in: scope)
+    }
+
+    private func acceptLearning(_ result: FullAnalysisResult?, status: DeviceContextStatusDTO,
+                                expected: [String: String], in scope: MacContextScope) {
+        let check = MacContextScope.check(status)
+        guard check != .unavailable, MacContextScope.revisions(status) == expected else {
+            unavailable()
+            return
+        }
+        if case .learned(let count) = result, scope.matchesReceipt(count, in: defaults) {
+            if status.briefingReady, !status.distillationPending, check == nil || check == .held,
+               status.distillationStage != "failed" {
+                scope.confirmLearning(in: defaults)
+                applyRemoteStatus(status)
+                return
+            }
+            if check == nil, status.distillationStage == "briefing", !status.briefingReady {
+                applyRemoteStatus(status)
+                return
+            }
+        }
+        // A consumed invocation can have an unknown outcome. Keep checking
+        // passive status only, even when a host offers another approval.
+        unavailable()
+        publish {
+            switch result {
+            case .held: $0.learning = .held
+            case .consumed: $0.learning = .consumed
+            default: $0.learning = .uncertain
+            }
+        }
+    }
+
     private func unavailable() {
+        discardLearning()
         briefingRevisions = nil
         stopLocalWork()
         introHeld = false
@@ -1151,6 +1310,7 @@ public final class MacContextCoordinator {
             return
         }
         guard current == scope, statusRevision == revision else { return }
+        if await readLearning(in: scope, status: status, revision: revision) { return }
         let starting = state.contextCheck == .checking
         applyRemoteStatus(status, confirmed: confirmed)
         if state.allowsLocalContext, !localStarted {
@@ -1198,6 +1358,8 @@ public final class MacContextCoordinator {
 
     private func applyRemoteStatus(_ status: DeviceContextStatusDTO, confirmed: [String: String]? = nil) {
         statusRevision += 1
+        if learningOffer != nil { discardLearning() }
+        state.learning = .idle
         // A later poll cannot substitute for our receipt. A still-held
         // briefing remains available for another explicit Continue.
         if releaseUnconfirmed, !status.introHeld {

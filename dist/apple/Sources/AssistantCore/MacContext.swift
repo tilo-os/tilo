@@ -132,6 +132,9 @@ public struct MacContextState: Equatable, Sendable {
     public var isSupported, hasCompletedOnboardingStep, isScanning, distillationPending, briefingReady, isAutoConnecting: Bool
     public var enabledSources: Set<MacContextSource>; public var permissions: MacContextPermissions
     public var distillationStage, distillationDetail, lastError: String?; public var lastSyncedAt, lastDistilledAt: Date?
+    #if os(macOS)
+    package var learning = MacLearning.idle
+    #endif
     package var reviewRetry: MacReviewRetry?
     package enum ContextCheck: Sendable { case checking, unavailable, held, unfinished }
     package var contextCheck: ContextCheck?
