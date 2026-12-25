@@ -247,11 +247,10 @@ impl PersonServices {
         let lease = call.caller.execution_lease();
         let active = || {
             lease.as_ref().is_none_or(ExecutionLease::is_live)
-                && self.copy_now(id).is_some_and(|copy| {
-                    copy.peer.verified_device(signer).as_ref() == Some(certificate)
-                        && !copy.peer.governance().signer_revoked(certificate)
-                        && copy.peer.permissions(*signer, tilo_clock::wall()).is_ok()
-                })
+                && self
+                    .check_analysis_signer(&person, &workspace, signer)
+                    .as_ref()
+                    == Ok(certificate)
         };
         if proof != *certificate
             || request.on_behalf_of.is_some()

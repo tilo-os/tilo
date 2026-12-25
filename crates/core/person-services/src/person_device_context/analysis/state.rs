@@ -223,12 +223,12 @@ fn check_expiry(expires: i64, now: i64) -> Result<(), AnalysisHold> {
 impl PersonServices {
     // One live workspace snapshot for both certificate and effective access.
     // An authenticated connection and the offer's old signer are insufficient.
-    fn check_analysis_signer(
+    pub(super) fn check_analysis_signer(
         &self,
         person: &[u8; 32],
         workspace: &str,
         signer: &[u8; 32],
-    ) -> Result<(), AnalysisHold> {
+    ) -> Result<tilo_user_identity::DeviceCert, AnalysisHold> {
         use AnalysisHold::Changed;
         let id = collab_types::WorkspaceId::parse(workspace).ok_or(Changed)?;
         let copy = self.copy_now(id).ok_or(Changed)?;
@@ -250,7 +250,7 @@ impl PersonServices {
         if access.person_id() != Some(owner.as_str()) || access.policy.is_blocked(&owner) {
             return Err(Changed);
         }
-        Ok(())
+        Ok(cert)
     }
 
     fn check_analysis_input(&self, input: &AnalysisInput) -> Result<(), AnalysisHold> {
