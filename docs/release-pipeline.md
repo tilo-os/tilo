@@ -332,6 +332,14 @@ checks the embedded device tree against the ARM64 kernel build and exports
 the compressed disk with its checksums. [Booting the matching board](../os/hardware/README.md#development-sd-images)
 is still necessary to check display, input and networking.
 
+For Raspberry Pi changes, start with `t test os-raspberry-pi-boot`. It
+writes the pinned firmware and a test kernel image to FAT32, reads them
+back and tries a mismatched image. It runs on x86-64 without compiling
+the desktop. For a Pi 500, follow with `t test os-board-sd-raspberry-pi-500`.
+The ARM64 builder adapts the kernel’s Pi 5 D0 device tree for the Pi 500.
+The x86-64 verifier repeats that step from the original kernel layer and
+compares the result with the tree embedded in the installed kernel image.
+
 The [development board list](../os/hardware/development.toml) selects the
 USB or SD export for each model. Adding a development board leaves the
 shared compiler and image layer recipes unchanged. The Lenovo 83ED and Orange Pi 3B v2.1

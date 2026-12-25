@@ -1,0 +1,24 @@
+// Minimal kernel input for the Pi 500 development disk test.
+/dts-v1/;
+/ {
+	compatible = "raspberrypi,5-model-b", "brcm,bcm2712";
+	gpio-keys {
+		power-button { debounce-interval = <20>; };
+	};
+	soc@107c000000 {
+		pinctrl@7d504100 { compatible = "brcm,bcm2712d0-pinctrl"; };
+		gpio@7d508500 {};
+		gpio@7d517c00 {};
+	};
+	axi {
+		pcie@1000120000 {
+			pci@0,0 {
+				dev@0,0 {
+					pci-ep-bus@1 {
+						pinctrl@400d0000 {};
+					};
+				};
+			};
+		};
+	};
+};

@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import arm64_esp
@@ -36,6 +37,21 @@ def kernel_tree(layer, name):
     if tree is None:
         raise ValueError(f"kernel layer lacks {name}")
     return tree
+
+
+def expected_tree(kernel, version, board, tree):
+    prefix = f"usr/lib/modules/{version}/dtb/"
+    if board != "raspberry-pi-500":
+        return kernel_tree(kernel, prefix + tree)
+    # The shared layer predates board assembly. Rebuild independently from
+    # its D0 tree, never from a tree supplied by the disk under inspection.
+    source = hardware_profile.load_definition("raspberry-pi-5-d0")["devicetree"]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp) / "d0.dtb"
+        out = Path(tmp) / "500.dtb"
+        base.write_bytes(kernel_tree(kernel, prefix + source))
+        subprocess.run(["bash", Path(__file__).with_name("pi-500-tree.sh"), base, out], check=True)
+        return out.read_bytes()
 
 
 def verify_uki(board, stage, image, kernel, *, medium):
@@ -70,7 +86,7 @@ def verify_uki(board, stage, image, kernel, *, medium):
             raise ValueError("installed kernel differs from the Apple 16 KiB build")
         print(f"{board}: ARM64 loader, kernel {version}, firmware device tree")
         return
-    expected = kernel_tree(kernel, f"usr/lib/modules/{version}/dtb/{tree}")
+    expected = expected_tree(kernel, version, board, tree)
     if sections.get(".dtb") != expected:
         raise ValueError(f"installed UKI does not contain the kernel's {tree} for {board}")
     print(f"{board}: ARM64 loader, kernel {version}, {tree} sha256:{hashlib.sha256(expected).hexdigest()}")

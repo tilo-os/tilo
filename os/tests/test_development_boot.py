@@ -21,7 +21,7 @@ def synthetic_uki(architecture='x86_64', cmdline=None, *, extra_sections=(), ker
                 (b'.cmdline', cmdline or f'quiet tilo.generation=7 composefs={SEAL}'.encode() + b'\0')]
     payloads.extend(extra_sections)
     headers = ((328 + 40 * len(payloads) + 511) // 512) * 512
-    data = bytearray(headers + 512 * len(payloads))
+    data = bytearray(headers)
     data[:2] = b'MZ'
     struct.pack_into('<I', data, 0x3c, 64)
     data[64:68] = b'PE\0\0'
@@ -30,16 +30,18 @@ def synthetic_uki(architecture='x86_64', cmdline=None, *, extra_sections=(), ker
     struct.pack_into('<H', data, optional, 0x20b)
     struct.pack_into('<Q', data, optional + 24, 0x100000)
     struct.pack_into('<II', data, optional + 32, 4096, 512)
-    struct.pack_into('<II', data, optional + 56, 4096 * (len(payloads) + 1), headers)
+    address = 4096
     struct.pack_into('<H', data, optional + 68, 10)
     struct.pack_into('<I', data, optional + 108, 16)
     for index, (name, value) in enumerate(payloads):
-        assert len(value) <= 512
-        header, raw = 328 + index * 40, headers + index * 512
+        header, raw = 328 + index * 40, len(data)
+        size = ((len(value) + 511) // 512) * 512
         data[header:header + 8] = name.ljust(8, b'\0')
-        struct.pack_into('<IIII', data, header + 8, len(value), 4096 * (index + 1), 512, raw)
+        struct.pack_into('<IIII', data, header + 8, len(value), address, size, raw)
         struct.pack_into('<I', data, header + 36, 0x40000040)
-        data[raw:raw + len(value)] = value
+        data.extend(value.ljust(size, b'\0'))
+        address += ((size + 4095) // 4096) * 4096
+    struct.pack_into('<II', data, optional + 56, address, headers)
     return bytes(data)
 
 
