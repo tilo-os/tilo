@@ -30,7 +30,8 @@ use tilo_lock::MutexRecover as _;
 use tilo_resource::{AppNamed, Id, NonBlank, Replica};
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_agent::learned::{
-    AUTHORITY_DECISION_MODEL, AUTHORITY_LARGE_MODEL, AUTHORITY_PERSON, Fact, Learned, learned,
+    AUTHORITY_DECISION_MODEL, AUTHORITY_LARGE_MODEL, AUTHORITY_PERSON, Fact, Learned, Observation,
+    learned,
 };
 pub use tilo_workspace_agent::learned::{DateWindow, IsoDate};
 
@@ -417,6 +418,7 @@ impl crate::PersonServices {
             text: said(&update.text)?,
             source: said(&update.source)?,
         };
+        let owner = hex::encode(person);
         let (clean_text, auth_label) = (
             update.text.trim().to_owned(),
             authority_label(update.authority),
@@ -429,7 +431,7 @@ impl crate::PersonServices {
             let id = after
                 .facts
                 .iter()
-                .find(|(_, f)| f.text.eq_ignore_ascii_case(&clean_text))
+                .find(|(_, f)| f.is_about(&owner) && f.text.eq_ignore_ascii_case(&clean_text))
                 .map(|(id, _)| id.clone())
                 .ok_or_else(|| "the learned fact was not kept".to_owned())?;
             write_fact_meta(
@@ -444,6 +446,75 @@ impl crate::PersonServices {
             )?;
             Ok(id)
         })
+    }
+
+    /// Keep a value from a dated source. Check the current writer and evidence
+    /// under the same lock as the correction. A person may have edited the fact
+    /// while the assistant was reviewing the upload.
+    pub fn keep_observed_fact(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        agent: &str,
+        (text, source): (&str, &str),
+        observation: &Observation,
+    ) -> Result<bool, String> {
+        let owner = hex::encode(person);
+        self.change_learned_with_authority(
+            person,
+            workspace,
+            Some(agent),
+            FactAuthority::LargeModel,
+            |resource| {
+                let before = state(resource)?;
+                let own = || before.facts.iter().filter(|(_, f)| f.is_about(&owner));
+                let prior = own().find(|(_, f)| {
+                    f.observation
+                        .as_ref()
+                        .is_some_and(|o| o.key == observation.key)
+                });
+                let id = if let Some((id, fact)) = prior {
+                    if fact.by.as_deref() != Some(agent)
+                        || fact.is_confirmed()
+                        || fact.starts_on.is_some()
+                        || fact.ends_on.is_some()
+                        || fact
+                            .observation
+                            .as_ref()
+                            .is_none_or(|o| o.observed_ms >= observation.observed_ms)
+                    {
+                        return Ok(false);
+                    }
+                    applied(resource.apply(Learned::CORRECT.with(learned::Correct {
+                        fact: id.clone(),
+                        text: said(text)?,
+                        source: Some(source.to_owned()),
+                    })))?;
+                    id.clone()
+                } else {
+                    // LEARN renews identical text. It must not take over a
+                    // personal correction, a dated fact or another source.
+                    if own().any(|(_, f)| f.text.eq_ignore_ascii_case(text)) {
+                        return Ok(false);
+                    }
+                    applied(resource.apply(Learned::LEARN.with(learned::Learn {
+                        text: said(text)?,
+                        source: said(source)?,
+                    })))?;
+                    state(resource)?
+                        .facts
+                        .iter()
+                        .find(|(id, _)| before.facts.get(id).is_none())
+                        .map(|(id, _)| id.clone())
+                        .ok_or_else(|| "the learned fact was not kept".to_owned())?
+                };
+                let doc = resource.doc_mut();
+                let item = fact_item(doc, &id)?;
+                tilo_resource::write_key(doc, &item, "observation", &Some(observation.clone()))
+                    .map_err(|error| error.to_string())?;
+                Ok(true)
+            },
+        )
     }
 
     /// Correct a learned fact while respecting provenance authority and date-window validity.
@@ -773,11 +844,7 @@ struct FactMetaPatch {
     by: Option<Option<String>>,
 }
 
-fn write_fact_meta(
-    doc: &mut automerge::AutoCommit,
-    id: &Id,
-    patch: &FactMetaPatch,
-) -> Result<(), String> {
+fn fact_item(doc: &automerge::AutoCommit, id: &Id) -> Result<automerge::ObjId, String> {
     let Some((AmValue::Object(ObjType::Map), facts_obj)) =
         doc.get(ROOT, "facts").map_err(|e| e.to_string())?
     else {
@@ -786,6 +853,15 @@ fn write_fact_meta(
     let Some(Some(item_obj)) = tilo_resource::stored_item(doc, &facts_obj, id.as_str()) else {
         return Err(format!("there is no fact {id}"));
     };
+    Ok(item_obj)
+}
+
+fn write_fact_meta(
+    doc: &mut automerge::AutoCommit,
+    id: &Id,
+    patch: &FactMetaPatch,
+) -> Result<(), String> {
+    let item_obj = fact_item(doc, id)?;
     for (k, v) in [
         ("starts_on", &patch.starts_on),
         ("ends_on", &patch.ends_on),

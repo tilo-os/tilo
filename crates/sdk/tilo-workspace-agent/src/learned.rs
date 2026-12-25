@@ -44,6 +44,15 @@ pub const AUTHORITY_DECISION_MODEL: &str = "decision_model";
 pub const AUTHORITY_LARGE_MODEL: &str = "large_model";
 pub const AUTHORITY_PERSON: &str = "person";
 
+/// A single value observed in a source that can be edited. The host identifies
+/// the source and property across scans and dates the evidence independently
+/// of when the model happened to read it.
+#[derive(Model, Default, Clone, Debug, PartialEq, Eq)]
+pub struct Observation {
+    pub key: String,
+    pub observed_ms: i64,
+}
+
 /// One thing learned about the person.
 #[derive(Model, Default, Clone, Debug, PartialEq, Eq)]
 pub struct Fact {
@@ -67,6 +76,9 @@ pub struct Fact {
     pub ends_on: Option<String>,
     /// Authority label of whoever wrote or confirmed the fact (`person`, `large_model`, `decision_model`).
     pub authority: Option<String>,
+    /// The last verified observation of this property. Keep its identity
+    /// through personal corrections so another scan cannot add a competing row.
+    pub observation: Option<Observation>,
 }
 
 impl Fact {
@@ -505,6 +517,7 @@ mod tests {
                 starts_on: None,
                 ends_on: None,
                 authority: None,
+                observation: None,
             }
         );
         // Said again, it is the fact it was, with its newer source and time.

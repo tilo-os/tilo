@@ -118,6 +118,100 @@ macro_rules! stage {
 /// Where the agent's fact came from, as a hosted turn closes it.
 const KEPT_IN: &str = "They said so (chat.workspace/messages/m1)";
 
+#[tokio::test]
+async fn only_newer_observations_can_correct_the_same_members_current_fact() {
+    use crate::person_learned::{FactAuthority, FactCorrection, FactUpdate};
+    use tilo_workspace_agent::learned::Observation;
+
+    stage!(_dir, served, services, here, provider, ada, bo);
+    let there = services.create("There").await.unwrap().workspace;
+    let keep = |person: &DeviceCert, workspace: &str, key: &str, observed_ms, text: &str| {
+        services
+            .keep_observed_fact(
+                &person.user_public_key,
+                workspace,
+                SCOUT,
+                (text, "[src:note-001]"),
+                &Observation {
+                    key: key.into(),
+                    observed_ms,
+                },
+            )
+            .unwrap()
+    };
+    for (who, workspace) in [(&ada, &here), (&bo, &here), (&ada, &there)] {
+        assert!(keep(who, workspace, "studio", 10, "Studio: West."));
+    }
+    let original = provider.list(&ada).await.facts[0].id.clone();
+    // The new value was also true once before. Keep that interval separate.
+    let past = services
+        .keep_dated_fact(
+            &ada.user_public_key,
+            &here,
+            Some(SCOUT),
+            &FactUpdate {
+                text: "Studio: East.".into(),
+                source: "Earlier lease".into(),
+                starts_on: None,
+                ends_on: Some("2024-12-31".into()),
+                authority: FactAuthority::LargeModel,
+            },
+        )
+        .unwrap();
+    assert!(keep(&ada, &here, "archive", 10, "Archive: Blue."));
+    assert!(keep(&ada, &here, "studio", 30, "Studio: East."));
+    assert!(!keep(&ada, &here, "studio", 20, "Studio: North."));
+    assert!(!keep(&ada, &here, "studio", 30, "Studio: South."));
+    let current = provider.list(&ada).await;
+    assert_eq!(current.facts.len(), 3);
+    let learned = services.learned_about(&here).unwrap();
+    assert_eq!(
+        learned.facts.get(&past).unwrap().ends_on.as_deref(),
+        Some("2024-12-31")
+    );
+    assert!(
+        current
+            .facts
+            .iter()
+            .any(|f| f.id == original && f.text == "Studio: East.")
+    );
+    assert_eq!(provider.list(&bo).await.facts[0].text, "Studio: West.");
+    let other = services.learned_about(&there).unwrap();
+    assert_eq!(other.facts.iter().next().unwrap().1.text, "Studio: West.");
+
+    let archive = current
+        .facts
+        .iter()
+        .find(|f| f.text == "Archive: Blue.")
+        .unwrap();
+    services
+        .correct_dated_fact(
+            &ada.user_public_key,
+            &here,
+            Some(SCOUT),
+            &archive.id,
+            FactCorrection {
+                text: archive.text.clone(),
+                source: None,
+                starts_on: Some(Some("2025-01-01".into())),
+                ends_on: Some(Some("2025-12-31".into())),
+                authority: FactAuthority::LargeModel,
+            },
+        )
+        .unwrap();
+    let corrected = provider
+        .ask(
+            &ada,
+            (CORRECT, json!({"fact":original,"text":"Studio: South."})),
+        )
+        .await
+        .unwrap();
+    assert!(!keep(&ada, &here, "studio", 40, "Studio: North."));
+    assert!(!keep(&ada, &here, "archive", 40, "Archive: Red."));
+    assert_eq!(provider.list(&ada).await, corrected);
+    served.shutdown().await;
+}
+
 /// A member reads what an agent on the workspace's server kept about them,
 /// writes a fact down themselves and corrects the agent's: every change of
 /// theirs is theirs in the resource, and the list says when it moved. The
