@@ -4021,6 +4021,21 @@ impl Workspaces {
         .await
     }
 
+    /// Whether the members resource names this exact actor as a current member.
+    /// A workspace can still hold an agent record after its admission ended.
+    pub async fn lists_member(
+        &self,
+        workspace: &str,
+        reader: &collab_types::MemberId,
+        actor: &collab_types::MemberId,
+    ) -> bool {
+        self.members(workspace).await.is_ok_and(|rows| {
+            rows.iter()
+                .filter_map(|row| collab_types::Member::from_members_row(row, reader))
+                .any(|member| !member.removed && &member.id == actor)
+        })
+    }
+
     /// Who is in `workspace` now, one row each, as its members' resource lists them
     /// ([`workspace_members`]): what reading the resource answers, and what reading or changing
     /// who is in it through its governance answers.
