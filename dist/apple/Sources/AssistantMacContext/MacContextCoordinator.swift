@@ -81,12 +81,19 @@ struct MacContextScope: Equatable {
     static func releasedBriefing(_ status: DeviceContextStatusDTO) -> [String: String]? {
         guard status.briefingReady, !status.distillationPending, status.distillationStage != "failed",
               check(status) == nil else { return nil }
-        return revisions(status)
+        return briefing(status)
     }
 
-    // Only call after check has established unique device IDs.
+    // Opaque comparison keys for dismissals and uncertain requests. The same
+    // content can be uploaded again. Only status can establish its validity.
     static func revisions(_ status: DeviceContextStatusDTO) -> [String: String] {
-        Dictionary(uniqueKeysWithValues: status.devices.map { ($0.deviceId, $0.contentHash) })
+        Dictionary(uniqueKeysWithValues: status.devices.map { ($0.deviceId, "\($0.updatedAtMs):\($0.contentHash)") })
+    }
+
+    static func briefing(_ status: DeviceContextStatusDTO) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: status.devices.map {
+            ($0.deviceId, "\($0.updatedAtMs):\($0.distilledAtMs):\($0.distilledFactsCount):\($0.contentHash)")
+        })
     }
 
     func retryOffer(for status: DeviceContextStatusDTO) -> MacReviewRetry? {
@@ -483,6 +490,10 @@ public final class MacContextCoordinator {
             if current == scope, statusRevision == revision { unavailable() }
             return
         }
+        if let displayed, MacContextScope.check(latest) == .unavailable || MacContextScope.briefing(latest) != displayed {
+            unavailable()
+            return
+        }
         applyRemoteStatus(latest)
         guard briefingRevisions == displayed, state.canReleaseIntroduction == wasHeld else { return }
         if state.allowsLocalContext {
@@ -511,6 +522,22 @@ public final class MacContextCoordinator {
             installSystemObservers()
         }
         updateSourceWatchers()
+    }
+
+    /// The owner may correct or forget a fact while Personalize is open.
+    /// Status verifies published facts on the host, including on another Mac
+    /// whose signer cannot inspect the original one-time approval.
+    package func verifyIntroduction() async throws {
+        guard let scope = current, state.hasCompletedOnboardingStep, state.allowsLocalContext else {
+            throw TiloEngine.Problem.noAnswer
+        }
+        let revision = statusRevision, displayed = briefingRevisions
+        guard await verifyPrimary(), current == scope, statusRevision == revision,
+              let latest = try? await scope.status(using: engine), current == scope, statusRevision == revision,
+              scope.continued(latest, in: defaults), MacContextScope.releasedBriefing(latest) == displayed else {
+            if current == scope, statusRevision == revision { unavailable() }
+            throw TiloEngine.Problem.noAnswer
+        }
     }
 
     public func setSource(_ source: MacContextSource, enabled: Bool) async throws {
@@ -1276,7 +1303,8 @@ public final class MacContextCoordinator {
             unavailable()
             return
         }
-        if case .learned(let count) = result, scope.matchesReceipt(count, in: defaults) {
+        if case .learned(let count) = result, scope.matchesReceipt(count, in: defaults),
+           status.devices.count == 1, status.devices.first?.distilledFactsCount == count {
             if status.briefingReady, !status.distillationPending, check == nil || check == .held,
                status.distillationStage != "failed" {
                 scope.confirmLearning(in: defaults)
@@ -1395,7 +1423,7 @@ public final class MacContextCoordinator {
         let check = MacContextScope.check(status)
         guard check != .unavailable else { unavailable(); return }
         let offer = check == nil ? current?.retryOffer(for: status).flatMap { submittedOffers.contains($0.id) ? nil : $0 } : nil
-        briefingRevisions = status.briefingReady && !status.distillationPending ? MacContextScope.revisions(status) : nil
+        briefingRevisions = status.briefingReady && !status.distillationPending ? MacContextScope.briefing(status) : nil
         introHeld = status.introHeld
         let own = status.devices.first { $0.deviceId == deviceId }
         if let scope = current, !status.distillationPending, check == nil,

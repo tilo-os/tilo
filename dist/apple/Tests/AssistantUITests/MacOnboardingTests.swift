@@ -298,7 +298,7 @@ final class MacOnboardingTests: XCTestCase {
     }
 
     func testLearningNeedsMatchingReadbackAndCurrentReviewOnRelaunch() async throws {
-        for failure in ["lost", "different", "uncertain", "changedAfter"] {
+        for failure in ["lost", "different", "uncertain", "changedAfter", "wrongCount"] {
             snapshot.forget()
             UserDefaults.standard.removePersistentDomain(forName: suite)
             let visit = try open("{held:false,stopped:true,full:3,\(failure):true}")
@@ -333,6 +333,29 @@ final class MacOnboardingTests: XCTestCase {
                 XCTAssertFalse(reopened.model.macContext.hasCompletedOnboardingStep)
             }
             try await reopened.assertWrites([])
+        }
+    }
+
+    func testFinishObservesCorrectionDuringIntroductionAndNeverUsesTheCachedBriefing() async throws {
+        for change in ["corrected", "wrongCount", "replaced", "correctDuringFinish"] {
+            snapshot.forget()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            let visit = try open("{held:false,stopped:true,full:3}")
+            defer { visit.close() }
+            try await review(visit)
+            visit.drive.press(approve, role: "AXButton")
+            let next = AssistantWords.setupMacContinue.said, finish = AssistantWords.setupFinish.said
+            await visit.drive.until("published briefing") { visit.drive.has(next, role: "AXButton") }
+            visit.drive.press(next, role: "AXButton")
+            await visit.drive.until("Personalize") { visit.drive.has(finish, role: "AXButton") }
+            try await visit.run("records." + change + " = true")
+            visit.drive.press(finish, role: "AXButton")
+            await visit.drive.until("back to verifying the Mac review") {
+                visit.model.needsMacContextSetup && !visit.model.finishingIntro
+            }
+            XCTAssertTrue(visit.model.showsSetupFunnel)
+            let dayWrite = change == "correctDuringFinish" ? ["finish-intro"] : []
+            try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"] + dayWrite)
         }
     }
 
@@ -458,11 +481,14 @@ final class MacOnboardingTests: XCTestCase {
     const day = () => ({zone:'',intro:{state:records.intro ?? 'not-started'}});
     const models = () => ({providers:[{id:'p',name:'Example',configured:true,enabled:true,
       models:[{id:'cedar',label:'Cedar'}]}],assignments:records.models ?? []});
+    records.savedAt ??= Date.now()-400000;
     const context = () => ({devices:[{deviceId:'studio',presentSources:['notes'],contentHash:'v4',
+      updatedAtMs:records.savedAt + (records.replaced ? 1 : 0),
+      distilledFactsCount:records.attempt && !records.stopped ? (records.wrongCount ? 4 : 5) : 0,
       distilledHash:'v4',distillationPending:false}],hasContext:true,distillationPending:false,
       briefingReady:true,introHeld:records.held,lifeSummary:'Print exhibition'});
     window.writes = []; window.sent = []; window.reads = 0;
-    const offer = {state:'fullOffered',version:3,generation:'7',recordedAtMs:Date.now()-400000,
+    const offer = {state:'fullOffered',version:3,generation:'7',recordedAtMs:records.savedAt,
       offerId:'ab'.repeat(32),expiresAtMs:Date.now()+60000,parts:3,enabledSources:['calendar','notes'],
       model:'Cedar',destination:'Example provider',dayLimitMicros:1000000,maxCalls:6};
     const device = {person,workspace,analysisFullVersion:records.full,ownWorkspace:async()=>({id:workspace,name:'Press'}),
@@ -477,6 +503,7 @@ final class MacOnboardingTests: XCTestCase {
           return done(models());
         case 'assistant.day read': return done(day());
         case 'assistant.day finish-intro':
+          if (records.correctDuringFinish) records.corrected = true;
           if (records.partial) return done({zone:''});
           if (records.receiptOnly) return done({zone:'',intro:{state:'done'}});
           records.intro = 'done'; return done(day());
@@ -500,9 +527,9 @@ final class MacOnboardingTests: XCTestCase {
         }
         case 'assistant.context status': {
           reads++;
+          if (records.corrected) return unknown();
           const status = context();
           status.devices[0].enabledSources = ['calendar','notes'];
-          if (records.attempt && !records.stopped) status.devices[0].distilledFactsCount = 5;
           if (records.changed) Object.assign(status.devices[0], {contentHash:'v5',distilledHash:'v5'});
           if (records.stale) status.devices[0].distilledHash = 'v3';
           if (records.writing) Object.assign(status, {distillationStage:'briefing',briefingReady:false});

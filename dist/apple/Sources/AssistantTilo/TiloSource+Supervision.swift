@@ -81,16 +81,23 @@ extension TiloSource {
         }
         try await taken {
             guard current() else { throw SourceProblem.signedOut }
+            #if os(macOS)
+            let mac = self.macContextCoordinator
+            try await mac?.verifyIntroduction()
+            guard current(), mac === self.macContextCoordinator else { throw SourceProblem.signedOut }
+            #endif
             let receipt = try await self.engine.finishPersonDayIntro()
             guard current() else { throw SourceProblem.signedOut }
             guard case .done = receipt.intro else { throw TiloEngine.Problem.noAnswer }
             #if os(macOS)
-            if self.macContextCoordinator != nil {
+            if let mac {
                 // Finish must survive a cold read by this profile. A partial
                 // acknowledgement cannot dismiss Personalize on its own.
                 let saved = try await self.engine.personDay()
                 guard current() else { throw SourceProblem.signedOut }
                 guard saved.intro == receipt.intro else { throw TiloEngine.Problem.noAnswer }
+                try await mac.verifyIntroduction()
+                guard current(), mac === self.macContextCoordinator else { throw SourceProblem.signedOut }
                 self.applyDay(Self.day(from: saved))
                 return
             }

@@ -13,7 +13,7 @@ struct MacLearningOffer {
 
     static func pending(_ status: DeviceContextStatusDTO) -> DeviceContextSummaryDTO? {
         let check = MacContextScope.check(status)
-        guard status.hasContext, status.distillationPending, !status.briefingReady, status.retryId == nil,
+        guard status.devices.count == 1, status.hasContext, status.distillationPending, !status.briefingReady, status.retryId == nil,
               (check == nil && status.distillationStage == "failed") ||
               (check == .unfinished && status.distillationStage == nil),
               status.devices.allSatisfy({ !$0.contentHash.isEmpty && $0.contentHash != "uploading" }) else { return nil }
@@ -24,7 +24,8 @@ struct MacLearningOffer {
 
     init?(_ value: FullAnalysisReview, status: DeviceContextStatusDTO) {
         let sources = value.enabledSources.compactMap(MacContextSource.init(rawValue:))
-        guard let device = Self.pending(status), sources.count == value.enabledSources.count,
+        guard let device = Self.pending(status), device.updatedAtMs == value.recordedAtMs,
+              sources.count == value.enabledSources.count,
               Set(device.enabledSources) == Set(value.enabledSources) else { return nil }
         self.value = value
         deviceID = device.deviceId
