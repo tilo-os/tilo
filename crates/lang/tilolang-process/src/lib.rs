@@ -426,6 +426,25 @@ struct Running {
     turns: Vec<String>,
 }
 
+impl Running {
+    /// A stop queued during the last batch belongs before the next one. Give input
+    /// one turn first, then let one batch run even under continuous input. Most turns
+    /// only carry record notifications, which the batch's frame can take as usual.
+    fn turn(&mut self) -> bool {
+        if !self.hosted.step_jobs_waiting() {
+            return self.hosted.turn();
+        }
+        let input =
+            self.window.as_ref().is_some_and(wait::api_ready) || self.hosted.has_queued_calls();
+        let mut changed = input && self.hosted.turn();
+        let ran = self.hosted.pump_step_job();
+        if ran || !input {
+            changed |= self.hosted.turn();
+        }
+        changed || ran
+    }
+}
+
 /// The turns of each instance logged as it starts ([`Running::turns`]).
 const EARLY_TURNS: usize = 6;
 
@@ -1531,8 +1550,7 @@ impl TilolangProcess {
             // An early turn's named scopes are observed too, so its line says which of the
             // app's own steps (a view opened, a read answered) its time went to.
             let observed = early && tilo_actions::profiling::begin_live();
-            let mut turned = running.hosted.pump_step_job();
-            turned |= running.hosted.turn();
+            let turned = running.turn();
             changed |= turned;
             if early {
                 let mut scopes = if observed {
@@ -1607,8 +1625,8 @@ impl TilolangProcess {
             }
             // A press the person made there may still wait on a call it made (another app's
             // action, a device's step they are asked about): its run goes on to the end, as it
-            // would with the window open, and the instance ends after it. A refused instance has
-            // no run to wait for.
+            // would with the window open. The same holds for the app's own batches and their
+            // final callback. A refused instance has no run to wait for.
             let ends = running.closed && (refused.is_some() || !running.hosted.waits_on_calls());
             if ends {
                 if refused.is_none() {
@@ -1623,6 +1641,12 @@ impl TilolangProcess {
             !ends
         });
         changed || self.running.len() != before
+    }
+
+    /// The host checks its other sources of work between batches, even when no view rests.
+    #[must_use]
+    pub fn step_jobs_waiting(&self) -> bool {
+        self.instances().any(Hosted::step_jobs_waiting)
     }
 
     /// How long until some instance shows something else with nothing arriving

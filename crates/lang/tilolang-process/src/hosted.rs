@@ -3289,6 +3289,24 @@ impl Hosted {
         &self.instance
     }
 
+    pub(crate) fn step_jobs_waiting(&self) -> bool {
+        self.instance
+            .host()
+            .is_some_and(|host| host.runtime().step_jobs_waiting())
+    }
+
+    /// Include deliveries that arrived while an earlier batch waited for the store.
+    /// Keep the entire sequence together so a cancellation can still overtake its call.
+    pub(crate) fn has_queued_calls(&mut self) -> bool {
+        self.early.extend(self.connection.poll());
+        self.early.iter().any(|event| {
+            matches!(
+                event,
+                CollabEvent::Invocation { .. } | CollabEvent::InvocationCancellation { .. }
+            )
+        })
+    }
+
     /// Run one batch of the job this app's own action runs: with or without a window.
     pub fn pump_step_job(&self) -> bool {
         !self.instance.resuming_page()
@@ -3318,11 +3336,7 @@ impl Hosted {
     #[must_use]
     pub fn wakes_in(&self) -> Option<std::time::Duration> {
         // A job of the app's own action waits: turn the instance at once.
-        if self
-            .instance
-            .host()
-            .is_some_and(|host| host.runtime().step_jobs_waiting())
-        {
+        if self.step_jobs_waiting() {
             return Some(std::time::Duration::ZERO);
         }
         // A watch wakes the host from the platform's own watcher when its folder changes: nothing
@@ -7260,11 +7274,13 @@ impl Hosted {
         !self.instance.resuming_page() && !self.connection.manager().invocations_stopped()
     }
 
-    /// Whether the person's press is still on its way through the dispatch, or a run of the
-    /// instance waits on a call it made, which answers it once it ends.
+    /// Whether the instance still owns a press, a call it made, or a job it runs itself.
     #[must_use]
     pub fn waits_on_calls(&self) -> bool {
-        self.presses.borrow().any_open() || !self.children.borrow().is_empty()
+        self.presses.borrow().any_open()
+            || !self.children.borrow().is_empty()
+            || self.step_jobs_waiting()
+            || self.invocations.owes_step_callback()
     }
 
     /// What the workspace's document of each person's own state holds, as this instance holds it.

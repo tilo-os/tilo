@@ -115,7 +115,9 @@ fn run_frames(host: &mut TilolangProcess, api: Option<&Descriptor>) {
     let mut frames = 1_u32;
     while host.turn() {
         frames = frames.saturating_add(1);
-        if api.is_some_and(api_ready) {
+        // A step job already asks for an immediate wake. Go through the poll so the task,
+        // stop signal and device get their turns too, even during a long import.
+        if host.step_jobs_waiting() || api.is_some_and(api_ready) {
             break;
         }
     }

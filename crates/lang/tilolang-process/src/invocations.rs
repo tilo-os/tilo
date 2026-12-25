@@ -200,6 +200,17 @@ impl Invocations {
         }
     }
 
+    /// Once the last batch ran, the instance still owes the local handlers the final record.
+    /// Device jobs can finish elsewhere. Only a step job needs this instance to stay alive.
+    pub(crate) fn owes_step_callback(&self) -> bool {
+        self.jobs.values().any(|followed| {
+            followed
+                .local
+                .as_ref()
+                .is_some_and(|job| job.handlers.step.is_some())
+        })
+    }
+
     /// A view reads the engine job `path`: its record is read from now on, as it moves, until it
     /// ends. Jobs with process-only details and jobs run without a device are followed where
     /// they run. Other jobs are read through the device's record API.

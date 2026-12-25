@@ -329,6 +329,94 @@ fn a_device_job_runs_to_its_end_after_its_window_and_process_closed() {
     );
 }
 
+/// The instance runs each batch itself. Closing its window must leave it alive through
+/// the final report, including when the start had no broker invocation to own that report.
+#[test]
+fn closing_contacts_during_an_import_keeps_the_job_and_its_report() {
+    use std::fmt::Write as _;
+
+    let device = device();
+    let (app, bundle) = shipped(&shipped_dir().join("contacts"));
+    let bus = Rc::<Bus>::default();
+    let route = RouteSpec::app(&app, uuid::Uuid::new_v4());
+    let content = tilolang_process::hosted::memory_content();
+    let mut cards = String::new();
+    for n in 1..=160 {
+        write!(
+            cards,
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person {n}\r\n\
+             EMAIL;TYPE=work:person{n}@example.org\r\nEND:VCARD\r\n"
+        )
+        .unwrap();
+    }
+    let file = tilolang_process::files::keep(&content, "Many.vcf", "text/vcard", cards.as_bytes())
+        .unwrap();
+    let mut process = TilolangProcess::new(wake());
+    let (window, _) = opened(
+        &mut process,
+        bundle.clone(),
+        &route,
+        &bus,
+        content.clone(),
+        true,
+    );
+    let mut window = window.unwrap();
+    settle(&mut process, &mut window);
+    invoke(&process, "import_vcard", vec![Value::file(file)]);
+    let FromProcess::EngineStart(job) = said(&device) else {
+        panic!("the device records the import");
+    };
+    assert!(job.here && job.invocation.is_empty());
+    process.turn();
+    window.take();
+    let running = tilolang_engine::job(&job.job).unwrap();
+    assert_eq!(running["state"], "running");
+    assert!((1..160).contains(&running["detail"]["cards"].as_u64().unwrap()));
+    drop(window);
+    settle_with_no_view(&mut process);
+    assert!(process.is_empty());
+    assert_eq!(tilolang_engine::job(&job.job).unwrap()["state"], "done");
+    assert_eq!(ended(&device)["detail"]["imported"], 160);
+    drop(process);
+
+    // Reopen over the same workspace, with no view and none of the importing host's caches.
+    let mut reader = TilolangProcess::new(wake());
+    opened(&mut reader, bundle, &route, &bus, content, false);
+    settle_with_no_view(&mut reader);
+    let host = super::sole_hosted(&reader).instance().host().unwrap();
+    let root = host.root_of(&app).unwrap();
+    let read =
+        |at: &tilolang_runtime::ResourceRef, field: &str| host.runtime().read(at, field).unwrap();
+    assert_eq!(read(&root, "import"), Value::Opt(None));
+    let Value::Ref(report) = read(&root, "last_import") else {
+        panic!("the book keeps its report");
+    };
+    assert_eq!(read(&report.target, "imported"), Value::Int(160));
+    let Value::List(contacts) = read(&root, "contacts") else {
+        panic!("the book lists its contacts");
+    };
+    assert_eq!(contacts.len(), 160);
+    for (n, contact) in (1..).zip(&contacts) {
+        let Value::Ref(person) = contact else {
+            panic!("a contact")
+        };
+        assert_eq!(
+            read(&person.target, "name"),
+            Value::text(format!("Person {n}"))
+        );
+        let Value::List(emails) = read(&person.target, "emails") else {
+            panic!("a contact lists its mailboxes");
+        };
+        let [Value::Ref(mail)] = emails.as_slice() else {
+            panic!("one mailbox")
+        };
+        assert_eq!(
+            read(&mail.target, "value"),
+            Value::text(format!("person{n}@example.org"))
+        );
+    }
+}
+
 #[test]
 fn a_print_runs_to_its_end_after_its_window_closed() {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();

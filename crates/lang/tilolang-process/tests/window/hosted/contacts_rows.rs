@@ -283,5 +283,5 @@ fn the_window_follows_a_growing_book() {
         .unwrap()
         .props
         .get("overview_count");
-    assert!(matches!(count, Some(Value::Int(n)) if *n >= previous && *n < 768));
+    assert_eq!(count, Some(&Value::Int(previous)));
 }
