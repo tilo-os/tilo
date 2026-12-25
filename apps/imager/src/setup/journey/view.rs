@@ -46,13 +46,11 @@ impl InstallerPreview {
         let intro = if imported || (j.page == Page::Target && self.target.choosing()) {
             String::new()
         } else if key == "storage" {
-            if let Some(Ok(plan)) = &self.storage.plan {
-                direct::partition_effect(plan)
-            } else if let Some((error, _)) = self.storage.shortfall() {
-                super::super::internal_install_flow::plan_error(error)
-            } else {
-                String::new()
-            }
+            self.storage
+                .shortfall()
+                .map_or_else(String::new, |(error, _)| {
+                    super::super::internal_install_flow::plan_error(error)
+                })
         } else if self.shows_host_requirement() {
             t("installer-guided-host-unavailable")
         } else if let Some((_, intro)) = migration {

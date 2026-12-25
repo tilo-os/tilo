@@ -388,9 +388,10 @@ its partition first, so the download is only the used size of the installer.
 Before staging, [check the disk preview](getting-started.md#reading-the-usb-free-installation-preview).
 On a test disk where the default size would shrink the current system but
 a smaller installation fits, verify the suggestion keeps all partitions
-unchanged. Increase the size until the preview shows a resize. Choose the
-smaller size under **Avoid resizing** and confirm on the review screen
-that the installer will leave the existing partitions unchanged.
+unchanged. Reduce the base size, then choose **Max without resizing**.
+Increase that size by 1 GiB and check that the preview shows a resize.
+Return to the limit and confirm on the review screen that the installer
+will leave the existing partitions unchanged.
 
 After the restart, **Install Tilo alongside Windows** or **Install Tilo
 alongside Linux** shows the selected drive. Check the space against the

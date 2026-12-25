@@ -859,7 +859,7 @@ installer-preview-storage-checking = Checking this computer’s storage…
 installer-preview-storage-capacity = { $capacity } disk
 
 installer-preview-storage-size-label = Base size
-installer-storage-keep = Avoid resizing
+installer-storage-keep = Max without resizing
 installer-storage-use-size = Use { $size }
 installer-review-allocation = { $size } GiB for Tilo.
 installer-review-unallocated = Tilo fits in unused space. Your existing partitions stay the same size.
