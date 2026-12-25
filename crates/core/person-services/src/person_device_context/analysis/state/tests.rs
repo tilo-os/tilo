@@ -149,9 +149,9 @@ async fn exactly_one_original_record_and_all_receipt_parts_are_required() {
 
 #[test]
 fn each_visible_and_hidden_term_and_the_signer_are_bound() {
-    let upload = Verified {
+    let mut upload = Verified {
         revision: "test".into(),
-        approval: AnalysisApproval::LearnFromCurrentSavedVersionOnce,
+        approval: AnalysisApproval::LearnFromSavedContextOnce,
         observed_at_ms: 123,
         parts: 3,
         enabled: vec![],
@@ -178,6 +178,12 @@ fn each_visible_and_hidden_term_and_the_signer_are_bound() {
         }
         assert_ne!(original, upload.binding(&revised).unwrap());
     }
+    assert_eq!(upload.notes_scope(), None);
+    upload.enabled.push(ContextSource::Notes);
+    let mixed = upload.binding(&scope).unwrap();
+    assert_ne!(original, mixed);
+    upload.approval = AnalysisApproval::RetryFailedSavedContextOnce;
+    assert_ne!(mixed, upload.binding(&scope).unwrap());
     let bound = offer(&original, None, &[1; 32], 100).unwrap();
     assert_ne!(bound, offer(&original, None, &[2; 32], 100).unwrap());
     assert_ne!(bound, offer(&original, None, &[1; 32], 101).unwrap());
@@ -407,6 +413,9 @@ async fn current(
 fn accept(status: AnalysisStatus, state: &DeviceContextStore) -> AnalyzeOnceRequest {
     let AnalysisStatus::FullOffered {
         version,
+        approval,
+        notes_scope,
+        max_calls,
         generation,
         recorded_at_ms,
         parts,
@@ -420,6 +429,9 @@ fn accept(status: AnalysisStatus, state: &DeviceContextStore) -> AnalyzeOnceRequ
         panic!("expected a scoped current-copy offer")
     };
     assert_eq!(version, 3);
+    assert_eq!(max_calls, 7);
+    assert_eq!(notes_scope, Some(AnalysisNotesScope::MixedSavedExcerpts));
+    assert_eq!(approval, AnalysisApproval::LearnFromSavedContextOnce);
     assert_eq!(generation, state.publication.generation.to_string());
     assert_eq!(recorded_at_ms, state.devices["desk"].updated_at_ms);
     assert_eq!(parts, 3);
@@ -427,7 +439,7 @@ fn accept(status: AnalysisStatus, state: &DeviceContextStore) -> AnalyzeOnceRequ
     assert_eq!(day_limit_micros, 250_000);
     AnalyzeOnceRequest {
         version,
-        approval: AnalysisApproval::LearnFromCurrentSavedVersionOnce,
+        approval,
         offer_id,
         expires_at_ms,
     }
@@ -524,6 +536,34 @@ async fn simultaneous_claims_cannot_replay_or_skip_a_stage_even_after_reopen() {
                 reason: AnalysisHold::Unavailable
             })
         ));
+        let mut old = accept(current(&s, who, &ws, signer).await.unwrap(), &state);
+        old.approval = AnalysisApproval::RetryFailedSavedContextOnce;
+        assert!(matches!(
+            s.claim_analysis_once(who, &ws, &old, None, signer).await,
+            Err(AnalysisHold::Changed)
+        ));
+        // A genuine old offer ID for this exact input cannot be upgraded by
+        // substituting a new approval string.
+        old.approval = AnalysisApproval::LearnFromSavedContextOnce;
+        let (_, upload) = s.analysis_upload(who, &ws).await.unwrap();
+        let route = s
+            .analysis_scope(who, &ws, AnalysisCheck::Current)
+            .await
+            .unwrap();
+        let old_binding = fingerprint((&upload.revision, route)).unwrap();
+        old.offer_id = fingerprint((
+            ("learn-current-version-once-v3", 6),
+            old_binding,
+            None::<String>,
+            signer,
+            old.expires_at_ms,
+        ))
+        .unwrap();
+        assert!(matches!(
+            s.claim_analysis_once(who, &ws, &old, None, signer).await,
+            Err(AnalysisHold::Changed)
+        ));
+        assert_eq!(s.load_device_context_store(who).unwrap(), state);
         request = accept(current(&s, who, &ws, signer).await.unwrap(), &state);
         assert!(
             s.claim_analysis_once(who, &ws, &request, None, &[77; 32])
@@ -590,9 +630,19 @@ async fn a_missing_fact_or_failed_stage_cannot_mark_an_upload_ready() {
         .claim_analysis_once(who, &ws, &req, None, signer)
         .await
         .unwrap();
-    for step in 1..=ANALYSIS_MAX_CALLS {
+    for step in 1..=6 {
         s.begin_learning_stage(&input, step).await.unwrap();
     }
+    assert!(
+        s.complete_learning(
+            &input,
+            "premature",
+            vec![("Early".into(), "[src:note-001]".into(), None)]
+        )
+        .await
+        .is_err()
+    );
+    s.begin_learning_stage(&input, 7).await.unwrap();
     assert_eq!(
         s.complete_learning(
             &input,
@@ -646,7 +696,7 @@ async fn previous_claims_starts_and_summaries_stay_spent_without_becoming_facts(
         let expires = DeviceContextRuntime::now_ms() + OFFER_MS;
         let request = AnalyzeOnceRequest {
             version: ANALYSIS_FULL_VERSION,
-            approval: AnalysisApproval::LearnFromCurrentSavedVersionOnce,
+            approval: AnalysisApproval::LearnFromSavedContextOnce,
             offer_id: offer(&upload.binding(&scope).unwrap(), None, signer, expires).unwrap(),
             expires_at_ms: expires,
         };
@@ -724,7 +774,7 @@ async fn the_receipt_cannot_outlive_a_correction_or_authorize_another_stage() {
     for step in 1..=ANALYSIS_MAX_CALLS {
         s.begin_learning_stage(&input, step).await.unwrap();
     }
-    assert!(s.begin_learning_stage(&input, 7).await.is_err());
+    assert!(s.begin_learning_stage(&input, 8).await.is_err());
     let text = "The workshop uses blue paper.";
     s.complete_learning(
         &input,

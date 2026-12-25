@@ -2051,7 +2051,7 @@ mod tests {
                 context::ANALYZE_ONCE,
                 serde_json::json!({
                     "version": version, "offerId": "ab".repeat(32), "expiresAtMs": 1_800_000_000_000_i64,
-                    "approval": "learnFromCurrentSavedVersionOnce"
+                    "approval": "learnFromSavedContextOnce"
                 }),
             ),
         ] {

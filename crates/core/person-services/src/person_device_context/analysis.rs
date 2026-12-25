@@ -311,7 +311,7 @@ mod tests {
         use person_device_context::{ANALYSIS_OFFER, ANALYZE_ONCE, DISTILL};
         let inspect = json!({"version":3});
         let consent = json!({"version":3, "offerId":"12".repeat(32),
-            "expiresAtMs":1_800_000_000_000_i64,"approval":"learnFromCurrentSavedVersionOnce"});
+            "expiresAtMs":1_800_000_000_000_i64,"approval":"learnFromSavedContextOnce"});
         let check = |action: &str, args: &Value| {
             decision(&InvokeRequest::plain(
                 person_device_context::target(action),

@@ -5,7 +5,7 @@ use super::{ContextSource, Deserialize, Serialize};
 pub const ANALYSIS_OFFER: &str = "analysis-offer";
 pub const ANALYZE_ONCE: &str = "analyze-once";
 pub const ANALYSIS_FULL_VERSION: u8 = 3;
-pub const ANALYSIS_MAX_CALLS: u8 = 6;
+pub const ANALYSIS_MAX_CALLS: u8 = 7;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -22,18 +22,22 @@ pub struct AnalyzeOnceRequest {
     pub approval: AnalysisApproval,
 }
 
-#[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "String")]
 pub enum AnalysisApproval {
-    #[default]
+    // Read historical actions without accepting them for a new handoff.
     LearnFromCurrentSavedVersionOnce,
     RetryFailedProfileOnce,
+    LearnFromSavedContextOnce,
+    RetryFailedSavedContextOnce,
 }
 
-impl AnalysisApproval {
-    fn original(&self) -> bool {
-        *self == Self::LearnFromCurrentSavedVersionOnce
-    }
+/// The Notes switch covers a combined, signed collection of documents.
+/// The origin of a row never establishes its author.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AnalysisNotesScope {
+    MixedSavedExcerpts,
 }
 
 impl TryFrom<String> for AnalysisApproval {
@@ -43,6 +47,8 @@ impl TryFrom<String> for AnalysisApproval {
         match value.as_str() {
             "learnFromCurrentSavedVersionOnce" => Ok(Self::LearnFromCurrentSavedVersionOnce),
             "retryFailedProfileOnce" => Ok(Self::RetryFailedProfileOnce),
+            "learnFromSavedContextOnce" => Ok(Self::LearnFromSavedContextOnce),
+            "retryFailedSavedContextOnce" => Ok(Self::RetryFailedSavedContextOnce),
             _ => Err("expected explicit approval of one full review"),
         }
     }
@@ -76,10 +82,11 @@ pub enum AnalysisStatus {
     /// The cap is the daily limit in USD micros, not a quotation or remaining balance.
     FullOffered {
         version: u8,
-        /// Older peers must reject the extra field rather than present the
-        /// historical-upload disclosure for a potentially billable repeat.
-        #[serde(default, skip_serializing_if = "AnalysisApproval::original")]
+        /// A failed first profile may already have incurred a charge.
+        /// No six-call decision can authorize either new intent.
         approval: AnalysisApproval,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notes_scope: Option<AnalysisNotesScope>,
         generation: String,
         recorded_at_ms: i64,
         offer_id: String,
@@ -109,6 +116,11 @@ impl AnalyzeOnceRequest {
     #[must_use]
     pub fn has_valid_shape(&self) -> bool {
         self.version == ANALYSIS_FULL_VERSION
+            && matches!(
+                self.approval,
+                AnalysisApproval::LearnFromSavedContextOnce
+                    | AnalysisApproval::RetryFailedSavedContextOnce
+            )
             && self.expires_at_ms > 0
             && self.offer_id.len() == 64
             && self
@@ -142,7 +154,7 @@ mod tests {
     fn a_prior_approval_or_a_retry_cannot_authorize_learning() {
         let mut action = json!({
             "version":3, "offerId":"ab".repeat(32), "expiresAtMs":1_800_000_000_000_i64,
-            "approval":"learnFromCurrentSavedVersionOnce"
+            "approval":"learnFromSavedContextOnce"
         });
         let valid = |v| from_value::<AnalyzeOnceRequest>(v).is_ok_and(|a| a.has_valid_shape());
         assert!(valid(action.clone()));
@@ -151,7 +163,14 @@ mod tests {
             assert!(!valid(action.clone()));
         }
         action["version"] = json!(3);
-        for other in ["analyzeCurrentSavedVersionOnce", "analyzeSavedUploadOnce"] {
+        action["approval"] = json!("retryFailedSavedContextOnce");
+        assert!(valid(action.clone()));
+        for other in [
+            "analyzeCurrentSavedVersionOnce",
+            "analyzeSavedUploadOnce",
+            "learnFromCurrentSavedVersionOnce",
+            "retryFailedProfileOnce",
+        ] {
             action["approval"] = json!(other);
             assert!(!valid(action.clone()));
         }
@@ -165,10 +184,14 @@ mod tests {
             "state":"fullOffered","version":3,"generation":"9007199254740993",
             "recordedAtMs":1_797_518_850_000_i64, "expiresAtMs":1_800_000_000_000_i64,
             "model":"Example", "destination":"Example provider","dayLimitMicros":2_000_000,
-            "offerId":"ab".repeat(32),"parts":3,"enabledSources":["notes"],"maxCalls":6
+            "offerId":"ab".repeat(32),"parts":3,"enabledSources":["notes"],"maxCalls":7,
+            "approval":"learnFromSavedContextOnce","notesScope":"mixedSavedExcerpts"
         });
         let status: AnalysisStatus = from_value(wire.clone()).unwrap();
         assert_eq!(to_value(status).unwrap(), wire);
+        let mut missing = wire;
+        missing.as_object_mut().unwrap().remove("approval");
+        assert!(from_value::<AnalysisStatus>(missing).is_err());
         assert_eq!(
             to_value(AnalysisStatus::Learned { facts: 2 }).unwrap(),
             json!({"state":"learned","facts":2})

@@ -5852,7 +5852,7 @@ mod tests {
         let offer = context::AnalysisOfferRequest { version };
         let submit = context::AnalyzeOnceRequest {
             version,
-            approval: context::AnalysisApproval::LearnFromCurrentSavedVersionOnce,
+            approval: context::AnalysisApproval::LearnFromSavedContextOnce,
             offer_id: "ab".repeat(32),
             expires_at_ms: 1_800_000_000_000,
         };

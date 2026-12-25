@@ -8,7 +8,9 @@ use super::{
     ANALYSIS_FULL_VERSION, AnalysisCheck, AnalysisHold, AnalysisInput, AnalysisScope,
     AnalysisStatus, AnalyzeOnceRequest, DeviceContextSections, PersonServices,
 };
-use tilo_actions::remote::person_device_context::{AnalysisApproval, ContextSource};
+use tilo_actions::remote::person_device_context::{
+    AnalysisApproval, AnalysisNotesScope, ContextSource,
+};
 
 const OFFER_MS: i64 = 10 * 60 * 1000;
 
@@ -33,7 +35,7 @@ impl DeviceContextStore {
         device: &super::super::DeviceSummary,
     ) -> Result<AnalysisApproval, AnalysisHold> {
         if self.upload_attempts.is_empty() {
-            return Ok(AnalysisApproval::LearnFromCurrentSavedVersionOnce);
+            return Ok(AnalysisApproval::LearnFromSavedContextOnce);
         }
         let Some(attempt) = self.attempt(device).filter(|a| {
             self.upload_attempts.len() == 1
@@ -46,7 +48,7 @@ impl DeviceContextStore {
             return Err(AnalysisHold::AlreadyAttempted);
         };
         match attempt.state {
-            initial::State::FailedProfile(_) => Ok(AnalysisApproval::RetryFailedProfileOnce),
+            initial::State::FailedProfile(_) => Ok(AnalysisApproval::RetryFailedSavedContextOnce),
             // A read during the original worker must not spend the peer's
             // one-time decision. Sent alone cannot say how the turn ended.
             initial::State::Sent
@@ -108,7 +110,7 @@ impl DeviceContextStore {
         let id = &device.device_id;
         let slot = self.slots.get(id).ok_or(UnverifiedUpload)?;
         let receipt = self.receipts.get(id).ok_or(UnverifiedUpload)?;
-        if receipt.whole && approval != AnalysisApproval::RetryFailedProfileOnce {
+        if receipt.whole && approval != AnalysisApproval::RetryFailedSavedContextOnce {
             return Err(UnverifiedUpload);
         }
         if device.present_sources.is_empty() || self.slots.len() != 1 || self.receipts.len() != 1 {
@@ -168,6 +170,12 @@ impl Verified {
         }
     }
 
+    fn notes_scope(&self) -> Option<AnalysisNotesScope> {
+        self.enabled
+            .contains(&ContextSource::Notes)
+            .then_some(AnalysisNotesScope::MixedSavedExcerpts)
+    }
+
     fn binding(&self, scope: &AnalysisScope) -> Result<String, AnalysisHold> {
         if scope.assistant.is_empty() || scope.activation.is_empty() {
             return Err(AnalysisHold::Paused);
@@ -178,7 +186,14 @@ impl Verified {
         if scope.day_limit_micros == 0 {
             return Err(AnalysisHold::SpendLimitRequired);
         }
-        fingerprint((&self.revision, scope))
+        // Recreated from the verified upload at every handoff and release.
+        fingerprint((
+            &self.revision,
+            scope,
+            self.approval,
+            self.notes_scope(),
+            ANALYSIS_MAX_CALLS,
+        ))
     }
 }
 
@@ -188,7 +203,7 @@ fn offer(
     signer: &[u8; 32],
     expires: i64,
 ) -> Result<String, AnalysisHold> {
-    let domain = ("learn-current-version-once-v3", ANALYSIS_MAX_CALLS);
+    let domain = ("learn-saved-context-v3", ANALYSIS_MAX_CALLS);
     fingerprint((
         domain,
         binding,
@@ -505,7 +520,12 @@ impl PersonServices {
                     .values()
                     .next()
                     .ok_or(AnalysisHold::Incomplete)?;
-                if saved != &binding
+                // Only an already published, fully verified historical receipt
+                // can still be read with its old binding. Never issue or claim it.
+                let matches = saved == &binding
+                    || (upload.approval == AnalysisApproval::LearnFromSavedContextOnce
+                        && *saved == fingerprint((&upload.revision, &scope))?);
+                if !matches
                     || revision != &upload.revision
                     || assistant != &scope.assistant
                     || original != signer
@@ -539,6 +559,7 @@ impl PersonServices {
                 Ok(AnalysisStatus::FullOffered {
                     version,
                     approval: upload.approval,
+                    notes_scope: upload.notes_scope(),
                     generation: state.publication.generation.to_string(),
                     recorded_at_ms: upload.observed_at_ms,
                     offer_id,

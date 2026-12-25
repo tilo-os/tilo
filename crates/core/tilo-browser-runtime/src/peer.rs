@@ -1675,7 +1675,7 @@ impl WasmPeer {
     #[must_use]
     pub fn analysis_full_version(&self) -> u8 {
         use tilo_actions::remote::{person_device_context as context, person_initiative};
-        if context::ANALYSIS_MAX_CALLS == 6
+        if context::ANALYSIS_MAX_CALLS == 7
             && self.revocation.ensure_active().is_ok()
             && self.signer.device_public_key() == self.own_cert.device_public_key
             && [context::ANALYSIS_OFFER, context::ANALYZE_ONCE]
