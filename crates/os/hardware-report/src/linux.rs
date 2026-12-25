@@ -140,9 +140,9 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
         return;
     }
     let snapdragon = entries.any(|entry| matches!(entry, b"qcom,x1e80100" | b"qcom,x1e78100"));
-    let (vendor, model) = if snapdragon {
+    if snapdragon {
         identity.variant = Some("Snapdragon X".into());
-        let Some(model) = super::architecture::snapdragon_x_board(board) else {
+        let Some((vendor, model)) = super::architecture::snapdragon_x_board(board) else {
             return;
         };
         // Keep the firmware product and board name. When SMBIOS omits the
@@ -151,16 +151,28 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
             identity.board.get_or_insert_with(|| board.into());
             return;
         }
-        model
+        identity.manufacturer = Some(vendor.into());
+        identity.model = Some(model.into());
     } else {
-        // Board-specific SD media takes precedence over generic UEFI product fields.
         let Some((vendor, model, _)) = super::boards::sd_board(board) else {
             return;
         };
-        (vendor, model)
-    };
-    identity.manufacturer = Some(vendor.into());
-    identity.model = Some(model.into());
+        // A card can contain another board's tree. Fill gaps in SMBIOS,
+        // keeping concrete disagreements visible to the guide matcher.
+        if identity.manufacturer.as_deref().is_none_or(|name| {
+            name.eq_ignore_ascii_case("firmware vendor") || name.eq_ignore_ascii_case(vendor)
+        }) {
+            identity.manufacturer = Some(vendor.into());
+        }
+        if identity.model.as_deref().is_none_or(|name| {
+            name.eq_ignore_ascii_case("ARM64 platform")
+                || name.eq_ignore_ascii_case("system product name")
+                || name.eq_ignore_ascii_case(model)
+                || name.eq_ignore_ascii_case(&format!("{vendor} {model}"))
+        }) {
+            identity.model = Some(model.into());
+        }
+    }
     identity.board = Some(board.into());
 }
 
