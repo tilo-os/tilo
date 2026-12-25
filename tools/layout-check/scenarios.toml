@@ -741,6 +741,12 @@ file = "apps/tl/migrate/0010-several-browsers.scenario.tl"
 title = "Several browsers"
 
 [[scenario]]
+name = "migrate/a-partial-import"
+app = "migrate"
+file = "apps/tl/migrate/0011-a-partial-import.scenario.tl"
+title = "A partial import"
+
+[[scenario]]
 name = "monitor/a-busy-machine"
 app = "monitor"
 file = "apps/tl/monitor/0001-a-busy-machine.scenario.tl"
