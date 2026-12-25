@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 mod architecture;
 pub use architecture::{is_apple_silicon, names_snapdragon_x, native_architecture};
 mod assemble;
+mod boards;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(target_os = "macos", test))]

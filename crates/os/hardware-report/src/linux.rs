@@ -154,44 +154,10 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
         model
     } else {
         // Board-specific SD media takes precedence over generic UEFI product fields.
-        match board {
-            "raspberrypi,model-zero-2-w" => ("Raspberry Pi", "Zero 2 W"),
-            "raspberrypi,3-model-a-plus" => ("Raspberry Pi", "3 Model A+"),
-            "raspberrypi,3-model-b" => ("Raspberry Pi", "3 Model B"),
-            "raspberrypi,3-model-b-plus" => ("Raspberry Pi", "3 Model B+"),
-            "raspberrypi,4-model-b" => ("Raspberry Pi", "4 Model B"),
-            "raspberrypi,400" => ("Raspberry Pi", "400"),
-            "raspberrypi,4-compute-module" => ("Raspberry Pi", "Compute Module 4"),
-            "raspberrypi,5-model-b" => ("Raspberry Pi", "5 Model B"),
-            "raspberrypi,5-model-b-d0" => ("Raspberry Pi", "5 Model B (D0)"),
-            "xunlong,orangepi-3b-v1.1" => ("Orange Pi", "3B v1.1"),
-            "xunlong,orangepi-3b-v2.1" => ("Orange Pi", "3B v2.1"),
-            "xunlong,orangepi-5" => ("Orange Pi", "5"),
-            "xunlong,orangepi-5-plus" => ("Orange Pi", "5 Plus"),
-            "xunlong,orangepi-5-max" => ("Orange Pi", "5 Max"),
-            "xunlong,orangepi-5-ultra" => ("Orange Pi", "5 Ultra"),
-            "friendlyarm,nanopi-r6c" => ("FriendlyELEC", "NanoPi R6C"),
-            "friendlyarm,nanopi-r6s" => ("FriendlyELEC", "NanoPi R6S"),
-            "friendlyarm,nanopc-t6" => ("FriendlyELEC", "NanoPC-T6"),
-            "friendlyarm,nanopc-t6-lts" => ("FriendlyELEC", "NanoPC-T6 LTS"),
-            "hardkernel,odroid-m2" => ("Hardkernel", "ODROID-M2"),
-            "armsom,sige7" => ("ArmSoM", "Sige7"),
-            "pine64,quartz64-a" => ("PINE64", "Quartz64 Model A"),
-            "pine64,quartz64-b" => ("PINE64", "Quartz64 Model B"),
-            "radxa,rock-3c" => ("Radxa", "ROCK 3C"),
-            "radxa,zero-3e" => ("Radxa", "ZERO 3E"),
-            "radxa,zero-3w" => ("Radxa", "ZERO 3W"),
-            "radxa,rock-5a" => ("Radxa", "ROCK 5A"),
-            "radxa,rock-5b" => ("Radxa", "ROCK 5B"),
-            "radxa,rock-5b-plus" => ("Radxa", "ROCK 5B+"),
-            "radxa,rock-5t" => ("Radxa", "ROCK 5T"),
-            "radxa,rock-5c" => ("Radxa", "ROCK 5C"),
-            "radxa,rock-5-itx" => ("Radxa", "ROCK 5 ITX"),
-            "friendlyarm,cm3588-nas" => ("FriendlyELEC", "CM3588 NAS"),
-            "coolpi,pi-4b" => ("Cool Pi", "4B"),
-            "indiedroid,nova" => ("Indiedroid", "Nova"),
-            _ => return,
-        }
+        let Some((vendor, model, _)) = super::boards::sd_board(board) else {
+            return;
+        };
+        (vendor, model)
     };
     identity.manufacturer = Some(vendor.into());
     identity.model = Some(model.into());

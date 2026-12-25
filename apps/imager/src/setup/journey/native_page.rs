@@ -57,11 +57,17 @@ impl InstallerPreview {
 impl NativeSetup {
     pub(super) fn body(&self, commands: &Commands) -> Column {
         if self.handoff == Handoff::Check {
-            let guide = self.internal_media_blocker().and_then(target::model_guide);
+            let guide = self
+                .internal_media_blocker()
+                .zip(self.support_report.as_ref())
+                .and_then(|(reason, report)| target::model_guide(reason, report));
             let heading = guide
                 .as_ref()
                 .and(self.support_report.as_ref())
-                .and_then(support_report_view::model_name)
+                .and_then(|report| {
+                    support_report_view::mac_heading(report)
+                        .or_else(|| support_report_view::model_name(report))
+                })
                 .unwrap_or_else(|| t("imager-setup-check-title"));
             let mut body = layout::stack()
                 .push(Box::new(

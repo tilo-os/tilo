@@ -938,7 +938,8 @@ tilo_test_env::scenario! {
             app.harness().set_theme(theme.with_reduce_motion(true));
             app.settle();
             super::super::visual_review_tests::evidence(app.harness(), name);
-            super::super::harness::assert_model_guide(app.harness().root_widget_mut(), "os-snapdragon");
+            let link = if reason == dedicated { "#disk=dell-xps13-9345" } else { "?mode=os&family=os-snapdragon" };
+            super::super::harness::assert_model_guide(app.harness().root_widget_mut(), link);
 
             assert!(internal_effect(&mut app, &InstallerPreviewEffect::InternalFirmwareSettings).is_err());
             assert!(internal_effect(&mut app, &InstallerPreviewEffect::InternalDisableFastStartup).is_err());

@@ -314,6 +314,16 @@ pub(super) fn model_name(report: &HardwareReport) -> Option<String> {
     (!label.is_empty()).then_some(label)
 }
 
+pub(super) fn mac_heading(report: &HardwareReport) -> Option<String> {
+    if let Some((product, chip)) = report.identity.mac_model() {
+        return Some(t_args(
+            "installer-hardware-model-with-variant",
+            &[("model", product.into()), ("variant", chip.into())],
+        ));
+    }
+    None
+}
+
 pub(super) fn model_label(report: &HardwareReport) -> Option<String> {
     let label = model_name(report)?;
     if let Some(variant) = report
@@ -343,6 +353,8 @@ fn summary_section(report: &HardwareReport, placement: Placement) -> Section {
     let summary = report.summary();
     let mut text = if report.identity.source == ReportSource::DeclaredModel {
         t("installer-hardware-summary-declared")
+    } else if report.components.is_empty() {
+        t("installer-hardware-summary-empty")
     } else if summary.blocking > 0 {
         t_args(
             "installer-hardware-summary-blocking",

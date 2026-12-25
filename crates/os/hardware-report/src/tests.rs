@@ -302,6 +302,12 @@ tilo_test_env::scenario! {
         let bytes = linux::probe_root(root.path()).to_json().unwrap();
         let report = SupportReport::import_json(&bytes).unwrap();
         assert_eq!(report.identity.label(), "Raspberry Pi 5 Model B (D0)");
+        assert_eq!(report.identity.development_guide().as_deref(), Some("raspberry-pi-5-d0"));
+        let mut conflicting = report.identity;
+        conflicting.board = Some("raspberrypi,5-model-b".into());
+        assert!(conflicting.development_guide().is_none());
+        conflicting.model = Some("5 Model B".into());
+        assert!(conflicting.development_guide().is_none());
         assert!(!String::from_utf8(bytes).unwrap().contains("PRIVATE"));
 
         for revision in ["v1.1", "v2.1"] {
@@ -770,6 +776,7 @@ tilo_test_env::scenario! {
             let report = SupportReport::import_json(&saved).unwrap();
             assert_eq!(report.identity.label(), label);
             assert_eq!(report.identity.board, Some(format!("apple,{board}")));
+            assert_eq!(report.identity.development_guide(), Some(format!("apple-{board}")));
             let boot = component(&report, ComponentKind::Boot);
             assert_eq!(boot.reason, SupportReason::AppleSilicon);
             assert!(boot.blocks_install());
