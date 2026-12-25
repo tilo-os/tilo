@@ -338,6 +338,7 @@ installer-preview-target-snapdragon-architecture = This Snapdragon laptop needs 
 installer-preview-target-thinkpad-panel = The ThinkPad T14s (21N1) needs different boot files depending on the screen type. Check which screen is installed, then enter “lcd” or “oled” in the “Variant or board version” field.
 installer-preview-target-board-conflict = The board and model details do not match. Check the model and screen type or import a new hardware report.
 installer-preview-target-snapdragon = Tilo needs boot files for this model. Check the Snapdragon guide for available images.
+installer-preview-target-mac-no-disk = There’s no Tilo OS disk for this Mac yet. Keep macOS and your current disk layout. You can use Tilo in your browser.
 installer-preview-target-apple-silicon = This Mac won’t boot the generic ARM64 USB drive. Check the Mac guide for external SSD tests if you already run Linux on this Mac.
 installer-preview-target-guide-hint = Scan or visit tilo.so/docs/install
 
