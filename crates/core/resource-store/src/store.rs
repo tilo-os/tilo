@@ -5106,7 +5106,8 @@ fn held_record(mut held: Kept, kind: &str, id: &str) -> Kept {
 
 /// What a put of `resource` as the record `id` of `kind` holds once written: the record, and
 /// every value of its fields and place.
-fn held_by_put(kind: &str, id: &str, resource: &Resource) -> Kept {
+#[must_use]
+pub fn held_by_put(kind: &str, id: &str, resource: &Resource) -> Kept {
     let mut held = held_record(Kept::nothing(), kind, id);
     for value in fields_json(&resource.fields).values() {
         held.add(value);

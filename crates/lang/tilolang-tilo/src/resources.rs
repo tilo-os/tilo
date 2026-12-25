@@ -167,6 +167,26 @@ struct Held {
 }
 
 impl Held {
+    fn put_stamp(&self, id: &str, resource: &Resource, first: bool, put: Stamp) -> Stamp {
+        // A batch's argument can be the whole input chunk. Send only the
+        // arguments this fresh row will keep when the store stamps it.
+        if self.fresh
+            && first
+            && put.signed.is_none()
+            && put.call.is_none()
+            && put.parts.is_none()
+            && put
+                .context
+                .as_ref()
+                .is_none_or(|context| context.signed.is_none())
+            && put.keeps_by_held()
+        {
+            let kept = tilo_resource_store::store::held_by_put(&self.kind, id, resource);
+            return put.for_change(&kept);
+        }
+        put
+    }
+
     fn of(kind: &str, indexed: Indexed) -> Self {
         Self {
             passage_revision: None,
@@ -6192,24 +6212,27 @@ impl ResourceStore {
             }
             let Some(held) = held else { continue };
             if dirty.put {
+                let resource = Resource {
+                    // The store works out who reads a resource whose type says, and one
+                    // nested in another is read by whoever reads that one; every member
+                    // reads the rest.
+                    readers: if held.parent.is_some() || self.ruled(&held.kind) {
+                        String::new()
+                    } else {
+                        collab_types::EVERY_MEMBER.to_owned()
+                    },
+                    parent: held.parent.clone(),
+                    order: held.order.clone(),
+                    fields: held.fields.clone(),
+                    read: dirty.read.clone(),
+                };
+                let first = matches!(state.before.get(id), Some(Before::Unwritten));
+                let put = held.put_stamp(id, &resource, first, naming(stamp, &held.kind, id));
                 puts.push(Command::Put {
                     kind: held.kind.clone(),
                     id: id.clone(),
-                    resource: Resource {
-                        // The store works out who reads a resource whose type says, and one
-                        // nested in another is read by whoever reads that one; every member
-                        // reads the rest.
-                        readers: if held.parent.is_some() || self.ruled(&held.kind) {
-                            String::new()
-                        } else {
-                            collab_types::EVERY_MEMBER.to_owned()
-                        },
-                        parent: held.parent.clone(),
-                        order: held.order.clone(),
-                        fields: held.fields.clone(),
-                        read: dirty.read.clone(),
-                    },
-                    stamp: naming(stamp, &held.kind, id),
+                    resource,
+                    stamp: put,
                 });
             }
             if !dirty.edits.is_empty() {

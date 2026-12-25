@@ -548,6 +548,83 @@ fn a_batch_asks_the_store_as_often_however_many_items_it_makes() {
     assert_eq!(titles(reopened.tree()), titles(live.tree()));
 }
 
+/// A batch argument can contain other rows' data. The command carries only this
+/// row's part, and the same store writes exactly the stamp it wrote from the full call.
+#[test]
+fn fresh_puts_keep_the_same_history_without_repeating_the_batch() {
+    use collab_types::store::wire::Command;
+    let compiled = tilolang::compile_package(BATCH, &tilolang::IdsLock::new(), &[]).unwrap();
+    let port = Rc::new(Asked(
+        Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        <_>::default(),
+    ));
+    let store = ResourceStore::new(port.clone());
+    store.declare(&compiled.meta);
+    let rt = Runtime::new(store, solo()).unwrap();
+    rt.load_compiled(&compiled).unwrap();
+    let list = rt.create("Items").unwrap();
+    let add = compiled
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == "add_all")
+        .unwrap();
+    let titles = ["orchid", "willow"];
+    port.1.take();
+    rt.invoke_action(
+        &me(),
+        (
+            add.id.as_str(),
+            vec![
+                Value::resource(&list),
+                Value::List(titles.iter().map(|title| Value::text(*title)).collect()),
+            ],
+        ),
+    )
+    .unwrap();
+    let mut checked = 0_usize;
+    for command in port.1.take() {
+        let Command::Batch(commands) = command else {
+            continue;
+        };
+        for step in commands {
+            let Command::Put {
+                kind,
+                id,
+                mut resource,
+                stamp,
+            } = step
+            else {
+                continue;
+            };
+            if resource.parent.as_ref() != Some(&list.doc) {
+                continue;
+            }
+            let mut original = stamp.clone();
+            let input = original.args.last_mut().unwrap().get_mut("list").unwrap();
+            let parts = input.as_array().unwrap();
+            assert_eq!(parts.iter().filter(|part| part.is_null()).count(), 1);
+            assert_eq!(parts.iter().filter(|part| part.is_string()).count(), 1);
+            *input = serde_json::json!(titles);
+            resource.readers = collab_types::EVERY_MEMBER.to_owned();
+            let message = |given| {
+                let mut store = tilo_resource_store::Store::new("batch");
+                let written = store.put(&kind, &id, resource.clone(), given).unwrap();
+                written
+                    .first()
+                    .unwrap()
+                    .change
+                    .message()
+                    .unwrap()
+                    .to_owned()
+            };
+            assert_eq!(message(&original), message(&stamp));
+            checked = checked.saturating_add(1);
+        }
+    }
+    assert_eq!(checked, titles.len());
+}
+
 /// A tilolang app's writes land in a workspace whose other apps declare their own types: what
 /// each app's surface declares judges that app's kinds, and none refuses another app's.
 #[test]
