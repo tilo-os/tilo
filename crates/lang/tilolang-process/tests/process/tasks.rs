@@ -233,6 +233,91 @@ fn the_moment_picked_answers_the_reminder(
     );
 }
 
+/// A caller leaving while a batch lands must not make the window publish
+/// everything. The next caller still sees all the changes since its last read.
+#[test]
+fn a_cancelled_listing_leaves_the_directory_for_the_next_caller() {
+    let (app, bundle) = shipped(&shipped_dir().join("tasks"));
+    let directory = Rc::new(RefCell::new(Directory::default()));
+    let (mut host, mut window, sent, inbox, _route) =
+        running_with("ada", &app, bundle, Rc::clone(&directory));
+    settle(&mut host, &mut window);
+    add_to_inbox(&mut host, &mut window, "Book the ferry");
+    let Value::Ref(task) = tasks_of(sole_hosted(&host)).remove(0) else {
+        panic!("the entry made a task")
+    };
+    let resource = tilolang_tilo::naming::resource_id(&app, &task.target.id_string());
+    let resolve = |revision: &str| {
+        let (reply, result) = tokio::sync::oneshot::channel();
+        directory
+            .borrow_mut()
+            .asked
+            .push(ActionDirectoryRequest::Resolve {
+                resource: resource.clone(),
+                action: "check".into(),
+                revision: revision.to_owned(),
+                reply,
+            });
+        result
+    };
+    let mut first = resolve("");
+    host.turn();
+    let ActionDirectoryResolution::Found {
+        row,
+        revision: Some(before),
+    } = first.try_recv().unwrap()
+    else {
+        panic!("the directory offers the task's action")
+    };
+    assert_eq!(row.descriptor.unwrap().action_label, "Complete");
+
+    for title in ["Pack", "Reserve bikes", "Check the forecast"] {
+        add_to_inbox(&mut host, &mut window, title);
+        let seen = visited(&host);
+        let (reply, abandoned) = tokio::sync::oneshot::channel();
+        directory
+            .borrow_mut()
+            .asked
+            .push(ActionDirectoryRequest::Query {
+                query: query(),
+                reply,
+            });
+        drop(abandoned);
+        drop(resolve(""));
+        host.turn();
+        assert_eq!(visited(&host), seen, "no caller needs a full publication");
+    }
+
+    // The added siblings changed the catalogue. A later change to the original
+    // task also changes what its action offers, even after those unrelated writes.
+    let mut stale = resolve(&before);
+    let mut current = resolve("");
+    host.turn();
+    assert!(matches!(
+        stale.try_recv().unwrap(),
+        ActionDirectoryResolution::StaleRevision
+    ));
+    let ActionDirectoryResolution::Found { row, .. } = current.try_recv().unwrap() else {
+        panic!("a live caller reaches the original task")
+    };
+    let action = row.descriptor.unwrap();
+    assert_eq!(action.action_label, "Complete");
+    deliver(&inbox, 42, &action.address, "ada");
+    settle(&mut host, &mut window);
+    assert!(matches!(
+        answered(&sent, 42),
+        Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+    ));
+    let mut changed = resolve("");
+    host.turn();
+    let ActionDirectoryResolution::Found { row, .. } = changed.try_recv().unwrap() else {
+        panic!("a completed task can be reopened")
+    };
+    let action = row.descriptor.unwrap();
+    assert_eq!(action.action_label, "Reopen");
+    assert_eq!(row.visibility.unwrap().contract, action.contract);
+}
+
 tilo_test_env::scenario! {
     fn tasks_in_a_hosted_window_are_made_found_and_offered_at_the_api;
 

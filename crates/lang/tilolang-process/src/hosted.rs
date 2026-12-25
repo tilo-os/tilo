@@ -439,7 +439,7 @@ impl Surface {
                 None => publications.everything(&self.host, &self.planner),
             }
         };
-        out.extend(trees.into_iter().map(|tree| (*tree).clone()));
+        out.extend(trees.into_iter().map(Rc::unwrap_or_clone));
         let words = self.host.runtime().words();
         for package in self.host.packages() {
             // A window shows its own app: its row is the one a person reads there, and the rows
@@ -1881,7 +1881,7 @@ struct Answers {
 
 /// What one action of one published resource answered, and what reading it read.
 struct Answered {
-    /// Where the publications stood when the answer was read ([`Publications::moved`]).
+    /// The last update through which the answer's reads were checked ([`Publications::moved`]).
     at: u64,
     /// What the app says of the action on the resource: what it is called there, the icon beside
     /// it and whether it can run; `None` for an action whose app says nothing its target
@@ -2021,17 +2021,26 @@ impl Answers {
             std::collections::HashMap::new();
         let mut moved = false;
         let mut kept = 0;
+        let now = publications.moved();
         self.said.retain(|_, actions| {
             actions.retain(|_, answered| {
                 let Some(reads) = &answered.reads else {
                     return false;
                 };
+                if answered.at == now {
+                    return true;
+                }
                 let reached_now = since
                     .entry(answered.at)
                     .or_insert_with(|| publications.changed_since(answered.at))
                     .as_ref()
                     .is_none_or(|moved| reads.iter().any(|read| moved.reaches(read)));
                 moved |= reached_now;
+                // Every intervening change was checked. On the next batch only the
+                // new changes can invalidate an answer that survived this one.
+                if !reached_now {
+                    answered.at = now;
+                }
                 !reached_now
             });
             kept = actions.len().saturating_add(kept);
@@ -4717,11 +4726,17 @@ impl Hosted {
     /// Offer the instance's action directory on its connection, once it is connected, and
     /// answer what was asked of it since the last frame from what the instance published.
     fn answer_directory(&mut self) {
-        let requests = {
+        let mut requests = {
             let mut manager = self.connection.manager();
             manager.publish_action_directory(self.spec.app.clone());
             manager.take_action_directory_requests()
         };
+        // The caller can leave while a frame runs. Leave the directory behind
+        // until a live request needs the new snapshot.
+        requests.retain(|request| match request {
+            ActionDirectoryRequest::Query { reply, .. } => !reply.is_closed(),
+            ActionDirectoryRequest::Resolve { reply, .. } => !reply.is_closed(),
+        });
         if requests.is_empty() {
             return;
         }
