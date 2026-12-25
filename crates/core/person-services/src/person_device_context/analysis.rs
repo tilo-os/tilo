@@ -170,7 +170,14 @@ impl PersonServices {
         lease: Option<ExecutionLease>,
         signer: &[u8; 32],
     ) -> Result<AnalysisStatus, AnalysisHold> {
-        let host = self.analysis_host()?;
+        let host = match self.analysis_host() {
+            Ok(host) => host,
+            Err(reason) => {
+                return self
+                    .pre_claim_refusal(person, workspace, signer, reason)
+                    .await;
+            }
+        };
         let input = match self
             .claim_analysis_once(person, workspace, request, lease.clone(), signer)
             .await

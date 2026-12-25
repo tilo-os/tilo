@@ -502,10 +502,7 @@ impl PersonServices {
         signer: &[u8; 32],
         reason: AnalysisHold,
     ) -> Result<AnalysisStatus, AnalysisHold> {
-        if matches!(
-            reason,
-            AnalysisHold::AlreadyAttempted | AnalysisHold::Unavailable
-        ) {
+        if reason == AnalysisHold::AlreadyAttempted {
             return Err(reason);
         }
         let _guard = DeviceContextWrite::acquire(person).await;
@@ -515,6 +512,12 @@ impl PersonServices {
             .map_err(|_| AnalysisHold::Unavailable)?;
         if state.publication.analysis_once.is_some() {
             return Err(AnalysisHold::AlreadyAttempted);
+        }
+        // An unavailable route (for example a paused primary) can be
+        // refused definitively only when the original receipt still reads.
+        // Never treat storage uncertainty as a new decision.
+        if reason == AnalysisHold::Unavailable {
+            self.analysis_upload(person, workspace)?;
         }
         Ok(AnalysisStatus::NotStarted { reason })
     }

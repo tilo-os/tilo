@@ -336,7 +336,10 @@ fn activation(doc: &automerge::Automerge, agent: &str, bind_limit: bool) -> Opti
         // Do not bind the changing daily spend counter or unrelated edits.
         let limits = doc.get_all(&row, "spend_limit_micros").ok()?;
         match limits.as_slice() {
-            [(_, limit)] => identity.push_str(&format!(":{}:{limit}", doc.hash_for_opid(limit)?)),
+            [(_, limit)] => {
+                use std::fmt::Write as _;
+                write!(identity, ":{}:{limit}", doc.hash_for_opid(limit)?).ok()?;
+            }
             [] => {}
             _ => return None,
         }

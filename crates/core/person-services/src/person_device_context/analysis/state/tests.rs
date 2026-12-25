@@ -516,6 +516,13 @@ async fn simultaneous_claims_cannot_replay_or_skip_a_stage_even_after_reopen() {
         ws = crate::fixtures::hosted(host.workspaces()).await.0;
         let state = saved_upload(&s, who, &ws, "concurrent");
         save(&s, who, &state);
+        assert!(matches!(
+            s.pre_claim_refusal(who, &ws, signer, AnalysisHold::Unavailable)
+                .await,
+            Ok(AnalysisStatus::NotStarted {
+                reason: AnalysisHold::Unavailable
+            })
+        ));
         request = accept(current(&s, who, &ws, signer).await.unwrap(), &state);
         assert!(
             s.claim_analysis_once(who, &ws, &request, None, &[77; 32])
@@ -530,6 +537,11 @@ async fn simultaneous_claims_cannot_replay_or_skip_a_stage_even_after_reopen() {
         let ((Ok(input), Err(_)) | (Err(_), Ok(input))) = (a, b) else {
             panic!("one claim")
         };
+        assert!(matches!(
+            s.pre_claim_refusal(who, &ws, signer, AnalysisHold::Changed)
+                .await,
+            Err(AnalysisHold::AlreadyAttempted)
+        ));
         assert!(s.begin_learning_stage(&input, 2).await.is_err());
         s.begin_learning_stage(&input, 1).await.unwrap();
         assert!(s.begin_learning_stage(&input, 1).await.is_err());
