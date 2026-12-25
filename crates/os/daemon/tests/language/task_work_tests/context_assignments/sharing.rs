@@ -16,6 +16,7 @@ use super::late_changes::{FirstWorker, attempts_in, settled_scan_in};
 use super::{Host, Member, Query, TASKS, call, context, enable_drafts_in, host, task_action};
 
 const PRIVATE: &str = "Juniper family reunion";
+const MIXED_TITLE: &str = "Cedar ticket scan";
 
 enum Share {
     BeforeTake,
@@ -149,12 +150,18 @@ async fn share(host: &Host, when: Share) {
     worker
         .script
         .then(Reply::text(&json!({"missingFact":QUESTION}).to_string()));
+    // The scan can read the mixed note, but its title is not personal
+    // background. An open reminder can reach a still-private draft.
     let synced = call(
         &owner,
         context::target(context::SYNC),
         json!({
-            "deviceId":"laboratory","deviceName":"Notebook","enabledSources":["notes"],
-            "sections":{"notes":[note("Calibration",REQUEST), note(PRIVATE,"Bring chairs.")]}
+            "deviceId":"laboratory","deviceName":"Notebook","enabledSources":["notes","reminders"],
+            "sections":{
+                "notes":[note("Calibration",REQUEST), note(MIXED_TITLE,"Bring chairs.")],
+                "reminders":[{"title":PRIVATE,"list":"Home","priority":0,
+                    "dueIso":"","notesExcerpt":"","completed":false}]
+            }
         }),
     )
     .await;
@@ -193,6 +200,7 @@ async fn share(host: &Host, when: Share) {
     assert!(calls[1].request.tools.is_empty());
     let discovery = serde_json::to_string(&calls[0].request.messages).unwrap();
     assert!(discovery.contains(PRIVATE));
+    assert!(discovery.contains(MIXED_TITLE));
     let prompt = serde_json::to_string(&calls[1].request.messages).unwrap();
     assert!(prompt.contains(REQUEST));
     assert_eq!(
@@ -200,6 +208,7 @@ async fn share(host: &Host, when: Share) {
         !early
     );
     assert_eq!(prompt.contains(PRIVATE), !early);
+    assert!(!prompt.contains(MIXED_TITLE));
     let comments = host
         .daemon()
         .workspaces()
