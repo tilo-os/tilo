@@ -810,6 +810,15 @@ tilo_test_env::scenario! {
             assert!(boot.blocks_install());
             assert!(report.components.iter().any(|c| c.kind == ComponentKind::Storage));
         }
+        // This MacBook and the Studio share a chip. The Studio's USB-A
+        // disk is not a boot path for the MacBook.
+        write(sys, path, "apple,j614c\0apple,t6041\0apple,arm-platform\0");
+        let laptop = linux::probe_root_for_arch(sys, "aarch64");
+        let laptop = SupportReport::import_json(&laptop.to_json().unwrap()).unwrap();
+        assert_eq!(laptop.identity.mac_identifier(), Some("Mac16,6"));
+        assert_eq!(laptop.identity.mac_model(), Some(("MacBook Pro", "M4 Max")));
+        assert_eq!(laptop.identity.development_guide(), None);
+        assert!(laptop.blocks_install());
         for other in [
             "apple,j313\0apple,t8112\0apple,arm-platform\0",
             "apple,j160\0apple,t8012\0apple,arm-platform\0",

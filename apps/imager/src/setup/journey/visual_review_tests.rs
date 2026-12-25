@@ -315,6 +315,7 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
         // Replacing the report must replace the link too.
         for (vendor, model, variant, link) in [
             ("Apple", "Mac16,10", "Apple M4", "#disk=apple-j773g"),
+            ("Apple", "Mac16,11", "Apple M4 Pro", "#mac=Mac16,11"),
             (
                 "Apple",
                 "Mac16,10",

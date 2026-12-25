@@ -50,15 +50,33 @@ const MAC_GUIDES: &[(&str, &str)] = &[
     ("Mac14,8", "apple,j180d"),
 ];
 
+// These models have an identification page only. Keep them out of the
+// external disk catalogue until a matching boot path has been verified.
+const MAC_MODELS_ONLY: &[(&str, &str)] = &[
+    ("Mac16,5", "apple,j616c"),
+    ("Mac16,6", "apple,j614c"),
+    ("Mac16,7", "apple,j616s"),
+    ("Mac16,8", "apple,j614s"),
+    ("Mac16,11", "apple,j773s"),
+];
+
+struct MatchedMac {
+    identifier: &'static str,
+    compatible: &'static str,
+    product: &'static str,
+    chip: &'static str,
+}
+
 impl DestinationIdentity {
-    fn matched_mac(&self) -> Option<(&'static str, &'static str, &'static str)> {
+    fn matched_mac(&self) -> Option<MatchedMac> {
         if self.manufacturer.as_deref()? != "Apple" {
             return None;
         }
         let model = self.model.as_deref()?;
         let board = self.board.as_deref();
-        let (_, compatible) = MAC_GUIDES
+        let &(identifier, compatible) = MAC_GUIDES
             .iter()
+            .chain(MAC_MODELS_ONLY)
             .find(|(id, compatible)| board.map_or(model == *id, |value| value == *compatible))?;
         let (.., product, chip) = crate::architecture::mac_board(compatible)?;
         let variant = self.variant.as_deref()?;
@@ -67,13 +85,24 @@ impl DestinationIdentity {
         {
             return None;
         }
-        Some((compatible, product, chip))
+        Some(MatchedMac {
+            identifier,
+            compatible,
+            product,
+            chip,
+        })
+    }
+
+    /// A catalogue identifier for the model page, independent of disk availability.
+    #[must_use]
+    pub fn mac_identifier(&self) -> Option<&'static str> {
+        self.matched_mac().map(|mac| mac.identifier)
     }
 
     /// Product and chip for a recognized Mac, leaving the raw identifier in the report.
     #[must_use]
     pub fn mac_model(&self) -> Option<(&'static str, &'static str)> {
-        self.matched_mac().map(|(_, product, chip)| (product, chip))
+        self.matched_mac().map(|mac| (mac.product, mac.chip))
     }
 
     /// Return a public guide key only when the scan agrees with the catalogue.
@@ -84,8 +113,10 @@ impl DestinationIdentity {
         let model = self.model.as_deref()?;
         let board = self.board.as_deref();
         if vendor == "Apple" {
-            let (compatible, ..) = self.matched_mac()?;
-            return Some(compatible.replace(',', "-"));
+            let mac = self.matched_mac()?;
+            return MAC_GUIDES
+                .contains(&(mac.identifier, mac.compatible))
+                .then(|| mac.compatible.replace(',', "-"));
         }
         let (manufacturer, product, guide) = sd_board(board?)?;
         if (vendor, model) != (manufacturer, product)
