@@ -212,7 +212,7 @@ final class FullAnalysisTests: XCTestCase {
         for decision in ["state:'notStarted',reason:'changed'", "state:'notStarted'", "state:null",
                          "state:'learned',facts:5", "state:'held',reason:'paused'", "state:'consumed'",
                          "reason:'changed'", "facts:5", "offerId:offer.offerId", "approval:null",
-                         "notesScope:'mixedSavedExcerpts'", "maxCalls:7"] {
+                         "notesScope:'mixedSavedExcerpts'", "maxCalls:7", "dayLimitMicros:'unmetered'"] {
             try await run("window.override = {output:{value:{...ready," + decision + "}}}")
             await rejected { try await self.engine.deviceContextStatus(person: self.owner, workspace: "studio") }
         }
@@ -240,6 +240,63 @@ final class FullAnalysisTests: XCTestCase {
         XCTAssertEqual(result, .learned(facts: 2))
         let calls = try await run("return calls.join(',')")
         XCTAssertEqual(calls, "analysis-offer,analysis-offer,analyze-once")
+    }
+
+    func testRemovingALimitNeedsANewOfferAndExplicitUnmeteredChoice() async throws {
+        let capped = try await offer()
+        XCTAssertEqual(capped.limit, .daily(micros: 1_000_000))
+        try await run("""
+            offer.offerId = 'c'.repeat(64); offer.dayLimitMicros = 'unmetered'
+            offer.approval = 'learnFromSavedContextOnceUnmetered'
+            """)
+        let current = try await offer()
+        XCTAssertEqual(current.limit, .unmetered)
+        XCTAssertFalse(current.retryFailedProfile)
+        await rejected { try await self.submit(capped) }
+        try await run("value = {state:'notStarted',reason:'changed'}")
+        let denied = try await submit(current)
+        XCTAssertEqual(denied, .notStarted(.changed))
+        try await run("""
+            offer.offerId = 'd'.repeat(64); offer.approval = 'retryFailedSavedContextOnceUnmetered'
+            delete offer.notesScope; offer.enabledSources = ['calendar']; value = offer
+            """)
+        let retry = try await offer()
+        XCTAssertEqual(retry.limit, .unmetered)
+        XCTAssertTrue(retry.retryFailedProfile)
+        await rejected { try await self.submit(current) }
+        try await run("value = {state:'learned',facts:3}")
+        let result = try await submit(retry)
+        XCTAssertEqual(result, .learned(facts: 3))
+        await rejected { try await self.submit(retry) }
+        let calls = try await run("return calls.join(',')")
+        XCTAssertEqual(calls, "analysis-offer,analysis-offer,analyze-once,analysis-offer,analyze-once")
+    }
+
+    func testNeitherIntentCanSupplyMissingOrContradictoryTerms() async throws {
+        let old = try await offer()
+        for intent in ["learnFromSavedContextOnce", "retryFailedSavedContextOnce"] {
+            for amount in ["undefined", "null", "0", "-1", "1.5", "true", "''", "'0'", "'1'", "'unmetered '",
+                           "'UNMETERED'", "Number.MAX_SAFE_INTEGER+1"] {
+                for suffix in ["", "Unmetered"] {
+                    try await run("value = {...offer,approval:'\(intent)\(suffix)',dayLimitMicros:\(amount)}")
+                    await rejected { try await self.read() }
+                }
+            }
+            try await run("value = {...offer,approval:'\(intent)',dayLimitMicros:'unmetered'}")
+            await rejected { try await self.read() }
+            try await run("value = {...offer,approval:'\(intent)Unmetered'}")
+            await rejected { try await self.read() }
+        }
+        try await run("offer.dayLimitMicros = 'unmetered'; offer.approval = 'learnFromSavedContextOnceUnmetered'")
+        for change in ["approval:null", "approval:undefined", "notesScope:undefined", "maxCalls:6",
+                       "dayLimitMicros:{unmetered:true}", "expiresAtMs:Date.now()-1", "otherLimit:42"] {
+            try await run("value = {...offer,\(change)}")
+            await rejected { try await self.read() }
+        }
+        XCTAssertNil(engine.fullAnalysis.offer)
+        await rejected { try await self.submit(old) }
+        let writes = try await run("return calls.filter(a => a !== 'analysis-offer').join(',')")
+        XCTAssertEqual(writes, "")
     }
 
     func testStrictReceiptAndReplyVariants() async throws {

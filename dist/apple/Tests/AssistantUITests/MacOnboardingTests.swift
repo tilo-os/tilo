@@ -244,7 +244,8 @@ final class MacOnboardingTests: XCTestCase {
 
     private var approve: String { AssistantWords.learnApprove.said(["version": "7"]) }
 
-    private func review(_ visit: Visit, intro: AssistantCore.DayIntro = .notStarted, retry: Bool = false, notes: Bool = true) async throws {
+    private func review(_ visit: Visit, intro: AssistantCore.DayIntro = .notStarted, retry: Bool = false,
+                        notes: Bool = true, unmetered: Bool = false) async throws {
         try await visit.chooseModel(intro: intro)
         await visit.drive.until("review of the current saved version") { visit.drive.has(self.approve, role: "AXButton") }
         guard visit.drive.has(approve, role: "AXButton") else {
@@ -252,7 +253,10 @@ final class MacOnboardingTests: XCTestCase {
             throw NSError(domain: "No approval after " + calls, code: 1)
         }
         await visit.drive.settle()
-        XCTAssertTrue(visit.drive.shows(AssistantWords.learnCost.said))
+        XCTAssertEqual(visit.drive.shows(AssistantWords.learnCost.said), !unmetered)
+        XCTAssertEqual(visit.drive.shows(AssistantWords.learnNoLimit.said), unmetered)
+        XCTAssertEqual(visit.drive.shows(AssistantWords.learnUnmeteredCost.said), unmetered && !retry)
+        XCTAssertEqual(visit.drive.shows(AssistantWords.learnUnmeteredRetryCost.said), unmetered && retry)
         XCTAssertEqual(visit.drive.shows(AssistantWords.learnScope.said), !notes)
         XCTAssertEqual(visit.drive.shows(AssistantWords.learnNotesScope.said), notes)
         XCTAssertEqual(visit.drive.shows(AssistantWords.learnNotes.said), notes)
@@ -305,6 +309,49 @@ final class MacOnboardingTests: XCTestCase {
             let approval = try await visit.run("return records.approved")
             XCTAssertEqual(approval, retry ? "retryFailedSavedContextOnce" : "learnFromSavedContextOnce")
             try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
+        }
+    }
+
+    func testUnmeteredReviewAndRetryNeedADeliberatePressAndFinishOnce() async throws {
+        if let fonts = ProcessInfo.processInfo.environment["TILO_FONTS_DIR"] {
+            Typeface.register(in: URL(fileURLWithPath: fonts))
+        }
+        for (retry, notes) in [(false, true), (true, true), (false, false), (true, false)] {
+            snapshot.forget()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            let visit = try open("{held:false,stopped:true,full:3,unmetered:true,failedProfile:\(retry),calendarOnly:\(!notes)}")
+            defer { visit.close() }
+            visit.window.setContentSize(NSSize(width: 880, height: 560))
+            try await review(visit, retry: retry, notes: notes, unmetered: true)
+            guard case .offered(let first) = visit.model.macContext.learning else { return XCTFail("No review") }
+            XCTAssertEqual(first.limit, .unmetered)
+            if notes {
+                for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                    visit.window.appearance = NSAppearance(named: appearance)
+                    await visit.drive.settle(280)
+                    visit.drive.picture("unmetered-\(retry ? "retry" : "first")-\(appearance.rawValue)", of: visit.window.contentView)
+                }
+            }
+            visit.drive.key("\r", code: 36)
+            await visit.drive.settle()
+            XCTAssertEqual(visit.model.macContext.learning, .offered(first))
+            if notes { visit.drive.key("\u{1b}", code: 53) }
+            else { visit.drive.key(" ", code: 49) }
+            await visit.drive.until("Escape or Space on the focused Cancel button dismisses the offer") {
+                visit.model.macContext.learning == .idle
+            }
+            visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+            await visit.drive.until("a fresh decision") { visit.drive.has(self.approve, role: "AXButton") }
+            await visit.source.approveMacLearning(first)
+            try await visit.assertWrites(["create-agent", "set-assignments"])
+            visit.drive.press(approve, role: "AXButton")
+            let next = AssistantWords.setupMacContinue.said
+            await visit.drive.until("the verified briefing") { visit.drive.has(next, role: "AXButton") }
+            let approval = try await visit.run("return records.approved")
+            XCTAssertEqual(approval, retry ? "retryFailedSavedContextOnceUnmetered" : "learnFromSavedContextOnceUnmetered")
+            visit.drive.press(next, role: "AXButton")
+            try await visit.finish()
+            try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once", "finish-intro"])
         }
     }
 
@@ -396,11 +443,12 @@ final class MacOnboardingTests: XCTestCase {
         for failure in ["lost", "different", "uncertain", "changedAfter", "wrongCount", "mixedStatus"] {
             snapshot.forget()
             UserDefaults.standard.removePersistentDomain(forName: suite)
-            let visit = try open("{held:false,stopped:true,full:3,\(failure):true}")
+            let unmetered = failure == "uncertain"
+            let visit = try open("{held:false,stopped:true,full:3,unmetered:\(unmetered),\(failure):true}")
             let records: String
             do {
                 defer { visit.close() }
-                try await review(visit)
+                try await review(visit, unmetered: unmetered)
                 visit.drive.press(approve, role: "AXButton")
                 await visit.drive.until("hold or uncertain result") {
                     visit.model.macContext.contextCheck == .unavailable
@@ -477,11 +525,11 @@ final class MacOnboardingTests: XCTestCase {
     }
 
     func testFinishedLearningSurvivesFreshPreferencesAndStaleFlagsCannotSkipReview() async throws {
-        let first = try open("{held:false,stopped:true,full:3}")
+        let first = try open("{held:false,stopped:true,full:3,unmetered:true}")
         let saved: String
         do {
             defer { first.close() }
-            try await review(first)
+            try await review(first, unmetered: true)
             first.drive.press(approve, role: "AXButton")
             let next = AssistantWords.setupMacContinue.said
             await first.drive.until("learned and released") { first.drive.has(next, role: "AXButton") }
@@ -653,7 +701,8 @@ final class MacOnboardingTests: XCTestCase {
     }
 
     func testPeerRejectsAChangedOwnerExpiredOfferOldHostAndForeignStatus() async throws {
-        for scenario in ["oldHost", "expired", "move", "foreign", "legacyOffer", "legacyRetry", "missingScope"] {
+        for scenario in ["oldHost", "expired", "move", "foreign", "legacyOffer", "legacyRetry", "missingScope",
+                         "zeroLimit", "removedWithoutConsent", "retryWithoutFailure"] {
             snapshot.forget()
             UserDefaults.standard.removePersistentDomain(forName: suite)
             let visit = try open("{held:false,stopped:true,full:3,\(scenario):\(scenario != "move")}")
@@ -767,12 +816,17 @@ final class MacOnboardingTests: XCTestCase {
         await visit.drive.until("proved no start") { visit.drive.shows(AssistantWords.learnChanged.said) }
         XCTAssertEqual(visit.model.macContext.learning, .held(.changed))
         XCTAssertFalse(visit.engine.fullAnalysis.submitted)
+        try await visit.run("offer.dayLimitMicros = 'unmetered'; offer.approval = 'learnFromSavedContextOnceUnmetered'")
         visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
-        await visit.drive.until("a new offer") { visit.drive.has(self.approve, role: "AXButton") }
+        await visit.drive.until("new spending terms") { visit.drive.shows(AssistantWords.learnUnmeteredCost.said) }
         await visit.source.approveMacLearning(first)
+        let refused = try await visit.run("return records.approved")
+        XCTAssertEqual(refused, "learnFromSavedContextOnce")
         try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
         visit.drive.press(approve, role: "AXButton")
         await visit.drive.until("one accepted review") { visit.model.macContext.isBriefingReady }
+        let accepted = try await visit.run("return records.approved")
+        XCTAssertEqual(accepted, "learnFromSavedContextOnceUnmetered")
         try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once", "analyze-once"])
     }
 
@@ -795,11 +849,14 @@ final class MacOnboardingTests: XCTestCase {
         XCTAssertFalse(observations.contains("observe:analyze-once"))
     }
 
-    func testMissingDailyLimitExplainsTheWorkspaceDecisionWithoutSettingIt() async throws {
+    func testLimitHoldCannotDistinguishZeroFromAnOlderHostOrAuthorizeSpend() async throws {
         let visit = try open("{held:false,stopped:true,full:3,limitMissing:true}")
         defer { visit.close() }
         try await visit.chooseModel()
         await visit.drive.until("owner's daily limit decision") { visit.drive.shows(AssistantWords.learnLimit.said) }
+        XCTAssertTrue(visit.drive.shows("Analysis is blocked"))
+        XCTAssertFalse(visit.drive.shows("USD 0.00"))
+        XCTAssertFalse(visit.drive.shows(AssistantWords.learnNoLimit.said))
         XCTAssertFalse(visit.drive.has(approve, role: "AXButton"))
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             visit.window.appearance = NSAppearance(named: appearance)
@@ -876,6 +933,9 @@ final class MacOnboardingTests: XCTestCase {
     const factCount = records.failedProfile ? 2 : 5;
     if (records.failedProfile) Object.assign(offer, {
       approval:'retryFailedSavedContextOnce',parts:1,enabledSources:['notes'],dayLimitMicros:5000000});
+    if (records.unmetered) Object.assign(offer, {
+      offerId:(records.failedProfile ? 'ed' : 'ef').repeat(32),dayLimitMicros:'unmetered',
+      approval:records.failedProfile ? 'retryFailedSavedContextOnceUnmetered' : 'learnFromSavedContextOnceUnmetered'});
     if (records.calendarOnly) {
       offer.enabledSources = ['calendar'];
       delete offer.notesScope;
@@ -915,6 +975,10 @@ final class MacOnboardingTests: XCTestCase {
               return receipt(old);
             }
             if (records.missingScope) return receipt({...offer,notesScope:undefined});
+            if (records.zeroLimit) return receipt({...offer,dayLimitMicros:0});
+            if (records.removedWithoutConsent) return receipt({...offer,dayLimitMicros:'unmetered'});
+            if (records.retryWithoutFailure) return receipt({...offer,dayLimitMicros:'unmetered',
+              approval:'retryFailedSavedContextOnceUnmetered'});
             if (records.expired) return receipt({...offer,expiresAtMs:Date.now()-1});
             if (records.decision) return receipt(records.decision);
             if (records.limitMissing) return receipt({state:'held',reason:'spendLimitRequired'});
@@ -924,7 +988,8 @@ final class MacOnboardingTests: XCTestCase {
               {state:'learned',facts:records.different ? 2 : factCount});
             return receipt(offer);
           }
-          if (records.attempt || args.offerId !== offer.offerId || args.expiresAtMs !== offer.expiresAtMs ||
+          if (records.attempt || Object.keys(args).sort().join() !== 'approval,expiresAtMs,offerId,version' ||
+              args.offerId !== offer.offerId || args.expiresAtMs !== offer.expiresAtMs ||
               args.approval !== offer.approval) return unknown();
           records.approved = args.approval;
           if (records.preclaim) {

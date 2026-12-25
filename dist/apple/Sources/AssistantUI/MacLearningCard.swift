@@ -66,7 +66,7 @@ struct MacLearningCard: View {
             details(review)
             VStack(alignment: .leading, spacing: 4) {
                 Text((review.sources.contains(.notes) ? AssistantWords.learnNotesScope : .learnScope).said)
-                Text(AssistantWords.learnCost.said).foregroundStyle(Token.ink)
+                Text(review.costWarning.said).foregroundStyle(Token.ink)
             }
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
@@ -92,7 +92,6 @@ struct MacLearningCard: View {
 
     private func details(_ review: MacLearningReview) -> some View {
         let language = AssistantWords.language
-        let cap = Decimal(review.dayLimitMicros) / 1_000_000
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 16) {
                 row(.learnSaved, review.recorded.formatted(.dateTime.day().month().year().hour().minute().second().timeZone().locale(language)))
@@ -110,7 +109,7 @@ struct MacLearningCard: View {
                 row(.learnDestination, review.destination, width: 100)
             }
             HStack(alignment: .top, spacing: 0) {
-                row(.learnCap, cap.formatted(.currency(code: "USD").presentation(.isoCode).precision(.fractionLength(2...6)).locale(language)))
+                row(.learnCap, review.limitText)
                 row(.learnExpiry, review.expires.formatted(.dateTime.day().month().hour().minute().timeZone().locale(language)), width: 100)
             }
         }
@@ -123,6 +122,24 @@ struct MacLearningCard: View {
         }
         .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private extension MacLearningReview {
+    var limitText: String {
+        switch limit {
+        case .daily(let micros):
+            (Decimal(micros) / 1_000_000).formatted(.currency(code: "USD").presentation(.isoCode)
+                .precision(.fractionLength(2...6)).locale(AssistantWords.language))
+        case .unmetered: AssistantWords.learnNoLimit.said
+        }
+    }
+
+    var costWarning: AssistantWords {
+        switch limit {
+        case .daily: .learnCost
+        case .unmetered: retryFailedProfile ? .learnUnmeteredRetryCost : .learnUnmeteredCost
+        }
     }
 }
 

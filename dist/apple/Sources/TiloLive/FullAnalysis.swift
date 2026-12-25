@@ -1,5 +1,6 @@
 #if os(macOS)
 import enum AssistantCore.MacAnalysisHold
+import enum AssistantCore.MacLearningLimit
 import Foundation
 
 /// A confirmation refers to exactly one read in this page. Only the engine
@@ -11,12 +12,18 @@ package struct FullAnalysisReview: Equatable, Sendable, CustomReflectable, Custo
     package let parts: UInt32
     package let enabledSources: [String]
     package let model, destination: String
-    package let dayLimitMicros: UInt64
-    fileprivate enum Approval: String, Decodable, Sendable {
+    package let limit: MacLearningLimit
+    enum Approval: String, CaseIterable, Decodable, Sendable {
         case learnFromSavedContextOnce, retryFailedSavedContextOnce
+        case learnFromSavedContextOnceUnmetered, retryFailedSavedContextOnceUnmetered
     }
     fileprivate let approval: Approval
-    package var retryFailedProfile: Bool { approval == .retryFailedSavedContextOnce }
+    package var retryFailedProfile: Bool {
+        switch approval {
+        case .learnFromSavedContextOnce, .learnFromSavedContextOnceUnmetered: false
+        case .retryFailedSavedContextOnce, .retryFailedSavedContextOnceUnmetered: true
+        }
+    }
 
     package var description: String { "Private learning review" }
     package var customMirror: Mirror { Mirror(self, children: []) }
@@ -76,18 +83,29 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
                 guard fields.allKeys.count == 13 else { throw invalid }
             }
             let model = try text("model"), destination = try text("destination")
-            let limit = try fields.decode(UInt64.self, forKey: "dayLimitMicros")
+            // The intent and the mandatory limit must agree. Never derive an
+            // approval from a setting, a missing field or an earlier review.
+            let limit: MacLearningLimit
+            switch approval {
+            case .learnFromSavedContextOnce, .retryFailedSavedContextOnce:
+                let micros = try fields.decode(UInt64.self, forKey: "dayLimitMicros")
+                guard micros > 0, micros <= bound else { throw invalid }
+                limit = .daily(micros: micros)
+            case .learnFromSavedContextOnceUnmetered, .retryFailedSavedContextOnceUnmetered:
+                guard try fields.decode(String.self, forKey: "dayLimitMicros") == "unmetered" else { throw invalid }
+                limit = .unmetered
+            }
             guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
                   try fields.decode(Int.self, forKey: "version") == 3,
                   try fields.decode(Int.self, forKey: "maxCalls") == 7,
                   let number = UInt64(generation), number > 0, String(number) == generation,
-                  recorded > 0, recorded < expiry, expiry <= bound, limit > 0, limit <= bound,
+                  recorded > 0, recorded < expiry, expiry <= bound,
                   parts > 0, !sources.isEmpty, Set(sources).count == sources.count,
                   !sources.contains(where: { $0.isEmpty }), !model.contains(id), !destination.contains(id)
             else { throw invalid }
             self = .offered(Protected(id), FullAnalysisReview(generation: generation, recordedAtMs: recorded,
                 expiresAtMs: expiry, parts: parts, enabledSources: sources, model: model,
-                destination: destination, dayLimitMicros: limit, approval: approval))
+                destination: destination, limit: limit, approval: approval))
         case ("held", 2):
             self = .result(.held(try fields.decode(MacAnalysisHold.self, forKey: "reason")))
         case ("notStarted", 2):

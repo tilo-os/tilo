@@ -1,6 +1,13 @@
 #if os(macOS)
 import Foundation
 
+/// Only explicit terms from a verified offer can reach a review. A missing
+/// field or a stopped (zero) allowance cannot represent an uncapped offer.
+package enum MacLearningLimit: Equatable, Sendable {
+    case daily(micros: UInt64)
+    case unmetered
+}
+
 /// The review has a unique, local identity even when a later offer looks
 /// identical. Neither this view data nor the approval belongs in a snapshot.
 public struct MacLearningReview: Equatable, Sendable, CustomReflectable, CustomStringConvertible {
@@ -10,14 +17,14 @@ public struct MacLearningReview: Equatable, Sendable, CustomReflectable, CustomS
     package let parts: UInt32
     package let sources: [MacContextSource]
     package let model, destination: String
-    package let dayLimitMicros: UInt64
+    package let limit: MacLearningLimit
     package let retryFailedProfile: Bool
 
     package init(generation: String, recorded: Date, expires: Date, parts: UInt32, sources: [MacContextSource],
-                 model: String, destination: String, dayLimitMicros: UInt64, retryFailedProfile: Bool) {
+                 model: String, destination: String, limit: MacLearningLimit, retryFailedProfile: Bool) {
         self.generation = generation; self.recorded = recorded; self.expires = expires
         self.parts = parts; self.sources = sources; self.model = model; self.destination = destination
-        self.dayLimitMicros = dayLimitMicros
+        self.limit = limit
         self.retryFailedProfile = retryFailedProfile
     }
 

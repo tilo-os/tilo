@@ -134,7 +134,10 @@ private struct SetupStepSurface: View {
         // Give the picker room before it scrolls. The enclosing frame still centers a card that fits.
         if let step = model.setupBackStep { return step == .model && !model.models.isEmpty ? 8 : 28 }
         if case .needsModel = model.setup { return 8 }
-        if showsMacStep, case .offered = model.macContext.learning { return 23 }
+        if showsMacStep, case .offered(let review) = model.macContext.learning {
+            // Keep the entire no-limit disclosure and actions visible at 880 × 560.
+            return review.limit == .unmetered ? 18 : 23
+        }
         #endif
         return 28
     }

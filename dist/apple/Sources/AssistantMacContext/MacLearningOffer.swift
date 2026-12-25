@@ -39,7 +39,7 @@ struct MacLearningOffer {
             recorded: Date(timeIntervalSince1970: Double(value.recordedAtMs) / 1000),
             expires: Date(timeIntervalSince1970: Double(value.expiresAtMs) / 1000),
             parts: value.parts, sources: sources, model: value.model,
-            destination: value.destination, dayLimitMicros: value.dayLimitMicros, retryFailedProfile: value.retryFailedProfile)
+            destination: value.destination, limit: value.limit, retryFailedProfile: value.retryFailedProfile)
     }
 
     func matches(_ status: DeviceContextStatusDTO) -> Bool {

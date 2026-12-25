@@ -129,6 +129,12 @@ public enum EngineScript {
     };
     """#
 
+    #if os(macOS)
+    private static let learningApprovals = FullAnalysisReview.Approval.allCases.map { literal($0.rawValue) }.joined(separator: ",")
+    #else
+    private static let learningApprovals = ""
+    #endif
+
     private static let source = #"""
     (() => {
       'use strict';
@@ -562,7 +568,7 @@ public enum EngineScript {
             if (!owner || !fullReview || device.analysisFullVersion !== 3 || argument?.version !== 3) return unknown(provider, action);
             const count = Object.keys(argument).length;
             if (action === 'analysis-offer' ? count !== (originCheck ? 2 : 1) || hidden != null :
-                count !== 3 || !['learnFromSavedContextOnce', 'retryFailedSavedContextOnce'].includes(argument.approval) ||
+                count !== 3 || ![\#(learningApprovals)].includes(argument.approval) ||
                 !Number.isSafeInteger(argument.expiresAtMs) || argument.expiresAtMs <= Date.now() ||
                 hidden?.field !== 'offerId' || !secret.trim()) return unknown(provider, action);
           }
@@ -602,13 +608,13 @@ public enum EngineScript {
                   !value ||
                   // Older v3 peers can pass a learning decision through as status.
                   // Reject its top-level keys before the extensible status decoder drops them.
-                  (briefing && ['state', 'reason', 'facts', 'offerId', 'approval', 'notesScope', 'maxCalls', 'noteOrigin', 'checkNoteOrigin']
+                  (briefing && ['state', 'reason', 'facts', 'offerId', 'approval', 'notesScope', 'maxCalls', 'dayLimitMicros', 'noteOrigin', 'checkNoteOrigin']
                     .some(key => Object.hasOwn(value, key))) ||
                   (learning && (value.state === 'noteOriginSupported') !== originCheck) ||
                   (learning && value.state === 'fullOffered' && (action !== 'analysis-offer' || value.version !== 3 ||
                     value.maxCalls !== 7 || !Number.isSafeInteger(value.recordedAtMs) ||
                     !Number.isSafeInteger(value.expiresAtMs) || !Number.isSafeInteger(value.parts) ||
-                    !Number.isSafeInteger(value.dayLimitMicros))) ||
+                    (value.dayLimitMicros !== 'unmetered' && !Number.isSafeInteger(value.dayLimitMicros)))) ||
                   (learning && value.state === 'learned' && !Number.isSafeInteger(value.facts))) {
                 return JSON.stringify({error: {code: 'unanswered'}});
               }
