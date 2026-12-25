@@ -199,9 +199,12 @@ pub(in crate::agents) async fn briefing_model(
 }
 
 impl BriefingModel {
-    pub(in crate::agents) async fn check_reserve(&self, reserve: u64) -> Result<(), AnalysisHold> {
+    pub(in crate::agents) async fn check_reserve(
+        &self,
+        calls: Vec<(u64, u32)>,
+    ) -> Result<(), AnalysisHold> {
         let model = self.selected.model.clone();
-        tokio::task::spawn_blocking(move || model.check_analysis_reserve(reserve))
+        tokio::task::spawn_blocking(move || model.check_analysis_reserve(&calls))
             .await
             .map_err(|_| AnalysisHold::Unavailable)?
     }
@@ -213,7 +216,7 @@ impl BriefingModel {
         stage: u8,
         instructions: String,
         evidence: String,
-        limits: (u32, Duration, u64),
+        limits: (u32, Duration),
     ) -> Result<String, AnalysisHold> {
         let Selected {
             model,
@@ -221,8 +224,10 @@ impl BriefingModel {
             spender,
             ..
         } = self.selected;
-        let (tokens, timeout, reserve) = limits;
-        let model = model.reserving(reserve).for_analysis_once(input, stage);
+        let (tokens, timeout) = limits;
+        // The normal answerer prices and reserves the actual assembled request
+        // before consuming its single handoff, then reconciles provider usage.
+        let model = model.for_analysis_once(input, stage);
         let store = workspaces.clone();
         let stopped = Arc::new(AtomicBool::new(false));
         let mut cancel = CancelOnDrop(Some(Arc::clone(&stopped)));

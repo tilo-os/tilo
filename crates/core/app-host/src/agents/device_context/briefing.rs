@@ -6,7 +6,7 @@ use std::time::Duration;
 use tilo_actions::remote::{
     person_device_context::AnalysisHold, person_initiative::SnapshotOptions,
 };
-use tilo_person_services::model_answers::ModelDescriptor;
+use tilo_person_services::model_answers::{ModelDescriptor, estimated_text_tokens};
 use tilo_person_services::person_device_context::analysis::{
     AnalysisCheck, AnalysisInput, AnalysisScope,
 };
@@ -55,7 +55,7 @@ impl Prepared {
         })
     }
 
-    fn estimate(&self, model: &ModelDescriptor) -> Result<u64, AnalysisHold> {
+    fn estimate(&self, model: &ModelDescriptor) -> Result<Vec<(u64, u32)>, AnalysisHold> {
         let instructions = ground_instructions();
         let plan = super::profile::plan_prompt(&instructions);
         let critical = format!("{}{instructions}", prompts::CRITICAL_REVIEW_SYSTEM_PROMPT);
@@ -76,10 +76,14 @@ impl Prepared {
             (&plan, self.base.len()),
             (&critical, self.base.len()),
         ];
-        prompts.into_iter().try_fold(0u64, |total, (prompt, size)| {
-            let (_, _, cost) = limits(model, size.saturating_add(prompt.len()), i64::MAX)?;
-            total.checked_add(cost).ok_or(AnalysisHold::Budget)
-        })
+        prompts
+            .into_iter()
+            .map(|(prompt, size)| {
+                let (output, _, bytes) =
+                    limits(model, size.saturating_add(prompt.len()), i64::MAX)?;
+                Ok((bytes, output))
+            })
+            .collect()
     }
 }
 
@@ -124,9 +128,8 @@ fn check(scope: &AnalysisScope, current: &SnapshotOptions, limit: u64) -> Result
     Ok(())
 }
 
-// Allow for framing and reserve a complete answer. Use encoded input bytes,
-// including escapes, as a conservative bound instead of average token density.
-// Never drop a section to make the request fit.
+// Include the exact protected system suffix and leave room for framing.
+// Use the answerer's text estimate, both before approval and at each stage.
 fn limits(
     model: &ModelDescriptor,
     bytes: usize,
@@ -143,8 +146,12 @@ fn limits(
         .output_tokens()
         .min(16_384)
         .min(limits.map_or(u32::MAX, |l| l.max_output_tokens));
-    let prompt = bytes.saturating_add(SAVED.len()).saturating_add(512);
-    if output < 128 || prompt > window.saturating_sub(output as usize) {
+    let bytes = u64::try_from(bytes)
+        .ok()
+        .and_then(|b| b.checked_add(SAVED.len() as u64 + 2))
+        .ok_or(AnalysisHold::Incomplete)?;
+    let tokens = estimated_text_tokens(bytes).saturating_add(512);
+    if output < 128 || tokens > window.saturating_sub(output as usize) as u64 {
         return Err(AnalysisHold::Incomplete);
     }
     let timeout = limits.and_then(|l| l.plan_timeout_ms).unwrap_or(60_000);
@@ -154,15 +161,8 @@ fn limits(
     if millis == 0 {
         return Err(AnalysisHold::Expired);
     }
-    // Reserve against encoded bytes, not the cheaper average-token estimate.
     tilo_model_gateway::pricing::listed_price_of(&model.id).ok_or(AnalysisHold::Budget)?;
-    let reserve = tilo_model_gateway::pricing::estimated_max_cost_micros(
-        &model.id,
-        u64::try_from(prompt).map_err(|_| AnalysisHold::Incomplete)?,
-        u64::from(output),
-    )
-    .ok_or(AnalysisHold::Budget)?;
-    Ok((output, Duration::from_millis(millis), reserve))
+    Ok((output, Duration::from_millis(millis), bytes))
 }
 
 fn remaining(input: &AnalysisInput) -> i64 {
@@ -195,14 +195,11 @@ impl Review<'_> {
         )
         .await?;
         check(scope, &selected.options, selected.limit)?;
-        let bounds = limits(
+        let (output, timeout, _) = limits(
             &selected.descriptor,
             body.len().saturating_add(instructions.len()),
             remaining(input),
         )?;
-        if bounds.2 > selected.limit {
-            return Err(AnalysisHold::Budget);
-        }
         let raw = selected
             .ask(
                 self.workspaces,
@@ -210,7 +207,7 @@ impl Review<'_> {
                 stage,
                 format!("{instructions}\n\n{SAVED}"),
                 body,
-                bounds,
+                (output, timeout),
             )
             .await?;
         if !raw.trim_start().starts_with('{') {

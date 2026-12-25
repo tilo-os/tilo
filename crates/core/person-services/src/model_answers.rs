@@ -1774,15 +1774,32 @@ impl ModelAnswerer {
         answer
     }
 
-    /// Preview the charge for one reviewed, single-payer assessment. This
-    /// grants no reservation. The normal atomic reservation still gates dispatch.
-    pub fn check_analysis_reserve(&self, estimate: u64) -> Result<(), AnalysisHold> {
+    /// Price the assembled text and output allowance for each protected
+    /// request. Dispatch still reserves each actual request atomically.
+    pub fn check_analysis_reserve(&self, calls: &[(u64, u32)]) -> Result<(), AnalysisHold> {
         let [(payer, prior)] = self.spenders.as_slice() else {
             return Err(AnalysisHold::Budget);
         };
         if self.reviewed.is_none() || self.turn_budget.is_some() {
             return Err(AnalysisHold::Unavailable);
         }
+        if calls.len()
+            != usize::from(tilo_actions::remote::person_device_context::ANALYSIS_MAX_CALLS)
+        {
+            return Err(AnalysisHold::Incomplete);
+        }
+        let resolved = self.resolve().map_err(|_| AnalysisHold::Changed)?;
+        let estimate = calls.iter().try_fold(0_u64, |total, &(bytes, requested)| {
+            let cap = agent_provider_config::wire::output_cap(
+                &resolved.profile,
+                &resolved.model.id,
+                requested,
+            )
+            .map_err(|_| AnalysisHold::Incomplete)?;
+            let cost = estimate_cost_micros(&resolved.model.id, bytes, 0, cap)
+                .ok_or(AnalysisHold::Budget)?;
+            total.checked_add(cost).ok_or(AnalysisHold::Budget)
+        })?;
         self.models
             .spend
             .check_analysis_reserve(&self.spending_root(), payer, *prior, estimate)
@@ -2000,6 +2017,12 @@ fn answer_cost(model_id: &str, response: &ModelResponse) -> AnswerCost {
     }
 }
 
+/// Text allowance used by ordinary model reservations and context previews.
+#[must_use]
+pub const fn estimated_text_tokens(bytes: u64) -> u64 {
+    bytes.div_ceil(4)
+}
+
 #[cfg(feature = "agents")]
 fn estimate_call_cost_micros(
     model_id: &str,
@@ -2028,11 +2051,26 @@ fn estimate_call_cost_micros(
         add(&mut bytes, t.description.len());
         add(&mut bytes, t.input_schema.to_string().len());
     }
+    estimate_cost_micros(model_id, bytes, image_tokens, output_cap)
+}
+
+#[cfg(feature = "agents")]
+fn estimate_cost_micros(
+    model_id: &str,
+    bytes: u64,
+    image_tokens: u64,
+    output_cap: u32,
+) -> Option<u64> {
     tilo_model_gateway::pricing::estimated_max_cost_micros(
         model_id,
-        bytes.div_ceil(4).saturating_add(image_tokens),
+        estimated_text_tokens(bytes).saturating_add(image_tokens),
         u64::from(output_cap),
     )
+}
+
+#[cfg(not(feature = "agents"))]
+fn estimate_cost_micros(_: &str, _: u64, _: u64, _: u32) -> Option<u64> {
+    None
 }
 
 #[cfg(not(feature = "agents"))]

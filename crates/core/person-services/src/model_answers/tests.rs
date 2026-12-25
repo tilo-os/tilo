@@ -1008,6 +1008,23 @@ async fn priced_call_reserves_the_configured_wire_output_limit() {
 
     let price =
         tilo_model_gateway::pricing::estimated_max_cost_micros("gpt-6.2-sol", 1, 512).unwrap();
+    // The full Mac preview and dispatch use the same text estimate and
+    // configured wire cap. A preview must not reserve or spend the amount.
+    let (review, _) = model.clone().reviewed().unwrap();
+    let preview = |cap| {
+        review
+            .clone()
+            .spending_as(scout("2026-03-02", Some(cap)))
+            .check_analysis_reserve(&[(4, 4096); 7])
+    };
+    let total = price.checked_mul(7).unwrap();
+    assert_eq!(
+        preview(total.checked_sub(1).unwrap()),
+        Err(AnalysisHold::Budget)
+    );
+    assert_eq!(preview(total), Ok(()));
+    assert_eq!(preview(total), Ok(()));
+    assert!(scripted.asked().is_empty());
     let left = price.checked_sub(1).unwrap();
     let short = model.clone().within_budget(Some(TurnBudget::new(left)));
     let mut request = asking("Work");
