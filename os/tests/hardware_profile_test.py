@@ -124,6 +124,48 @@ class HardwareProfileTest(unittest.TestCase):
         subprocess.run([sys.executable, SCRIPT, "--check-export",
                         "--profile", profile, "--firmware-dir", staged], check=True)
 
+    def test_driver_store_uses_bound_packages_and_never_fills_gaps_from_rollback(self):
+        profile = "x1e80100-dell-latitude-7455"
+        store = self.root / "DriverStore/FileRepository"
+        active = store / "drivers.inf_arm64_live"
+        rollback = store / "drivers.inf_arm64_previous"
+        shutil.copytree(self.firmware, active)
+        shutil.copytree(self.firmware, rollback)
+        tree = "adsp_dtbs.elf"
+        (rollback / tree).write_bytes(b"old firmware")
+        # Simulate only the Windows calls. Two devices use the same package.
+        inventory = subprocess.CompletedProcess([], 0, b"OEM1.inf\r\noem1.inf\r\n")
+        with (
+            patch.object(subprocess, "run", return_value=inventory),
+            patch.object(stage_board_firmware, "driver_inf", return_value=active / "drivers.inf"),
+        ):
+            sources = stage_board_firmware.installed_packages(self.root, self.work)
+        self.assertEqual(sources, [active])
+        (active / tree).unlink()
+        with self.assertRaisesRegex(ValueError, "missing firmware"):
+            stage_board_firmware.select_files(profile, NAMES, sources, self.work)
+        self.assertFalse((self.work / profile).exists())
+        shutil.copyfile(self.firmware / tree, active / tree)
+        staged = stage_board_firmware.select_files(profile, NAMES, sources, self.work)
+        self.assertEqual((staged / tree).read_bytes(), (self.firmware / tree).read_bytes())
+
+    def test_driver_store_rejects_partial_inventory_and_unexpected_locations(self):
+        for status, output in [(1, b"oem1.inf"), (0, b""), (0, b"oem1.inf\n../other.inf")]:
+            inventory = subprocess.CompletedProcess([], status, output)
+            with (
+                self.subTest(status=status, output=output),
+                patch.object(subprocess, "run", return_value=inventory),
+                self.assertRaisesRegex(ValueError, "Windows"),
+            ):
+                stage_board_firmware.installed_packages(self.root, self.work)
+        inventory = subprocess.CompletedProcess([], 0, b"oem1.inf")
+        with (
+            patch.object(subprocess, "run", return_value=inventory),
+            patch.object(stage_board_firmware, "driver_inf", return_value=self.firmware / "other.inf"),
+            self.assertRaisesRegex(ValueError, "unexpected Driver Store location"),
+        ):
+            stage_board_firmware.installed_packages(self.root, self.work)
+
     def test_collector_resolves_multiple_driver_conflicts_in_one_retry(self):
         profile = "x1e80100-dell-latitude-7455"
         collector = stage_board_firmware.make_collector(profile, self.work)

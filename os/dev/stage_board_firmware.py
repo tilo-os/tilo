@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -124,21 +126,68 @@ def select_files(profile: str, names: tuple[str, ...], sources: list[Path], root
     return destination
 
 
+def driver_inf(system: Path, name: str) -> Path:
+    """Map Windows' published OEM name to the original INF in the Driver Store."""
+    import ctypes
+    from ctypes import wintypes
+
+    setup = ctypes.WinDLL(str(system / "setupapi.dll"), use_last_error=True)
+    locate = setup.SetupGetInfDriverStoreLocationW
+    locate.argtypes = (wintypes.LPCWSTR, ctypes.c_void_p, wintypes.LPCWSTR,
+                       wintypes.LPWSTR, wintypes.DWORD, wintypes.LPDWORD)
+    locate.restype = wintypes.BOOL
+    path = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+    if not locate(name, None, None, path, len(path), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return Path(path.value)
+
+
+def installed_packages(system: Path, root: Path) -> list[Path]:
+    # FileRepository also keeps packages for rollback. Only follow INFs bound
+    # to present devices, never a guess based on the newest directory or file.
+    store = system / "DriverStore/FileRepository"
+    if root.resolve().is_relative_to(store.resolve()):
+        raise ValueError("move the collector outside the Driver Store")
+    powershell = system / "WindowsPowerShell/v1.0/powershell.exe"
+    query = (
+        "$ErrorActionPreference = 'Stop'; "
+        "Get-PnpDevice -PresentOnly | Get-PnpDeviceProperty -KeyName DEVPKEY_Device_DriverInfPath | "
+        "ForEach-Object { $_.Data } | Where-Object { $_ -match '^oem[0-9]+[.]inf$' }"
+    )
+    try:
+        result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", query],
+                                capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("Windows took too long to list the drivers") from error
+    if result.returncode:
+        raise ValueError("Windows couldn’t list the drivers for connected devices")
+    names = set(result.stdout.decode("ascii").lower().splitlines())
+    if not names or not all(re.fullmatch(r"oem[0-9]+\.inf", name) for name in names):
+        raise ValueError("Windows didn’t return a usable list of installed drivers")
+    packages = set()
+    for name in sorted(names):
+        folder = driver_inf(system, name).parent
+        if folder.parent != store or folder.name in (".", "..") or linked(folder.lstat()):
+            raise ValueError(f"unexpected Driver Store location for {name}")
+        packages.add(folder)
+    return sorted(packages)
+
+
 def collect(profile: str, names: tuple[str, ...]):
     """Entry point for the portable archive. No profile selection on the laptop."""
     parser = argparse.ArgumentParser(description=f"Collect local firmware for {profile}")
     parser.add_argument("--source", type=Path, action="append", metavar="FOLDER",
                         help="use a driver export or repeat for selected driver folders from this laptop")
     args = parser.parse_args()
-    sources = args.source
-    if not sources:
-        if os.name != "nt" or not os.environ.get("SystemRoot"):
-            parser.error("run on the Windows laptop or select a driver export with --source")
-        sources = [Path(os.environ["SystemRoot"]) / "System32/DriverStore/FileRepository"]
+    if not args.source and (os.name != "nt" or not os.environ.get("SystemRoot")):
+        parser.error("run on the Windows laptop or select a driver export with --source")
+    root = Path(sys.argv[0]).resolve().parent
     try:
-        output = select_files(profile, names, sources, Path(sys.argv[0]).resolve().parent)
+        sources = args.source or installed_packages(Path(os.environ["SystemRoot"]) / "System32", root)
+        output = select_files(profile, names, sources, root)
     except (ValueError, OSError) as error:
-        parser.exit(1, f"Cannot collect firmware for {profile}: {error}\n")
+        hint = "" if args.source else "For a manual driver export, run this collector with --source FOLDER.\n"
+        parser.exit(1, f"Cannot collect firmware for {profile}: {error}\n{hint}")
     print(f"Copy this folder to the private builder: {output}")
 
 
