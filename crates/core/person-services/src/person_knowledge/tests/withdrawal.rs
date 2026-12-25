@@ -381,3 +381,43 @@ async fn clearing_one_mac_keeps_a_later_reviewed_mac_in_its_own_graph() {
     assert!(!kept.contains("Bramble"));
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn clearing_files_drops_a_file_alias_even_when_seeded_under_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let services = PersonServices::of(server.workspaces());
+    let (ws, wid, host) = hosted(&services).await;
+    let owner = caller(&cert).in_workspace(&ws);
+    let context = |verb, args| context_action(&host, wid, &cert, &owner, verb, args);
+    let graph = |name: &str| {
+        invoke_as(
+            &host,
+            wid,
+            &cert,
+            &owner,
+            person_knowledge::GRAPH,
+            json!({"entity":name}),
+        )
+    };
+
+    // Both names map to the same entity within this single seed. The scan
+    // has committed, but no worker has yet finished the mixed review.
+    let mut mixed = scan("desk", "Bramble", "Indigo harness");
+    mixed["enabledSources"] = json!(["files", "profile"]);
+    mixed["sections"]["profile"] = json!({"fullName":"Spindle"});
+    mixed["sections"]["files"][0]["stack"] = json!([]);
+    context(context::SYNC, mixed).await.unwrap();
+    let before = graph("Bramble").await.unwrap();
+    assert_eq!(before["center"]["canonicalName"], "Spindle");
+    assert_eq!(before["center"]["summary"], "Indigo harness");
+    context(context::CLEAR, json!({"deviceId":"desk","source":"files"}))
+        .await
+        .unwrap();
+    assert!(graph("Bramble").await.is_err());
+    let remaining = graph("Spindle").await.unwrap();
+    assert_eq!(remaining["center"]["canonicalName"], "Spindle");
+    assert!(!remaining.to_string().contains("Indigo harness"));
+    server.shutdown().await;
+}

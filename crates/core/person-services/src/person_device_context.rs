@@ -2039,20 +2039,16 @@ impl PersonServices {
             next.publication.generation = current.publication.generation.saturating_add(1);
             next.review_attempts.clear();
             for (id, old) in &current.devices {
-                if current.isolated(old) {
+                let withdrawn = match next.devices.get(id) {
+                    Some(new) => withdrawn_sources(old, &new.present_sources, &new.enabled_sources),
+                    None => withdrawn_sources(old, &[], &[]),
+                };
+                // A single seed can merge a file alias into a profile row.
+                // Retire that seed as a whole, even on an ordinary partial clear.
+                if current.isolated(old) || !withdrawn.is_empty() {
                     next.retire_graph_seeds(old);
                 }
-                let (present, enabled) = next
-                    .devices
-                    .get(id)
-                    .map(|new| {
-                        (
-                            new.present_sources.as_slice(),
-                            new.enabled_sources.as_slice(),
-                        )
-                    })
-                    .unwrap_or_default();
-                for source in withdrawn_sources(old, present, enabled) {
+                for source in withdrawn {
                     next.withdrawn_at
                         .insert(source, next.publication.generation);
                 }
