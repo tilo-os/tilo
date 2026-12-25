@@ -141,7 +141,7 @@ pub(super) struct Post<'a> {
     pub(super) profile: &'a ProviderProfile,
     pub(super) url: String,
     pub(super) secret: Option<&'a str>,
-    /// The model named, for the log only.
+    /// The model the caller selected.
     pub(super) model: &'a str,
     pub(super) budget: Duration,
     pub(super) delivery: Delivery,
@@ -180,6 +180,30 @@ impl Post<'_> {
             signs.event_came();
         }
         Ok(chunk)
+    }
+
+    /// A complete UTF-8 body. A length header can rule one out early, but
+    /// the bound applies to the bytes actually delivered, even without it.
+    async fn read_text(
+        &self,
+        mut response: reqwest::Response,
+        limit: usize,
+    ) -> Result<String, ProviderFailure> {
+        let too_large = || stream_failure("provider response exceeds limit");
+        if response
+            .content_length()
+            .is_some_and(|len| len > limit as u64)
+        {
+            return Err(too_large());
+        }
+        let mut text = Vec::new();
+        while let Some(chunk) = self.chunk(&mut response).await? {
+            if text.len().saturating_add(chunk.len()) > limit {
+                return Err(too_large());
+            }
+            text.extend_from_slice(&chunk);
+        }
+        String::from_utf8(text).map_err(|_| stream_failure("provider response was not UTF-8"))
     }
 
     /// `asked`, the request with what its provider is asked beside it
@@ -337,15 +361,8 @@ pub(super) async fn post(
     body: &serde_json::Value,
 ) -> Result<String, ProviderFailure> {
     let read = async {
-        let mut response = post.send(body).await?;
-        let mut text = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| lost())? {
-            if text.len().saturating_add(chunk.len()) > MAX_STREAM_BYTES {
-                return Err(stream_failure("provider response exceeds limit"));
-            }
-            text.extend_from_slice(&chunk);
-        }
-        String::from_utf8(text).map_err(|_| stream_failure("provider response was not UTF-8"))
+        post.read_text(post.send(body).await?, MAX_STREAM_BYTES)
+            .await
     };
     tokio::time::timeout(post.budget, read)
         .await
@@ -394,19 +411,85 @@ fn stream_error(error: StreamError) -> ProviderFailure {
     }
 }
 
-fn has_review_terminal(text: &str) -> bool {
-    // The general codec accepts status-less compatible providers.
-    // Here an explicit terminal replaces the final SSE event.
+// Allow 16 UTF-8 bytes per output token at 128k, even if escaped as six
+// JSON bytes each, with room for reasoning items and the rest of the
+// envelope. This is a fixed transport budget, independent of request knobs.
+pub(super) const MAX_SOL_REVIEW_BYTES: usize = 16 * 1024 * 1024;
+
+// The general codec accepts status-less compatible providers and treats
+// missing or unreadable counters as zero. Check the direct review's metadata
+// without allocating another copy of its output. The codec still owns the
+// answer, including the stop reason and the usage that goes to pricing.
+fn review_metadata<'a, U: serde::Deserialize<'a>>(
+    text: &'a str,
+    api: wire::Api,
+) -> Result<Option<U>, ProviderFailure> {
     #[derive(serde::Deserialize)]
-    struct Terminal<'a> {
-        status: &'a str,
+    struct Review<'a, U> {
+        #[serde(borrow)]
+        status: Option<&'a str>,
+        usage: Option<U>,
     }
-    matches!(
-        serde_json::from_str::<Terminal<'_>>(text),
-        Ok(Terminal {
-            status: "completed" | "incomplete"
-        })
-    )
+    let review: Review<'_, U> =
+        serde_json::from_str(text).map_err(|_| stream_failure("invalid review metadata"))?;
+    if api == wire::Api::Responses && !matches!(review.status, Some("completed" | "incomplete")) {
+        return Err(stream_failure("missing or failed review completion"));
+    }
+    Ok(review.usage)
+}
+
+fn check_sol_review(text: &str, api: wire::Api) -> Result<(), ProviderFailure> {
+    #[derive(serde::Deserialize, Default)]
+    struct Input {
+        #[serde(default)]
+        cached_tokens: u64,
+    }
+    #[derive(serde::Deserialize, Default)]
+    struct Output {
+        #[serde(default)]
+        reasoning_tokens: u64,
+    }
+    #[derive(serde::Deserialize)]
+    struct Counts {
+        input_tokens: Option<u64>,
+        output_tokens: Option<u64>,
+        input_tokens_details: Option<Input>,
+        output_tokens_details: Option<Output>,
+        prompt_tokens: Option<u64>,
+        completion_tokens: Option<u64>,
+        prompt_tokens_details: Option<Input>,
+        completion_tokens_details: Option<Output>,
+        total_tokens: Option<u64>,
+    }
+    let invalid = || stream_failure("invalid review usage");
+    let usage = review_metadata::<Counts>(text, api)?.ok_or_else(invalid)?;
+    let (input, output, cached, reasoning) = if api == wire::Api::Responses {
+        (
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.input_tokens_details,
+            usage.output_tokens_details,
+        )
+    } else {
+        (
+            usage.prompt_tokens,
+            usage.completion_tokens,
+            usage.prompt_tokens_details,
+            usage.completion_tokens_details,
+        )
+    };
+    let (Some(input), Some(output)) = (input, output) else {
+        return Err(invalid());
+    };
+    let total = input.checked_add(output).ok_or_else(invalid)?;
+    if total == 0
+        || cached.unwrap_or_default().cached_tokens > input
+        || reasoning.unwrap_or_default().reasoning_tokens > output
+        || usage.total_tokens.is_some_and(|reported| reported != total)
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 /// One neutral turn asked of `profile`'s `model`: written on its wire, sent,
@@ -459,20 +542,21 @@ pub(super) async fn turn(
             post.send_beside(&body, &asked).await?
         };
         if !streams {
-            let mut text = Vec::new();
-            while let Some(chunk) = post.chunk(&mut response).await? {
-                if text.len().saturating_add(chunk.len()) > MAX_STREAM_BYTES {
-                    return Err(stream_failure("provider response exceeds limit"));
-                }
-                text.extend_from_slice(&chunk);
-            }
-            let text = String::from_utf8(text)
-                .map_err(|_| stream_failure("provider response was not UTF-8"))?;
-            if post.delivery == Delivery::Protected
-                && api == wire::Api::Responses
-                && !has_review_terminal(&text)
-            {
-                return Err(stream_failure("missing or failed review completion"));
+            // Only whole_review selects unstreamed protected delivery on
+            // the direct OpenAI API. Never take the model from the reply.
+            let sol = post.delivery == Delivery::Protected
+                && post.model == "gpt-6.2-sol"
+                && matches!(api, wire::Api::Responses | wire::Api::Chat);
+            let limit = if sol {
+                MAX_SOL_REVIEW_BYTES
+            } else {
+                MAX_STREAM_BYTES
+            };
+            let text = post.read_text(response, limit).await?;
+            if sol {
+                check_sol_review(&text, api)?;
+            } else if post.delivery == Delivery::Protected && api == wire::Api::Responses {
+                review_metadata::<serde::de::IgnoredAny>(&text, api)?;
             }
             return wire::response(post.profile, request, &text)
                 .map_err(|error| stream_error(StreamError::Malformed(error.message)));

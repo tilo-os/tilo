@@ -68,13 +68,14 @@ type TurnResult = Result<neutral::ModelResponse, neutral::ModelError>;
 
 // Make the transport choice for the official profile, then send only to
 // loopback, preserving the selected route and its token-limit field.
-async fn whole(fixture: ProviderProfile) -> TurnResult {
+async fn whole(fixture: ProviderProfile, model: &str) -> TurnResult {
     let mut official = ProviderProfile::hosted(ProviderProtocol::OpenAiCompatible);
     if fixture.openai_api == Some(OpenAiApi::ChatCompletions) {
         official.openai_api = fixture.openai_api;
     }
     let request = request();
     let mut turn = review(&official, &request);
+    turn.model = model;
     let stream = !whole_review(&turn);
     turn.profile = &fixture;
     PersonProviders::new()
@@ -89,17 +90,19 @@ async fn whole(fixture: ProviderProfile) -> TurnResult {
 }
 
 async fn respond(api: OpenAiApi, status: u16, body: String) -> TurnResult {
+    respond_once(api, "gpt-6.2-sol", Reply::status(status).body(body)).await
+}
+
+async fn respond_once(api: OpenAiApi, model: &str, reply: Reply) -> TurnResult {
     let server = Responder::start(vec![
-        Reply::status(status)
-            .header("Content-Type", "application/json")
-            .body(body),
+        reply.header("Content-Type", "application/json"),
         Reply::status(500),
     ]);
-    let result = whole(local(&server, api)).await;
+    let result = whole(local(&server, api), model).await;
     let requests = server.drain_requests();
     assert_eq!(requests.len(), 1);
     let sent: Value = serde_json::from_slice(&requests[0].body).unwrap();
-    assert_eq!(sent["model"], "gpt-6.2-sol");
+    assert_eq!(sent["model"], model);
     for key in ["stream", "stream_options", "prompt_cache_key"] {
         assert!(sent.get(key).is_none());
     }
@@ -166,6 +169,55 @@ async fn a_large_plan_fits_whole_even_when_its_stream_exceeds_the_wire_budget() 
     }
 }
 
+fn token_fields(api: OpenAiApi) -> (&'static str, &'static str) {
+    match api {
+        OpenAiApi::Responses => ("input_tokens", "output_tokens"),
+        OpenAiApi::ChatCompletions => ("prompt_tokens", "completion_tokens"),
+    }
+}
+
+fn full_answer(api: OpenAiApi, words: &str) -> Value {
+    let mut value = answer(api, words);
+    let (input, output) = token_fields(api);
+    let usage = &mut value["usage"];
+    usage[input] = json!(922_000);
+    usage[format!("{input}_details")]["cached_tokens"] = json!(100_000);
+    usage[output] = json!(128_000);
+    usage[format!("{output}_details")]["reasoning_tokens"] = json!(8_000);
+    usage["total_tokens"] = json!(1_050_000);
+    value
+}
+
+#[tokio::test]
+async fn a_full_review_survives_json_escaping_and_settles_its_actual_usage() {
+    let escaped =
+        json!({"summary":" información".repeat(75_000),"notes":"“one”\n“two”"}).to_string();
+    let long = json!({"summary":" information".repeat(110_000)}).to_string();
+    assert!(escaped.len() < MAX_STREAM_BYTES && long.len() > MAX_STREAM_BYTES);
+    for api in APIS {
+        for words in [&escaped, &long] {
+            let mut value = full_answer(api, words);
+            if api == OpenAiApi::Responses && words == &long {
+                value["output"][0]["id"] = json!("rs_1");
+                value["output"][0]["encrypted_content"] = json!("a".repeat(512 * 1024));
+            }
+            let body = value.to_string().replace('ó', r"\u00f3");
+            assert!(body.len() > MAX_STREAM_BYTES);
+            let result = respond(api, 200, body).await.unwrap();
+            assert!(
+                matches!(result.message.content.last(), Some(Content::Text {text}) if text == words)
+            );
+            assert_eq!(result.stop_reason, StopReason::EndTurn);
+            assert_eq!(result.usage.input_tokens, 922_000);
+            assert_eq!(result.usage.cached_input_tokens, 100_000);
+            assert_eq!(result.usage.output_tokens, 128_000);
+            assert_eq!(result.usage.reasoning_tokens, 8_000);
+            assert_eq!(result.usage.total_tokens, 1_050_000);
+            assert_eq!(result.cost_micros, 5_228_000);
+        }
+    }
+}
+
 #[tokio::test]
 async fn parseable_output_under_a_limit_or_refusal_is_priced_but_cannot_be_used() {
     for api in APIS {
@@ -196,7 +248,9 @@ async fn parseable_output_under_a_limit_or_refusal_is_priced_but_cannot_be_used(
                 }
                 OpenAiApi::ChatCompletions => short["choices"][0]["finish_reason"] = json!(reason),
             }
-            let result = respond(api, 200, short.to_string()).await.unwrap();
+            // The terminal and usage arrive beyond the stream budget.
+            let body = format!("{}{short}", " ".repeat(MAX_STREAM_BYTES));
+            let result = respond(api, 200, body).await.unwrap();
             metered(&result);
             assert_eq!(result.stop_reason, stop);
             assert_eq!(result.tool_calls().unwrap_err().kind, kind);
@@ -205,7 +259,7 @@ async fn parseable_output_under_a_limit_or_refusal_is_priced_but_cannot_be_used(
 }
 
 #[tokio::test]
-async fn a_review_requires_one_bounded_answer_with_a_terminal() {
+async fn a_review_requires_one_answer_with_a_terminal() {
     for api in APIS {
         let mut missing = answer(api, "{}");
         let (object, key) = match api {
@@ -218,24 +272,122 @@ async fn a_review_requires_one_bounded_answer_with_a_terminal() {
             OpenAiApi::Responses => failed["status"] = json!("failed"),
             OpenAiApi::ChatCompletions => failed["choices"][0]["finish_reason"] = json!("pending"),
         }
-        let mut exact = answer(api, "{}").to_string();
-        exact.push_str(&" ".repeat(MAX_STREAM_BYTES.saturating_sub(exact.len())));
-        metered(&respond(api, 200, exact.clone()).await.unwrap());
-        exact.push(' ');
         for body in [
             missing.to_string(),
             failed.to_string(),
             String::from("{"),
-            exact,
+            format!("{}{{}}", answer(api, "{}")),
         ] {
             assert_eq!(
-                respond(api, 200, body).await.unwrap_err().kind,
+                respond(api, 200, format!("{}{body}", " ".repeat(MAX_STREAM_BYTES)))
+                    .await
+                    .unwrap_err()
+                    .kind,
                 ErrorKind::InvalidResponse
             );
         }
         for status in [403, 429, 503] {
             assert!(respond(api, status, "{}".to_owned()).await.is_err());
         }
+    }
+}
+
+#[tokio::test]
+async fn a_review_cannot_settle_on_missing_or_inconsistent_usage() {
+    for api in APIS {
+        let (input, output) = token_fields(api);
+        let mut value = answer(api, "{}");
+        let usage = value["usage"].take();
+        let mut missing = usage.clone();
+        missing.as_object_mut().unwrap().remove(output);
+        let mut wrong_type = usage.clone();
+        wrong_type[input] = json!("200");
+        let mut cached = usage.clone();
+        cached[format!("{input}_details")]["cached_tokens"] = json!(201);
+        let mut reasoning = usage.clone();
+        reasoning[format!("{output}_details")]["reasoning_tokens"] = json!(-1);
+        let mut inconsistent = usage;
+        inconsistent["total_tokens"] = json!(1);
+        for bad in [
+            Value::Null,
+            json!({(input):0, (output):0}),
+            json!({(input):u64::MAX, (output):1}),
+            missing,
+            wrong_type,
+            cached,
+            reasoning,
+            inconsistent,
+        ] {
+            value["usage"] = bad;
+            let body = format!("{}{value}", " ".repeat(MAX_STREAM_BYTES));
+            assert_eq!(
+                respond(api, 200, body).await.unwrap_err().kind,
+                ErrorKind::InvalidResponse
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_a_sol_review_gets_the_larger_body_and_every_byte_counts() {
+    let api = OpenAiApi::Responses;
+    let mut body = answer(api, "{}").to_string().into_bytes();
+    body.resize(MAX_STREAM_BYTES, b' ');
+    let other = "gpt-6.2-sol-extra";
+    assert!(
+        respond_once(api, other, Reply::status(200).body(body.clone()))
+            .await
+            .is_ok()
+    );
+    body.push(b' ');
+    let ordinary = Responder::start(vec![Reply::status(200).body(body.clone())]);
+    let failure = provider_call::host_complete(
+        &provider_builder().no_proxy().build().unwrap(),
+        &local(&ordinary, api),
+        None,
+        "gpt-6.2-sol",
+        request(),
+        tilo_test_env::hang_bound(),
+        crate::openai::Target::Standard,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(failure.model_error.kind, ErrorKind::InvalidResponse);
+    assert_eq!(ordinary.drain_requests().len(), 1);
+    assert_eq!(
+        respond_once(api, other, Reply::status(200).body(body.clone()))
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidResponse
+    );
+    body.push(0xff);
+    assert_eq!(
+        respond_once(api, "gpt-6.2-sol", Reply::status(200).body(body.clone()))
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidResponse
+    );
+    body.pop();
+    body.resize(provider_call::MAX_SOL_REVIEW_BYTES, b' ');
+    let exact = Reply::status(200)
+        .without_content_length()
+        .body(body.clone());
+    metered(&respond_once(api, "gpt-6.2-sol", exact).await.unwrap());
+    body.push(b' ');
+    let declared = Reply::status(200)
+        .without_content_length()
+        .header("Content-Length", &body.len().to_string());
+    let actual = Reply::status(200).without_content_length().body(body);
+    for reply in [declared, actual] {
+        assert_eq!(
+            respond_once(api, "gpt-6.2-sol", reply)
+                .await
+                .unwrap_err()
+                .kind,
+            ErrorKind::InvalidResponse
+        );
     }
 }
 
@@ -258,7 +410,7 @@ async fn dropping_a_review_closes_its_only_request_and_a_broken_body_cannot_comp
     });
     tokio::select! {
         () = started.notified() => {},
-        _ = whole(local(&server, OpenAiApi::Responses)) => panic!("returned before the body finished"),
+        _ = whole(local(&server, OpenAiApi::Responses), "gpt-6.2-sol") => panic!("returned before the body finished"),
     }
     tilo_test_env::within("the review connection closes", closed.notified()).await;
     assert_eq!(server.drain_requests().len(), 1);
@@ -266,7 +418,7 @@ async fn dropping_a_review_closes_its_only_request_and_a_broken_body_cannot_comp
         let _ = peer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n{");
     });
     assert_eq!(
-        whole(local(&broken, OpenAiApi::Responses))
+        whole(local(&broken, OpenAiApi::Responses), "gpt-6.2-sol")
             .await
             .unwrap_err()
             .kind,
