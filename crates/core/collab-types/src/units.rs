@@ -282,6 +282,9 @@ pub fn units_by_change(
     let mut current = held;
     let mut written = std::collections::BTreeMap::new();
     for change in changes {
+        // Start the diff at the current heads so Automerge records the patches as it
+        // applies this change. Otherwise every diff in the batch scans the whole record.
+        current.update_diff_cursor();
         if let Ok(wrote) = applying(&mut current, change, patterns) {
             written.insert(change.hash().0, wrote);
         }
@@ -427,8 +430,8 @@ mod tests {
         }
 
         phase a_push_puts_an_entry_into_the_outbox;
-        // Putting an entry in the outbox is what queues work for a device
-        // outside the workspace; settling one it already holds queues nothing.
+        // Only the push queues work, even if a single batch also settles the entry and
+        // edits the record, and the receiver was tracking earlier edits of its own.
         {
             let declared = vec![vec!["outbox".to_owned(), "*".to_owned()]];
             let mut doc = automerge::AutoCommit::new();
@@ -436,15 +439,21 @@ mod tests {
             doc.insert(&index, 0, "outbox/*").unwrap();
             let outbox = doc.put_object(ROOT, "outbox", ObjType::Map).unwrap();
             doc.commit();
+            doc.update_diff_cursor();
+            doc.put(ROOT, "title", "Drafts").unwrap();
+            let heads = doc.get_heads();
             let before = doc.clone();
             let entry = doc.put_object(&outbox, "m2", ObjType::Map).unwrap();
             doc.put(&entry, "k", "a0").unwrap();
             let value = doc.put_object(&entry, ITEM_VALUE, ObjType::Map).unwrap();
             doc.put(&value, "to", "bob@example.test").unwrap();
             let queued = doc.commit().unwrap();
-            let after = doc.document().clone();
-            let written = &units_by_change(before, &[after.get_change_by_hash(&queued).unwrap()], &declared)
-                [&queued.0];
+            doc.put(&value, "settled", "done").unwrap();
+            let settled = doc.commit().unwrap();
+            doc.put(ROOT, "title", "Sent").unwrap();
+            let renamed = doc.commit().unwrap();
+            let writes = units_by_change(before, &doc.get_changes(&heads), &declared);
+            let written = &writes[&queued.0];
             assert_eq!(
                 written.added,
                 vec![vec![
@@ -453,6 +462,11 @@ mod tests {
                 ]],
                 "the entry put into the outbox is what it queued"
             );
+            assert_eq!(written.units, written.added);
+            assert_eq!(writes[&settled.0].units, written.units);
+            assert!(writes[&settled.0].added.is_empty());
+            assert_eq!(writes[&renamed.0].units, vec![UnitPath::new()]);
+            assert_eq!(writes[&renamed.0].fields, vec![vec![PathStep::Field("title".into())]]);
         }
 
         phase a_write_of_a_units_container_writes_the_unit_beneath_it;
