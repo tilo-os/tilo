@@ -2,7 +2,7 @@
 //! Preserve positions: a withheld row must never shift another row's citation.
 use std::collections::BTreeSet;
 
-use super::super::{
+use super::{
     DistillOutput, DistilledFact, MAX_FACT, MAX_FACTS_PER_DISTILL, clean_single_line, sources,
 };
 use tilo_actions::remote::person_device_context::{
@@ -12,7 +12,7 @@ use tilo_actions::remote::person_device_context::{
     shareable_profile_field as shareable,
 };
 use tilo_person_services::person_device_context::{
-    analysis::supported_relations, open_loops::scan_src_tokens,
+    PendingDeviceDistillation, analysis::supported_relations, open_loops::scan_src_tokens,
 };
 
 pub(super) fn coverage(s: &DeviceContextSections) -> String {
@@ -79,7 +79,15 @@ pub(super) fn approved(
     s: &DeviceContextSections,
     observed: i64,
 ) -> Result<DeviceContextSections, AnalysisHold> {
-    let sections = DeviceContextSections {
+    let sections = profile_evidence(s, observed);
+    check_coverage(&sections)?;
+    Ok(sections)
+}
+
+// A fresh scan may have very little to say. Only a paid saved-version
+// repair needs a minimum amount of evidence before dispatch.
+pub(super) fn profile_evidence(s: &DeviceContextSections, observed: i64) -> DeviceContextSections {
+    DeviceContextSections {
         profile: s.profile.as_ref().map(approved_profile),
         files: s.files.as_ref().map(|items| {
             items
@@ -149,9 +157,7 @@ pub(super) fn approved(
             ..Default::default()
         }),
         ..Default::default()
-    };
-    check_coverage(&sections)?;
-    Ok(sections)
+    }
 }
 
 fn check_coverage(sections: &DeviceContextSections) -> Result<(), AnalysisHold> {
@@ -222,10 +228,23 @@ pub(super) fn ground(
     draft: &DistillOutput,
     review: &mut DistillOutput,
 ) -> Result<(), AnalysisHold> {
+    ground_profile(sections, None, Some(draft), review)?;
+    if review.facts.is_empty() {
+        return Err(Incomplete);
+    }
+    Ok(())
+}
+
+pub(super) fn ground_profile(
+    sections: &DeviceContextSections,
+    upload: Option<&PendingDeviceDistillation>,
+    draft: Option<&DistillOutput>,
+    review: &mut DistillOutput,
+) -> Result<(), AnalysisHold> {
     let disputed = |id: &str| {
         draft
-            .source_conflicts
-            .iter()
+            .into_iter()
+            .flat_map(|d| &d.source_conflicts)
             .chain(&review.source_conflicts)
             .any(|conflict| {
                 [&conflict.source_ref_a, &conflict.source_ref_b]
@@ -301,6 +320,17 @@ pub(super) fn ground(
                 if let Some(text) = sources::reviewed_note(sections, id, &claim) {
                     claim.text = text;
                     selected.push(("Apple Notes excerpts (author unknown)", claim));
+                } else if let Some(upload) = upload
+                    && id.starts_with("src:file-")
+                    && shareable(sentence)
+                    && let Some(text) =
+                        sources::observations(&upload.device_id, &upload.sections, &claim)
+                            .and_then(|mut items| items.pop()?.text)
+                {
+                    // Only the ordinary review sees file bodies. Keep the
+                    // same dated, editable properties as a later quick pass.
+                    claim.text = text;
+                    selected.push(("File excerpts (author unknown)", claim));
                 }
             }
         }
@@ -308,9 +338,6 @@ pub(super) fn ground(
     // The narrative may omit a citation or be entirely absent. It can
     // order independently grounded facts but cannot authorize any of them.
     selected.sort_by_key(|(_, f)| review.life_summary.find(&f.source).unwrap_or(usize::MAX));
-    if selected.is_empty() {
-        return Err(Incomplete);
-    }
     review.relations = edges;
     publish(selected, review)
 }

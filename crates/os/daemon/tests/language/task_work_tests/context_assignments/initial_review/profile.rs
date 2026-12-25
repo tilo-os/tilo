@@ -1,5 +1,7 @@
 //! A small initial upload can require a full profile. Test what an ordinary
 //! private conversation receives after the daemon has reopened its stores.
+mod fresh;
+
 use super::{
     Host, Member, Reply, ScriptedProvider, WhileAway, balance, call, close, context, enable_drafts,
     failed_review, host, initiative, reject, restart, reviewed, snapshot,
@@ -16,10 +18,15 @@ use tilo_person_services::person_learned as learned;
 
 const FIRST: &str = "I teach pottery at Cedar Hall.";
 const SECOND: &str = "I run the Juniper choir.";
-const SOURCE: &str = "Workshop notebook [src:note-001]";
+const SOURCE: &str = "Apple Notes excerpt (author unknown) [src:note-001]";
 
 fn note() -> Value {
-    snapshot(&format!("{FIRST} {SECOND}"))
+    let mut scan = snapshot(&format!("{FIRST} {SECOND}"));
+    scan["platform"] = json!("macos");
+    scan["clearDisabled"] = json!(true);
+    scan["sections"]["notes"][0]["origin"] = json!("appleNotes");
+    scan["sections"]["notes"][0]["modifiedIso"] = json!("2026-12-16T09:00:00Z");
+    scan
 }
 
 fn profile(script: &ScriptedProvider, malformed: bool) {
@@ -35,7 +42,7 @@ fn profile(script: &ScriptedProvider, malformed: bool) {
     script.then(Reply::text(r#"{"lifeSummary":"Workshop notes"}"#).costing(1));
     // Both statements appear in the note, but only one citation exists.
     let audited = json!({"lifeSummary":"Workshop notes","callsToAction":[], "facts":[
-        {"text":FIRST,"source":SOURCE},
+        {"text":FIRST,"source":"Workshop notebook [src:note-001]"},
         {"text":SECOND,"source":"Choir notebook [src:note-999]"}
     ]});
     script.then(Reply::text(&audited.to_string()).costing(1));
@@ -198,7 +205,7 @@ async fn mac_scan(owner: &Member, id: &str, excerpt: &str, scan_hash: &str) -> V
     let groups = [
         json!({"messages":[]}),
         json!({"notes":[{"title":"Workshop notebook","folder":"Classes",
-            "modifiedIso":"2026-12-16T09:00:00Z","excerpt":excerpt}]}),
+            "modifiedIso":"2026-12-16T09:00:00Z","origin":"appleNotes","excerpt":excerpt}]}),
         json!({"mail":[]}),
     ];
     let mut receipt = Value::Null;
@@ -251,14 +258,14 @@ fn a_paused_assistant_keeps_membership_and_receives_the_latest_mac_fact_after_re
             &owner,
             "prior",
             "I used to teach at Elm Hall.",
-            "7b54f90752d5b36c238f8da65e9b9569452230237d6158258fea7f29108ac1e0",
+            "8d9e469d63349305727454b92405ae20eabda8d561c4c561a983815f688bc306",
         )
         .await;
         let latest = mac_scan(
             &owner,
             "latest",
             &format!("{FIRST} {SECOND}"),
-            "5f2c5e7085707b9468f78112cfad6a83da7b43bdbb339948217e4909979275f0",
+            "c7fcdc658899de2bd4e8a2a84516f69aab1e4ef0494583426851fcafd7d18c66",
         )
         .await;
         assert_ne!(prior, latest);

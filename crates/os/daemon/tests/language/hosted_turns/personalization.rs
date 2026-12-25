@@ -177,12 +177,8 @@ async fn action(client: &Member, target: RemoteActionTarget, args: Value) -> Val
     output.value.unwrap_or_default()
 }
 
-async fn sync_note(host: &Host, owner: &Member, upload: &mut Value) -> Value {
-    let initial = upload["clearDisabled"] == true;
-    if !initial {
-        let base = action(owner, context::target(context::STATUS), json!({})).await;
-        upload["baseHash"] = base["devices"][0]["contentHash"].clone();
-    }
+// An explicit scan carries a signed origin and no conditional base.
+async fn sync_note(host: &Host, owner: &Member, upload: &Value, initial: bool) -> Value {
     let text = &upload["sections"]["notes"][0]["excerpt"];
     let status = action(owner, context::target(context::SYNC), upload.clone()).await;
     let mut changes = PersonServices::of(host.daemon().workspaces()).device_context_changes();
@@ -224,8 +220,8 @@ async fn upload(host: &Host, owner: &Member, text: &str, at: &str) -> Value {
     let mut upload = json!({
         "deviceId":"fictionalmac","deviceName":"Fictional Mac","platform":"macos","osVersion":"26.4",
         "enabledSources":["apps","browsing","calendar","contacts","files","mail","messages","notes","profile","reminders"],
-        "clearDisabled":text == OLD,
-        "sections":{"notes":[{"title":"Studio inventory","folder":"Field notes","excerpt":text,"modifiedIso":at}]}
+        "clearDisabled":true,
+        "sections":{"notes":[{"origin":"appleNotes","title":"Studio inventory","folder":"Field notes","excerpt":text,"modifiedIso":at}]}
     });
     if text == OLD {
         upload["sections"]["profile"] = json!({"fullName":"Robin Fiction","timezone":"UTC","locale":"en_US","computerName":"Fictional Mac"});
@@ -234,10 +230,17 @@ async fn upload(host: &Host, owner: &Member, text: &str, at: &str) -> Value {
         upload["sections"]["reminders"] =
             json!([{"title":REMINDER,"dueIso":"2027-01-03T08:30:00Z"}]);
     }
-    let ready = sync_note(host, owner, &mut upload).await;
+    let previous = action(owner, context::target(context::STATUS), json!({})).await;
+    let ready = sync_note(host, owner, &upload, text == OLD).await;
     if text == NEW {
         // This delta is based on the superseded revision. Neither the
         // edited bytes nor the completed review may be replaced by it.
+        upload["clearDisabled"] = json!(false);
+        upload["baseHash"] = previous["devices"][0]["contentHash"].clone();
+        upload["sections"]["notes"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("origin");
         upload["sections"]["notes"][0]["excerpt"] = json!(OLD);
         let sync = context::target(context::SYNC);
         let stale = owner.call(&sync.provider, sync.address, &upload).await;
@@ -449,18 +452,24 @@ fn review_booking(
         let note = |text, initial| {
             json!({
                 "deviceId":"fictionalmac","deviceName":"Fictional Mac","platform":"macos","osVersion":"26.4",
-                "enabledSources":["notes"],"clearDisabled":initial,
-                "sections":{"notes":[{"title":"Studio booking","folder":"Field notes","excerpt":text,
+                "enabledSources":["notes"],"clearDisabled":true,
+                "sections":{"notes":[{"origin":"appleNotes","title":"Studio booking","folder":"Field notes","excerpt":text,
                     "modifiedIso":if initial { "2026-12-22T09:00:00Z" } else { "2026-12-23T12:00:00Z" }}]}
             })
         };
         if let Some(old) = prior {
-            sync_note(host, &owner, &mut note(old, true)).await;
+            sync_note(host, &owner, &note(old, true), true).await;
             let facts = action(&owner, learned::target(learned::LIST), json!({})).await;
             assert_eq!(facts["facts"][0]["text"], old);
             assert_eq!(model.0.asked().len(), 6);
         }
-        let ready = sync_note(host, &owner, &mut note(latest, prior.is_none())).await;
+        let ready = sync_note(
+            host,
+            &owner,
+            &note(latest, prior.is_none()),
+            prior.is_none(),
+        )
+        .await;
         let calls = model.0.asked();
         assert_eq!(calls.len(), if prior.is_some() { 7 } else { 6 });
         let review = calls.last().unwrap();

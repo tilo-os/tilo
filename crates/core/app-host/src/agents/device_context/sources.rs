@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use tilo_actions::remote::person_device_context::NoteOrigin;
 use tilo_person_services::person_device_context::open_loops::scan_src_tokens;
 use tilo_person_services::person_learned::ObservedFact;
 use tilo_workspace_agent::learned::{MAX_FACT, Observation};
@@ -268,6 +269,14 @@ pub(super) fn reviewed_note(
     Some(text)
 }
 
+/// Only canonical citations resolved against a signed row reach memory.
+pub(super) fn attribute_document(source: &mut String) {
+    if source.starts_with("[src:note-") {
+        let label = NoteOrigin::attribution(Some(NoteOrigin::AppleNotes));
+        *source = format!("{label} {source}");
+    }
+}
+
 /// A model can select several statements in one entry or put each in a
 /// separate entry. Resolve each against the original document. Never use a
 /// scan-local citation as a permanent key or a reminder due time as evidence.
@@ -297,7 +306,13 @@ pub(super) fn scoped_observations(
     // Use the signed body, including text after the display excerpt.
     // The title and folder identify the document, never a statement in it.
     let body = match kind {
-        "note" => sections.notes.as_ref()?.get(index)?.excerpt.clone(),
+        "note" => {
+            let note = sections.notes.as_ref()?.get(index)?;
+            if !note.profile_excerpt(tilo_clock::unix_now_ms_i64()) {
+                return Some(Vec::new());
+            }
+            note.excerpt.clone()
+        }
         "file" => {
             let f = sections.files.as_ref()?.get(index)?;
             format!("{} {}", f.detail, f.readme_excerpt)
@@ -639,6 +654,7 @@ mod tests {
     #[test]
     fn an_observation_follows_the_cited_document_and_its_qualifiers_across_scans() {
         let note = |title: &str, excerpt: &str| NoteItem {
+            origin: Some(NoteOrigin::AppleNotes),
             title: title.into(),
             modified_iso: "2025-01-03T08:00:00Z".into(),
             excerpt: excerpt.into(),
@@ -719,6 +735,7 @@ mod tests {
         let check = |excerpt: &str, text: &str| {
             let sections = DeviceContextSections {
                 notes: Some(vec![NoteItem {
+                    origin: Some(NoteOrigin::AppleNotes),
                     title: "Plan".into(),
                     modified_iso: "2025-01-03T08:00:00Z".into(),
                     excerpt: excerpt.into(),
@@ -760,6 +777,7 @@ mod tests {
         let read = |body: &str, quote: &str, hint: &str| {
             let sections = DeviceContextSections {
                 notes: Some(vec![NoteItem {
+                    origin: Some(NoteOrigin::AppleNotes),
                     title: "Work spaces".into(),
                     modified_iso: "2025-01-03T08:00:00Z".into(),
                     excerpt: body.into(),

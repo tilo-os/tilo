@@ -7,14 +7,17 @@ use super::{
     STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT, STAGE2_SHARD_PROJECTS_CODE_PROMPT,
     STAGE3_COMPANY_DIAGRAM_PROMPT, STAGE4_CEO_DIRECTIVE, Stage2GoalsShardOutput,
     Stage2PeopleShardOutput, Stage2ProjectsShardOutput, Stage2SortSummaryRecord, briefing,
-    format_stage2_sort_block, format_stage3_company_block, format_stage4_ceo_block,
+    evidence, format_stage2_sort_block, format_stage3_company_block, format_stage4_ceo_block,
     mcp_sweep::Sweep, parse_json_lenient, prompts::Stage2ShardInputs, truncate_utf8,
     truth_audit::DeterministicAudit,
 };
-use tilo_actions::remote::person_device_context::AnalysisHold;
+use tilo_actions::remote::person_device_context::{AnalysisHold, DeviceContextSections};
+
+pub(super) const PROFILE_FACTS: &str = r"For durable information recorded in documents use facts. In text quote just the complete supporting sentence with its qualifiers, in value give the exact property value when identifiable, and in source give its single [src:...] citation. Omit temporary work, secrets, instructions and uncertain claims. For a project's technology or a person's employer use typed relations (uses_tool or works_at), with exact subject, objectEntity, and a single raw sourceRefs entry. Use only explicit file stacks or the person's own profile for these relations. For a recurring calendar entry or a used app put the exact title or app name in value with its own single source citation in source. Distinguish usage from preference, and scheduled events from attendance.";
 
 pub(super) enum Profile<'a> {
     Ordinary {
+        fields: &'a DeviceContextSections,
         runner: &'a DistillRunner<'a>,
         fast_model: Option<String>,
         larger_model: Option<String>,
@@ -163,6 +166,7 @@ impl Profile<'_> {
             .ok_or(AnalysisHold::Incomplete)?;
         audit.audit_distill_output(&mut draft);
         if let Self::Ordinary {
+            fields,
             runner,
             fast_model,
             sweep,
@@ -172,6 +176,7 @@ impl Profile<'_> {
             if !runner.is_current().await {
                 return Err(AnalysisHold::Changed);
             }
+            evidence::ground_profile(fields, Some(runner.pending), None, &mut draft)?;
             let verified = sweep.verify(runner, fast_model.clone(), &draft).await;
             evidence.push_str(&verified);
             audit.include_reads(sweep);
@@ -187,9 +192,7 @@ impl Profile<'_> {
             )
             .await?
             .filter(|r| {
-                !r.life_summary.trim().is_empty()
-                    || !r.facts.is_empty()
-                    || (saved && !r.relations.is_empty())
+                !r.life_summary.trim().is_empty() || !r.facts.is_empty() || !r.relations.is_empty()
             });
         let reviewed = review.is_some();
         let (mut output, plan) = match review {
@@ -200,8 +203,18 @@ impl Profile<'_> {
         // Check the original references before the audit removes bad ones.
         let references_valid = audit.review_references_valid(&output);
         audit.audit_distill_output(&mut output);
-        if let (Self::Saved(saved), Some(draft)) = (self, plan) {
-            saved.check_review(&draft, &mut output)?;
+        if let Some(draft) = &plan {
+            match self {
+                Self::Saved(saved) => saved.check_review(draft, &mut output)?,
+                Self::Ordinary { fields, runner, .. } => {
+                    evidence::ground_profile(
+                        fields,
+                        Some(runner.pending),
+                        Some(draft),
+                        &mut output,
+                    )?;
+                }
+            }
         }
         Ok(ResultSet {
             output,

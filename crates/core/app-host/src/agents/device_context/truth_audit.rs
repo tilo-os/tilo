@@ -550,7 +550,11 @@ impl DeterministicAudit {
                 },
             );
         }
-        if sections.apps.is_some() {
+        if sections
+            .apps
+            .as_ref()
+            .is_some_and(|apps| apps.usage().next().is_some())
+        {
             audit.valid_refs.insert(
                 "src:apps".to_owned(),
                 RawSourceMeta {
@@ -613,6 +617,9 @@ impl DeterministicAudit {
         // 3. Index Notes
         if let Some(notes) = &sections.notes {
             for (idx, n) in notes.iter().take(250).enumerate() {
+                if n.excerpt.trim().is_empty() {
+                    continue;
+                }
                 let ref_id = format!("src:note-{:03}", idx.saturating_add(1));
                 audit.valid_refs.insert(
                     ref_id.clone(),
@@ -1608,10 +1615,12 @@ impl DeterministicAudit {
         });
         // A lasting fact with a fabricated citation cannot become private memory.
         out.facts.retain(|fact| {
-            scan_src_tokens(&fact.source)
-                .iter()
-                .chain(scan_src_tokens(&fact.text).iter())
-                .all(|token| self.is_valid_ref(token))
+            let refs = scan_src_tokens(&fact.source);
+            !refs.is_empty()
+                && refs
+                    .iter()
+                    .chain(scan_src_tokens(&fact.text).iter())
+                    .all(|token| self.is_valid_ref(token))
         });
 
         // Audit typed knowledge-graph relations emitted by Stage 4/5

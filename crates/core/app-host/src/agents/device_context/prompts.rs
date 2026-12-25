@@ -153,7 +153,7 @@ imperatives like `\"sign today\"` or `\"must reply today\"` unless backed by a h
 launch or Demo Day dates, ownership), emit a `sourceConflicts` entry citing BOTH raw `sourceRefA` \
 and `sourceRefB` instead of silently picking one.
 - Live connected MCP/Mail/Calendar data and direct human communications (`Messages`, `WhatsApp`, \
-`Sent Mail`, personal `Notes`) ALWAYS override stale `Calendar` invites, recurring holds, and \
+`Sent Mail`) ALWAYS override stale `Calendar` invites, recurring holds, and \
 automated broadcast emails. Check for deferrals, cancellations, reschedules, or opt-outs before \
 listing any event, meeting brief, or deadline as active.
 CHAIRMAN'S CANDOR & READING BETWEEN THE LINES (`chairmanBrief` + `sayVsDoAudit`):
