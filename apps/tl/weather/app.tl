@@ -322,27 +322,42 @@ action refresh(w: Locations, place: Option<Place> = .none) uses web, time (
 ) {
     require not w.places.is_empty() "There are no places to update"
     require readings.refresh.state != "running" "An update is already running"
-    let mine = readings
     let places: List<Place> = if let one = place { [one] } else { w.places.map(p -> p) }
+    begin_refresh(readings, places)
+    read_next(w)
+}
+
+/// Queues the saved places on the device that will read their forecasts.
+action begin_refresh(mine: Readings, places: List<Place>) {
+    queue_refresh(mine.refresh, places)
     for p in places {
         let here = reading_for(mine, p)
         here.trouble = ""
     }
-    mine.refresh.waiting = places.map(p -> p.id())
-    mine.refresh.state = "running"
-    mine.refresh.done -= mine.refresh.done
-    mine.refresh.total = places.len()
+}
+
+/// Starts a fresh count for the places this device is about to read.
+action queue_refresh(job: Refresh, places: List<Place>) {
+    require not places.is_empty() "There are no places to update"
+    require job.state != "running" "An update is already running"
+    job.waiting = places.map(p -> p.id())
+    job.state = "running"
+    job.done -= job.done
+    job.total = places.len()
     // What the last update added up to goes back to nothing for this one.
-    mine.refresh.failed -= mine.refresh.failed
-    mine.refresh.note = ""
-    read_next(w)
+    job.failed -= job.failed
+    job.note = ""
 }
 
 /// Stops an update that is running; the places it had not read keep what they had.
 action stop_refresh(w: Locations) (icon: .x, label: "Stop updating") {
-    let mine = readings
-    mine.refresh.state = "done"
-    mine.refresh.waiting = []
+    end_refresh(readings.refresh)
+}
+
+/// Finishes this device's update, leaving the forecasts it has already read in place.
+action end_refresh(job: Refresh) {
+    job.state = "done"
+    job.waiting = []
 }
 
 /// Updates a place whose last read failed, once the person asks again.
@@ -351,31 +366,31 @@ action retry_place(w: Locations, place: Place) uses web, time (
     label: "Try again",
     did: "asked for a forecast again",
 ) {
-    let here = reading_for(readings, place)
-    here.trouble = ""
     refresh(w, place: .some(place))
 }
 
 /// Reads one place an update has still to read, and says when the update has read them all.
 // ---------------------------------------------------------------- reading the forecasts
 action read_next(w: Locations) uses web, time {
-    let mine = readings
-    if mine.refresh.state != "running" {
+    advance_refresh(readings.refresh, w)
+}
+
+/// Reads the next place still followed and counts its result on this device.
+action advance_refresh(job: Refresh, w: Locations) uses web, time {
+    if job.state != "running" {
         return
     }
-    if let id = mine.refresh.waiting.first() {
-        mine.refresh.waiting = mine.refresh.waiting.filter(x -> x != id)
+    if let id = job.waiting.first() {
+        job.waiting = job.waiting.filter(x -> x != id)
         if let place = w.places.find(p -> p.id() == id) {
-            let read = read_place(mine, place)
-            mine.refresh.done += 1
+            let read = read_place(readings, place)
+            job.done += 1
             if not read {
-                mine.refresh.failed += 1
+                job.failed += 1
             }
         }
     }
-    if mine.refresh.waiting.is_empty() {
-        mine.refresh.state = "done"
-    }
+    if job.waiting.is_empty() { end_refresh(job) }
 }
 
 /// Reads one place's forecast and air quality. One failing leaves the other's answer standing,

@@ -9,7 +9,39 @@
   },
   "steps": [
     {
+      "id": "server",
+      "said": "Serve one forecast and air reading on this machine, then refuse repeats",
+      "ops": [
+        {"local_weather_server": {
+          "/v1/forecast": {
+            "current": {
+              "time": "2026-11-24T12:00", "temperature_2m": 20, "apparent_temperature": 18,
+              "relative_humidity_2m": 58, "precipitation": 2.4, "weather_code": 3,
+              "wind_speed_10m": 12, "wind_direction_10m": 210, "pressure_msl": 1012, "is_day": 1
+            },
+            "hourly": {
+              "time": ["2026-11-24T12:00", "2026-11-24T13:00"], "temperature_2m": [20, 21],
+              "precipitation_probability": [10, 15], "weather_code": [3, 61], "is_day": [1, 1]
+            },
+            "daily": {
+              "time": ["2026-11-24"], "weather_code": [3], "temperature_2m_max": [24],
+              "temperature_2m_min": [13], "precipitation_probability_max": [40],
+              "sunrise": ["2026-11-24T05:01"], "sunset": ["2026-11-24T21:34"],
+              "wind_speed_10m_max": [20], "uv_index_max": [5]
+            }
+          },
+          "/v1/air-quality": {
+            "current": {"time": "2026-11-24T12:00", "european_aqi": 32, "us_aqi": 41,
+                        "pm2_5": 8.4, "pm10": 12, "nitrogen_dioxide": 9, "ozone": 40}
+          }
+        }},
+        {"restart": "session"}
+      ],
+      "budget_ms": 180000
+    },
+    {
       "id": "open",
+      "requires": ["server"],
       "said": "Open the signed Weather app without another internet prompt",
       "ops": [
         {
@@ -83,13 +115,46 @@
             "shown": "Places"
           }
         },
-        {"press": "Amsterdam"},
+        {"click": "Amsterdam"},
         {"wait_for": {"shown": "Move to top"}},
         {"key": "Escape"},
         {"must_not": ["Move to top"]},
         {"read": {"record": {"app": "so.tilo.weather"}, "is": {
           "fields.places.count": 1, "fields.places.items.0.fields.name": "Amsterdam"
         }}}
+      ]
+    },
+    {
+      "id": "forecast",
+      "requires": ["save"],
+      "said": "The saved place gets its forecast without pressing Refresh",
+      "ops": [
+        {"wait_for": {"shown": "Overcast"}},
+        {"must": ["20°", "High 24°", "Low 13°"]},
+        {"must_not": ["Reading the forecast…", "Couldn't update this forecast"]}
+      ]
+    },
+    {
+      "id": "retained",
+      "requires": ["forecast"],
+      "said": "Quit and reopen Weather on the same device with the forecast still there",
+      "ops": [
+        {"restart_app": true},
+        {"wait_for": {"title": "Amsterdam"}},
+        {"wait_for": {"shown": "Overcast"}},
+        {"must": ["20°", "High 24°", "Low 13°"]},
+        {"must_not": ["Couldn't update this forecast"]}
+      ]
+    },
+    {
+      "id": "refused",
+      "requires": ["retained"],
+      "said": "A refused refresh reports the failure and keeps the last forecast",
+      "ops": [
+        {"press": {"doing": "refresh"}},
+        {"wait_for": {"shown": "Couldn't update this forecast"}},
+        {"says": "The weather service refused the request (HTTP 503)"},
+        {"must": ["Try again", "Overcast", "20°", "High 24°", "Low 13°"]}
       ]
     },
     {

@@ -459,6 +459,8 @@ d-g7qnijbi = Nach oben
 
 d-b7ir6734 = Aktualisieren
 
+d-crpawa5t = Orte zur Aktualisierung vormerken
+
 d-vawmqqsv = Wartend
     .doc = Die Orte, die diese Aktualisierung noch lesen muss.
 
@@ -540,6 +542,26 @@ d-sx5veinh = Messung für
     .doc = Was dieses Gerät von `place` gelesen hat, angelegt beim ersten Schreiben.
 
 d-sx5veinh-place = Ort
+
+d-dz2pvnga = Aktualisierung starten
+    .doc = Merkt die gespeicherten Orte für den Abruf ihrer Vorhersagen auf diesem Gerät vor.
+
+d-dz2pvnga-places = Orte
+
+d-6t724ft4 = Orte zur Aktualisierung vormerken
+    .doc = Beginnt die Zählung für die Orte, deren Vorhersagen dieses Gerät abrufen wird, von vorn.
+    .w-there-are-no-places-to-update = Es gibt keine Orte zu aktualisieren
+    .w-an-update-is-already-running = Eine Aktualisierung läuft bereits
+
+d-6t724ft4-places = Orte
+
+d-zlltk64c = Aktualisierung abschließen
+    .doc = Beendet die Aktualisierung auf diesem Gerät und behält die bereits abgerufenen Vorhersagen.
+
+d-tyvauylt = Aktualisierung fortsetzen
+    .doc = Ruft die Vorhersage für den nächsten noch gespeicherten Ort ab und zählt das Ergebnis auf diesem Gerät.
+
+d-tyvauylt-w = Gespeicherte Orte
 
 d-qoqhnrrj = Ort lesen
     .doc = Liest die Vorhersage und die Luftqualität eines Ortes.
