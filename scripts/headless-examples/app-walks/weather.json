@@ -10,15 +10,18 @@
   "steps": [
     {
       "id": "open",
-      "said": "Open Weather first on a workspace that follows no place yet, letting it use the internet when it asks",
+      "said": "Open the signed Weather app without another internet prompt",
       "ops": [
         {
           "theme": false
         },
-        {"launch": {"answer": "Allow"}},
+        {"launch": true},
         {
           "wait_for": "actions"
         },
+        {"focused": "so.tilo.weather"},
+        {"wait_for": {"shown": "No places yet"}},
+        {"must_not": ["Weather wants to use the internet", "Allow"]},
         {
           "targets": true
         }
@@ -28,15 +31,10 @@
     },
     {
       "id": "empty",
+      "requires": ["open"],
       "said": "Meet the one empty state, and the way to follow the first place",
       "ops": [
-        {
-          "wait_for": {
-            "shown": {
-              "prefix": "No places yet"
-            }
-          }
-        },
+        {"read": {"record": {"app": "so.tilo.weather"}, "is": {"fields.places.count": 0}}},
         {
           "wait_for": {
             "shown": "Add place"
@@ -46,6 +44,7 @@
     },
     {
       "id": "save",
+      "requires": ["empty"],
       "said": "Save a place, as an agent or a search pick does",
       "ops": [
         {
@@ -70,13 +69,10 @@
     },
     {
       "id": "shown",
-      "said": "The place a person follows stands first, with its own commands over its forecast",
+      "requires": ["save"],
+      "said": "Check the saved place and open its menu over the forecast",
       "ops": [
-        {
-          "wait_for": {
-            "shown": "Move to top"
-          }
-        },
+        {"wait_for": {"title": "Amsterdam"}},
         {
           "wait_for": {
             "shown": "Refresh"
@@ -86,11 +82,19 @@
           "wait_for": {
             "shown": "Places"
           }
-        }
+        },
+        {"press": "Amsterdam"},
+        {"wait_for": {"shown": "Move to top"}},
+        {"key": "Escape"},
+        {"must_not": ["Move to top"]},
+        {"read": {"record": {"app": "so.tilo.weather"}, "is": {
+          "fields.places.count": 1, "fields.places.items.0.fields.name": "Amsterdam"
+        }}}
       ]
     },
     {
       "id": "search",
+      "requires": ["open"],
       "said": "Add place opens the search, which the Esc key gives up",
       "ops": [
         {
@@ -107,7 +111,9 @@
           "wait_for": {
             "shown": "Cancel"
           }
-        }
+        },
+        {"key": "Escape"},
+        {"must_not": ["Add a place", "Cancel"]}
       ]
     }
   ]
