@@ -8,10 +8,12 @@ use serde::{Deserialize, Serialize};
 remote_target!(tilo_app_id::apps::ASSISTANT, "assistant.context");
 
 mod analysis;
+mod evidence;
 pub use analysis::{
     ANALYSIS_FULL_VERSION, ANALYSIS_MAX_CALLS, ANALYSIS_OFFER, ANALYZE_ONCE, AnalysisApproval,
     AnalysisHold, AnalysisOfferRequest, AnalysisStatus, AnalyzeOnceRequest,
 };
+pub use evidence::shareable_profile_field;
 
 pub const STATUS: &str = "status";
 pub const READ: &str = "read";
@@ -643,9 +645,11 @@ impl DeviceContextSections {
         if let Some(a) = &self.apps {
             push_line(
                 &mut lines,
-                "Primary Mac apps & tools",
+                "Recorded app use (last 30 days)",
                 ", ",
-                a.apps.iter().take(10).map(|x| x.name.clone()),
+                a.usage()
+                    .take(10)
+                    .map(|x| format!("{} ({} min)", x.name, x.minutes_30d)),
             );
         }
         if let Some(f) = &self.files {
@@ -728,13 +732,15 @@ impl DeviceContextSections {
                     }),
             );
         }
-        if let Some(n) = &self.notes {
-            push_line(
-                lines,
-                "Recent Apple Notes",
-                "; ",
-                n.iter().take(8).map(|x| x.title.trim().to_owned()),
-            );
+        // Titles in the mixed Notes bucket can themselves be quotations or
+        // OCR. Summarize the inventory without repeating them as personal facts.
+        if let Some(notes) = &self.notes
+            && !notes.is_empty()
+        {
+            lines.push(format!(
+                "Notes and imports (authors unknown): {} documents",
+                notes.len()
+            ));
         }
         if let Some(m) = &self.mail {
             push_line(
@@ -941,12 +947,13 @@ impl DeviceContextSections {
                 } else {
                     format!("{} · {}", x.folder, x.excerpt)
                 };
-                sink.check(
+                sink.attributed(
                     ContextSource::Notes,
                     &format!("{} {} {}", x.title, x.folder, x.excerpt),
                     &x.title,
                     &detail,
                     &x.modified_iso,
+                    NoteOrigin::attribution(x.origin),
                 );
             }
         }
@@ -1090,6 +1097,38 @@ mod tests {
     }
 
     #[test]
+    fn only_measured_apps_contribute_to_the_summary() {
+        let mut sections = DeviceContextSections {
+            apps: Some(AppsData {
+                apps: vec![
+                    AppUsageItem {
+                        name: "Inbox".into(),
+                        installed: true,
+                        ..Default::default()
+                    };
+                    12
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(sections.fallback_summary().is_empty());
+        assert!(sections.only_app_inventory());
+        sections.profile = Some(ProfileData::default());
+        assert!(sections.only_app_inventory());
+        sections.apps.as_mut().unwrap().apps.push(AppUsageItem {
+            name: "Storyboard".into(),
+            minutes_30d: 17,
+            ..Default::default()
+        });
+        let summary = sections.fallback_summary();
+        assert!(!sections.only_app_inventory());
+        assert!(summary.contains("Storyboard") && summary.contains("17"));
+        assert!(!summary.contains("Inbox") && !summary.contains("Primary"));
+        assert_eq!(sections.search("Studio", "Inbox", None, 1).1, 12);
+    }
+
+    #[test]
     fn sources_summary_and_search_cover_sections() {
         for s in ContextSource::ALL {
             assert_eq!(
@@ -1135,8 +1174,9 @@ mod tests {
             summary.contains("Ada Lovelace")
                 && summary.contains("Principal Engineer at Analytical Engine Lab")
                 && summary.contains("Xcode")
-                && summary.contains("Q4 Architecture Roadmap")
+                && !summary.contains("Q4 Architecture Roadmap")
         );
+        assert!(summary.contains("authors unknown"));
         let (hits, total) = sections.search("Ada's MacBook", "CRDT onboarding", None, 10);
         assert_eq!(
             (total, hits[0].source, hits[0].title.as_str()),

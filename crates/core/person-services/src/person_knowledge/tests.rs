@@ -1129,6 +1129,24 @@ async fn permission_and_isolation_refuses_other_members_and_limits_confirm_to_pe
 }
 
 #[test]
+fn app_installations_are_not_tool_usage_in_the_first_graph() {
+    use tilo_actions::remote::person_device_context::DeviceContextSections;
+    let sections: DeviceContextSections = serde_json::from_value(json!({
+        "profile":{"fullName":"Jamie Doe","organization":"Atlas Studio"},
+        "apps":{"apps":[{"name":"Figma","installed":true},{"name":"Linear","minutes30d":42}]}
+    }))
+    .unwrap();
+    let seed = super::seed::build_device_context_seed_update(&sections, 1_796_200_000_000).unwrap();
+    let tools: Vec<_> = seed
+        .claims
+        .iter()
+        .filter(|c| c.predicate == Predicate::UsesTool)
+        .filter_map(|c| c.object_entity.as_deref())
+        .collect();
+    assert_eq!(tools, ["Linear"]);
+}
+
+#[test]
 fn day1_zero_llm_seed_unifies_channels_and_weaves_loose_data_into_connected_graph() {
     use tilo_actions::remote::person_device_context::{
         BrowsingData, CalendarData, CalendarEventItem, ContactItem, DeviceContextSections,
@@ -1212,10 +1230,10 @@ fn day1_zero_llm_seed_unifies_channels_and_weaves_loose_data_into_connected_grap
             ..BrowsingData::default()
         }),
         notes: Some(vec![NoteItem {
-            origin: None,
+            origin: Some(tilo_actions::remote::person_device_context::NoteOrigin::AppleNotes),
             title: "Pilot Launch Risks".into(),
             folder: "Work".into(),
-            modified_iso: "2026-12-03T09:00:00Z".into(),
+            modified_iso: "2026-12-01T09:00:00Z".into(),
             excerpt: "Apollo Core is currently blocked by BigClient security questionnaire review."
                 .into(),
         }]),

@@ -8,7 +8,8 @@ use super::super::{
 use tilo_actions::remote::person_device_context::{
     AnalysisHold::{self, Incomplete},
     AppUsageItem, AppsData, CalendarData, CalendarEventItem, DeviceContextSections,
-    FileProjectItem, MAX_SUMMARY_BYTES, NoteItem, NoteOrigin, ProfileData, ReminderItem,
+    FileProjectItem, MAX_SUMMARY_BYTES, NoteItem, ProfileData, ReminderItem,
+    shareable_profile_field as shareable,
 };
 use tilo_person_services::person_device_context::{
     analysis::supported_relations, open_loops::scan_src_tokens,
@@ -31,57 +32,6 @@ pub(super) fn coverage(s: &DeviceContextSections) -> String {
     )
 }
 
-// An enabled source does not make every field suitable for a private
-// profile. Omit a whole excerpt on attribution or disclosure concerns.
-// Never edit out a qualifier or truncate a conflicting statement.
-fn shareable(text: &str) -> bool {
-    if text.trim().is_empty()
-        || text.contains(['@', '/', '\\', '<', '>', '\u{200b}', '\u{feff}'])
-        || text.chars().any(|c| (c.is_control() && !matches!(c,'\n'|'\t'))
-            || matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
-    {
-        return false;
-    }
-    let lower = text.to_lowercase();
-    ![
-        "src:",
-        "passcode",
-        "password",
-        "passphrase",
-        "passwort",
-        "secret",
-        "token",
-        "credential",
-        "recovery",
-        "backup code",
-        "verification code",
-        "private key",
-        "api_key",
-        "api-key",
-        "api key",
-        "pin:",
-        "pin code",
-        "otp",
-        "one-time",
-        "bearer ",
-        "authorization:",
-        "ghp_",
-        "sk-",
-        "code:",
-        "forwarded",
-        "forwarding",
-        "quoted",
-        "wrote:",
-        "said:",
-        "from:",
-        "schrieb:",
-        "weitergeleitet",
-        "copied from",
-    ]
-    .iter()
-    .any(|tag| lower.contains(tag))
-}
-
 fn field(text: &str) -> String {
     if shareable(text) {
         text.to_owned()
@@ -91,20 +41,7 @@ fn field(text: &str) -> String {
 }
 
 fn approved_note(note: &NoteItem, observed: i64) -> NoteItem {
-    // The historical Notes bucket also holds transcripts, screenshots and
-    // other imports. Only a direct collector marks a row. Never guess based
-    // on a folder, a title or a plausible-looking first-person statement.
-    if note.origin != Some(NoteOrigin::AppleNotes)
-        || !note
-            .modified_iso
-            .parse::<jiff::Timestamp>()
-            .is_ok_and(|at| (1..=observed).contains(&at.as_millisecond()))
-        || !shareable(&note.title)
-        || !shareable(&note.excerpt)
-        || note.excerpt.len() > 8192
-        || note.excerpt.chars().count() > 1_500
-        || note.excerpt.contains(['"', '“', '”', '«', '»'])
-    {
+    if !note.profile_excerpt(observed) {
         return NoteItem::default();
     }
     NoteItem {
@@ -201,9 +138,7 @@ pub(super) fn approved(
         }),
         apps: s.apps.as_ref().map(|a| AppsData {
             apps: a
-                .apps
-                .iter()
-                .filter(|x| x.minutes_30d > 0)
+                .usage()
                 .take(120)
                 .map(|app| AppUsageItem {
                     name: field(&app.name),
@@ -232,11 +167,7 @@ fn check_coverage(sections: &DeviceContextSections) -> Result<(), AnalysisHold> 
         .iter()
         .flat_map(|c| &c.events)
         .any(|e| e.recurring && !e.title.trim().is_empty());
-    let usage = sections
-        .apps
-        .iter()
-        .flat_map(|a| &a.apps)
-        .any(|a| a.minutes_30d > 0 && !a.name.trim().is_empty());
+    let usage = sections.apps.iter().any(|a| a.usage().next().is_some());
     if !note && !repeated && !usage && supported_relations(sections).is_empty() {
         return Err(Incomplete);
     }

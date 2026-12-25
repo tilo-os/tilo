@@ -1044,7 +1044,7 @@ pub fn build_device_context_seed_update(
             }
         }
         if let Some(apps) = &sections.apps {
-            for app in apps.apps.iter().take(80) {
+            for app in apps.usage().take(80) {
                 let low = app.name.to_ascii_lowercase();
                 for &(_, label) in KNOWN_SAAS_TOOLS {
                     if low == label.to_ascii_lowercase() {
@@ -1226,6 +1226,9 @@ pub fn build_device_context_seed_update(
     }
     if let Some(notes) = &sections.notes {
         for (idx, n) in notes.iter().take(100).enumerate() {
+            if !n.profile_excerpt(now_ms) {
+                continue;
+            }
             let src_ref = format!("src:note-{:03}", idx.saturating_add(1));
             let text = format!("{} {}", n.title, n.excerpt);
             link_loose_text(&text, &src_ref, None, &n.title);
