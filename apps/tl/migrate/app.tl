@@ -1163,9 +1163,20 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
                 on activate: close.then(set(typed, x.note)).then(set(editing, .some(x)))
             }
         } else if active {
-            text(mail_title, role: .title)
-            if pending != "" {
-                text(address, secondary: true)
+            if pending == "" {
+                text(mail_title, role: .title)
+            } else {
+                text("Finish in your browser", role: .title)
+                let destination = if let gov = workspace.access.governance { gov.name } else { "" }
+                text(
+                    if destination == "" {
+                        "Choose this account to connect mail to this workspace."
+                    } else {
+                        "Choose this account to connect mail to {destination}."
+                    },
+                    secondary: true,
+                )
+                text(address, role: .heading)
             }
         }
         if active and pending == "" {
@@ -1216,13 +1227,27 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
             }
         } else if active and pending != "" and can_sign_in {
             if open != "" {
-                ui.Link(open, label: "Sign in on {x.title}'s page")
+                ui.Link(
+                    open,
+                    label: "Sign in on {x.title}'s page",
+                    icon: .arrow_up_right,
+                    role: .label,
+                )
             }
             if code != "" {
                 text(code, role: .caption, secondary: true)
             }
-            ui.Button("Cancel sign-in", role: .plain) {
-                on press: close
+            row(gap: .related, wrap: true) {
+                ui.Button("Change address", role: .plain) {
+                    on press: accounts
+                        .cancel_sign_in(signIn: pending)
+                        .then(set(pending, ""))
+                        .then(set(open, ""))
+                        .then(set(code, ""))
+                }
+                ui.Button("Cancel sign-in", role: .plain) {
+                    on press: close
+                }
             }
         } else if active {
             ui.Button("Done", role: .plain) {

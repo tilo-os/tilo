@@ -351,6 +351,9 @@ d-m6xdvzmk = Umzugsseite
     .w-reconnect-mail = { $title }-Mail erneut verbinden
     .w-add-mail = { $title }-Mail hinzufügen
     .w-email-address = E-Mail-Adresse
+    .w-finish-in-your-browser = Im Browser fortfahren
+    .w-choose-this-account-to-connect-mail = Wähle dieses Konto aus, um das Postfach mit diesem Arbeitsbereich zu verbinden.
+    .w-choose-this-account-to-connect-mail-2 = Wähle dieses Konto aus, um das Postfach mit { $destination } zu verbinden.
     .w-couldn-t-start-sign-in = Anmeldung konnte nicht gestartet werden
     .w-this-mailbox-is-already-in-the = Dieses Postfach ist schon im Arbeitsbereich.
     .w-this-workspace-will-be-able-to = Dieser Arbeitsbereich kann dann E-Mails lesen, versenden und löschen.
@@ -358,6 +361,7 @@ d-m6xdvzmk = Umzugsseite
     .w-sign-in-with = Mit { $title } anmelden
     .w-enter-your-email-address-first = Gib zuerst deine E-Mail-Adresse ein.
     .w-sign-in-on-s-page = Auf der Seite von { $title } anmelden
+    .w-change-address = Adresse ändern
     .w-cancel-sign-in = Anmeldung abbrechen
     .w-done = Fertig
 

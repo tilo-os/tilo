@@ -844,6 +844,44 @@ fn migration_keeps_the_reviewed_address_when_sign_in_cannot_start() {
     assert!(view.tree().of_kind("ui.Banner").is_empty());
 }
 
+#[test]
+fn migration_changes_the_address_only_after_stopping_the_old_sign_in() {
+    let (_host, service, mut view) = migration_page("browsers signed in to accounts");
+    let google = control(&view, "ui.ListRow", "title", "Add Google mail");
+    view.fire(&google, "activate").unwrap();
+    view.poll_patches().unwrap();
+    type_into(&mut view, "Email address", "work@example.org");
+    press(&mut view, "Sign in with Google");
+
+    service.refusing.set(true);
+    let change = control(&view, "ui.Button", "label", "Change address");
+    let _refused = view.press(&change);
+    view.poll_patches().unwrap();
+    control(&view, "ui.Link", "label", "Sign in on Google's page");
+    assert!(view.tree().of_kind("ui.TextInput").is_empty());
+
+    service.refusing.set(false);
+    press(&mut view, "Change address");
+    let address = control(&view, "ui.TextInput", "placeholder", "Email address");
+    assert_eq!(
+        view.bound_value(&address),
+        Some(Value::text("work@example.org"))
+    );
+    control(&view, "ui.Link", "label", "People and access");
+    type_into(&mut view, "Email address", "other@example.org");
+    assert_eq!(
+        service.calls(),
+        [
+            "begin_sign_in",
+            "cancel_sign_in sign-in-1",
+            "cancel_sign_in sign-in-1"
+        ]
+    );
+    press(&mut view, "Sign in with Google");
+    press(&mut view, "Cancel sign-in");
+    assert_eq!(service.calls().last().unwrap(), "cancel_sign_in sign-in-2");
+}
+
 /// A browser profile suggests several services. Reviewing it starts no sign-in, and
 /// connecting one mailbox never gives permission to start the next.
 #[test]
