@@ -182,7 +182,7 @@ These six profiles use the [Asahi 7.3.10-1 reference trees](https://github.com/A
 to check the connections between the USB controller, PHY and SPMI power
 controller. The paired bootloader still needs to provide those connections
 on the actual Mac. The VM cannot test them or prove the internal keyboard,
-display or recovery works. M4 Pro Macs and M4 Max MacBook Pros still lack profiles.
+display or recovery works.
 Do not substitute a profile for another Mac.
 
 | Mac | Model Identifier | SoC | Board |
@@ -197,6 +197,22 @@ Do not substitute a profile for another Mac.
 The output
 `target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
 Do not flash it to a disk.
+
+### M4 Macs without a test disk
+
+Imager recognizes these [Mac models](https://asahilinux.org/docs/hw/devices/device-list/).
+Scan the QR code or open the Model Identifier below to check availability.
+Keep macOS and the current disk layout. Do not use the base M4 Mac mini
+disk on the M4 Pro model. The Mac Studio M4 Max disk uses a rear USB-A controller
+that the MacBook Pro does not have.
+
+| Mac | Chip | Model Identifier | Board |
+| --- | --- | --- | --- |
+| Mac mini | M4 Pro | [Mac16,11](https://tilo.so/docs/install/#mac=Mac16,11) | j773s |
+| MacBook Pro 14″ | M4 Pro | [Mac16,8](https://tilo.so/docs/install/#mac=Mac16,8) | j614s |
+| MacBook Pro 16″ | M4 Pro | [Mac16,7](https://tilo.so/docs/install/#mac=Mac16,7) | j616s |
+| MacBook Pro 14″ | M4 Max | [Mac16,6](https://tilo.so/docs/install/#mac=Mac16,6) | j614c |
+| MacBook Pro 16″ | M4 Max | [Mac16,5](https://tilo.so/docs/install/#mac=Mac16,5) | j616c |
 
 ### Mac external development disks
 

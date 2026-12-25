@@ -49,9 +49,15 @@ pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column
         }
         _ => None,
     };
-    let url = match board {
-        Some(key) => format!("https://tilo.so/docs/install/#disk={key}"),
-        None => format!("https://tilo.so/docs/install/?mode=os&family={family}"),
+    let url = if let Some(key) = board {
+        format!("https://tilo.so/docs/install/#disk={key}")
+    } else if family == "os-mac"
+        && report.architecture.as_deref() == Some("aarch64")
+        && let Some(model) = report.identity.mac_identifier()
+    {
+        format!("https://tilo.so/docs/install/#mac={model}")
+    } else {
+        format!("https://tilo.so/docs/install/?mode=os&family={family}")
     };
     let code = QrWidget::new(url.as_bytes())
         .with_id("installer.target.guide-code")
