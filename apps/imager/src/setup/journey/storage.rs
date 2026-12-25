@@ -6,7 +6,9 @@ use crate::backend::plan;
 
 pub(super) struct Storage {
     pub facts: Option<probe::HostFacts>,
-    pub size: tilo_ui_base::LocalState<f64>,
+    /// Whole-disk budget shown by both controls. Saved preferences and the
+    /// staging API still use the permanent target size, excluding setup.
+    pub budget: tilo_ui_base::LocalState<f64>,
     pub plan: Option<Result<plan::Plan, plan::PlanError>>,
     pub bounds: Option<(u64, u64)>,
     pub without_resize_gib: Option<u64>,
@@ -22,7 +24,7 @@ impl Default for Storage {
         let selected = staging::DEFAULT_TARGET_BYTES >> 30;
         Self {
             facts: None,
-            size: tilo_ui_base::LocalState::new(selected as f64),
+            budget: tilo_ui_base::LocalState::new(0.0),
             plan: None,
             bounds: None,
             without_resize_gib: None,
@@ -32,6 +34,12 @@ impl Default for Storage {
             selected,
         }
     }
+}
+
+/// Round up the aligned staging extents so a fractional GiB never makes
+/// the disk change exceed the whole-GiB budget shown in the picker.
+pub(super) fn setup_gib(plan: &plan::Plan) -> u64 {
+    super::super::internal_install_flow::staging_bytes(plan).div_ceil(1 << 30)
 }
 
 impl Storage {
@@ -83,11 +91,12 @@ impl Storage {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        let value = self.size.get().round() as u64;
-        if value != self.selected && self.set_size(value).is_ok() {
-            return true;
-        }
-        false
+        let Some(Ok(plan)) = &self.plan else {
+            return false;
+        };
+        let setup = setup_gib(plan);
+        let budget = self.budget.get().round() as u64;
+        budget != self.selected + setup && self.set_size(budget.saturating_sub(setup)).is_ok()
     }
 
     pub fn accept(&mut self, facts: probe::HostFacts) {
@@ -119,7 +128,6 @@ impl Storage {
                 (staging::DEFAULT_TARGET_BYTES >> 30)
                     .clamp(min, self.without_resize_gib.unwrap_or(max))
             });
-            self.size.set(self.selected as f64);
         }
         self.recompute();
     }
@@ -131,7 +139,6 @@ impl Storage {
         }
         self.preferred_gib = Some(gib);
         self.selected = gib;
-        self.size.set(gib as f64);
         self.recompute();
         Ok(())
     }
@@ -155,6 +162,9 @@ impl Storage {
                     Ok(plan)
                 }
             });
+        if let Some(Ok(plan)) = &self.plan {
+            self.budget.set((self.selected + setup_gib(plan)) as f64);
+        }
     }
 
     /// Admission uses the same retained placement checker as review, not the

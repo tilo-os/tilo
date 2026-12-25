@@ -547,6 +547,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
         .value
         .unwrap();
     assert_eq!(stored["storage"]["size_gib"], 99);
+    assert_eq!(stored["storage"]["budget_gib"], 141);
     app.settle();
     app.harness()
         .perform_named(
@@ -563,6 +564,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
         .value
         .unwrap();
     assert_eq!(adjusted["storage"]["size_gib"], 100);
+    assert_eq!(adjusted["storage"]["budget_gib"], 142);
 
     app.effect(&InstallerPreviewEffect::ContinuePreview)
         .unwrap();

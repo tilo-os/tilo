@@ -173,7 +173,7 @@ pub enum InstallerPreviewEffect {
     /// Show or hide the inspected disk allocation breakdown.
     #[effect(kind = "outside", returns)]
     ToggleStorageDetails,
-    /// Choose the space reserved for Tilo, within the inspected disk's bounds.
+    /// Choose the permanent target size in GiB. Setup space is added separately.
     #[effect(kind = "outside", returns)]
     SetStorageSize { gib: u64 },
     /// Open the real USB media writer. Choosing and confirming a drive happens there.
@@ -498,8 +498,10 @@ impl InstallerPreview {
         }
         if let Some(Ok(plan)) = &self.storage.plan {
             if let Some((min, max)) = self.storage.bounds {
+                let setup = storage::setup_gib(plan);
+                let (min, max) = (min + setup, max + setup);
                 let label = t("installer-preview-storage-size-label");
-                let input = NumberInput::from_state(&self.storage.size)
+                let input = NumberInput::from_state(&self.storage.budget)
                     .with_id("installer.storage.size")
                     .with_range(min as f64, max as f64)
                     .with_precision(0)
@@ -520,7 +522,7 @@ impl InstallerPreview {
                     };
                     picker = picker
                         .push(Box::new(
-                            ui::widget::Slider::from_state(&self.storage.size)
+                            ui::widget::Slider::from_state(&self.storage.budget)
                                 .with_id("installer.storage.slider")
                                 .with_resolved_accessible_name(label)
                                 .range(min as f64, max as f64)
@@ -538,9 +540,13 @@ impl InstallerPreview {
                 }
                 // Show the boundary before the first drag, and keep the same
                 // shortcut when the selection crosses it in either direction.
-                if let Some(gib) = self.storage.without_resize_gib.filter(|&gib| gib < max) {
+                if let Some(gib) = self
+                    .storage
+                    .without_resize_gib
+                    .filter(|&gib| gib + setup < max)
+                {
                     let keep = t("installer-storage-keep");
-                    let size = sized(gib << 30, Units::Gibibytes);
+                    let size = sized((gib + setup) << 30, Units::Gibibytes);
                     let limit = if self.storage.selected() == gib {
                         direct::disk_line(
                             &keep,
@@ -1769,11 +1775,12 @@ impl InstallerPreview {
             .as_ref()
             .map_or(serde_json::Value::Null, native::NativeSetup::status);
         let direct_available = self.direct_available();
-        let plan_digest = self
+        let plan = self
             .storage
             .plan
             .as_ref()
-            .and_then(|plan| plan.as_ref().ok())
+            .and_then(|plan| plan.as_ref().ok());
+        let plan_digest = plan
             .map(|plan| plan.digest())
             .transpose()
             .map_err(|error| error.to_string())?;
@@ -1781,6 +1788,7 @@ impl InstallerPreview {
             "checking": self.storage.checking(),
             "size_gib": self.storage.selected(),
             "bounds_gib": self.storage.bounds,
+            "budget_gib": plan.map(|p| self.storage.selected() + storage::setup_gib(p)),
             "plan_digest": plan_digest,
             "direct_install_available": direct_available,
         });
