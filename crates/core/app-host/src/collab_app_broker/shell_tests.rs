@@ -1361,14 +1361,14 @@ fn connect_page<'a>(
     instance: u64,
     page: &'a str,
 ) -> Driven<'a, (Endpoint, Record)> {
-    connect_publisher(host, instance, BROWSER, allow_permission(page))
+    connect_publisher(host, instance, BROWSER, [allow_permission(page)])
 }
 
-fn connect_publisher<'a>(
+fn connect_publisher<'a, const N: usize>(
     host: &'a Device,
     instance: u64,
     app: &'a str,
-    action: tilo_actions::ActionDescriptor,
+    actions: [tilo_actions::ActionDescriptor; N],
 ) -> Driven<'a, (Endpoint, Record)> {
     Box::pin(async move {
         host.launched
@@ -1388,7 +1388,7 @@ fn connect_publisher<'a>(
                 .await,
             Ok(Reply::Subscribed)
         );
-        let (surface, _) = runtime_collab::SurfacePublication::next(None, &[action]);
+        let (surface, _) = runtime_collab::SurfacePublication::next(None, &actions);
         assert_eq!(
             endpoint
                 .call(Operation::Publish {
@@ -1606,18 +1606,8 @@ fn hold_admission(
     (started, release)
 }
 
-/// A workspace question, unlike a page's, is held on the shared invocation record.
-#[tokio::test(flavor = "current_thread")]
-async fn an_approved_document_call_stays_observable_until_admission() {
-    use tilo_actions::remote::{
-        InvokeRequest, ReceiptStatus, RemoteActionMessage, application_action_target,
-    };
-
-    let _home = device_identity();
-    let host = device_with_shell().await;
-    let workspaces = host.record_host.workspaces();
-    let app = "so.tilo.calendar";
-    let offer = tilo_actions::published::Offer {
+fn calendar_edit() -> tilo_actions::published::Offer<'static> {
+    tilo_actions::published::Offer {
         resource: "tl:so.tilo.calendar:root",
         resource_kind: "tl.so.tilo.calendar.Calendars",
         action: "new_event",
@@ -1629,9 +1619,186 @@ async fn an_approved_document_call_stays_observable_until_admission() {
         asks: vec![],
         keywords: vec![],
         icon: None,
+    }
+}
+
+/// The person invokes an action in a live window. Its document step has
+/// its own confirmation, even when the parent needed none.
+fn calendar_call<'a>(
+    host: &'a Device,
+    person: &'a tilo_actions::remote::Caller,
+) -> Driven<'a, (Endpoint, Record, tilo_actions::InvocationId, u64)> {
+    Box::pin(async move {
+        use tilo_actions::remote::{InvokeRequest, ReceiptStatus, RemoteActionTarget};
+
+        let broker = host.daemon.fanout.app_broker().unwrap();
+        let app = "so.tilo.calendar";
+        let edit = calendar_edit();
+        let outer = tilo_actions::published::Offer {
+            action: "new_between",
+            label: "New block",
+            kind: tilo_actions::ActionKind::Undoable,
+            operation: tilo_actions::OperationKind::Effect,
+            confirm: false,
+            ..calendar_edit()
+        };
+        let actions =
+            [&outer, &edit].map(|offer| tilo_actions::ActionDescriptor::offered(offer, "Calendar"));
+        let address = actions[0].address.clone();
+        let (mut window, channel) = connect_publisher(host, WINDOW, app, actions).await;
+        let (peer, address) = broker
+            .ready_delivery(app, &host.workspace, None, &address)
+            .unwrap();
+        let parent = InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: peer.to_string(),
+                address,
+            },
+            serde_json::Map::new(),
+        );
+        let receipt = broker
+            .action_invoke(person, None, None, &parent)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.status, ReceiptStatus::Accepted);
+        let delivered = loop {
+            if let HostFrame::Event {
+                event: Event::Invocation(call),
+                ..
+            } = window.frame().await
+            {
+                break call;
+            }
+        };
+        assert_eq!(delivered.invocation, *parent.invocation.0.as_bytes());
+
+        (window, channel, parent.invocation, delivered.id)
+    })
+}
+
+/// A document action asks for a second action while serving the person's call.
+/// Its window and the workspace must see the same cancellation, even when
+/// nobody admitted the child to run.
+#[tokio::test(flavor = "current_thread")]
+async fn declining_a_document_step_ends_the_child_in_the_workspace() {
+    use tilo_action_services::workspace_invocations::{InvocationStatus, InvocationsQuery};
+    use tilo_actions::remote::{
+        Caller, InvokeRequest, ReceiptStatus, RemoteActionMessage, application_action_target,
     };
+
+    let _home = device_identity();
+    let host = device_with_shell().await;
+    let workspaces = host.record_host.workspaces();
+    let broker = host.daemon.fanout.app_broker().unwrap();
+    broker.serve_invocations(Arc::default());
+    let records = broker.invocations.get().unwrap();
+    let app = "so.tilo.calendar";
+    let person = Caller::local_person(hex::encode(root(3).verifying_key().to_bytes()))
+        .in_workspace(host.workspace.clone());
+    let (mut window, channel, parent, job) = calendar_call(&host, &person).await;
+    let edit = calendar_edit();
+    let store = workspaces.asked_store().unwrap();
+    for withdraw in [true, false] {
+        let target = application_action_target(&host.workspace, app, edit.resource, edit.action);
+        let mut child = InvokeRequest::plain(target, serde_json::Map::new());
+        child.asks = true;
+        child.on_behalf_of = Some(parent);
+        let id = child.invocation;
+        let answer = remote_action(&mut window, &channel, RemoteActionMessage::Invoke(child)).await;
+        assert_eq!(
+            answer,
+            RemoteActionMessage::Receipt(tilo_actions::remote::InvocationReceipt {
+                invocation: id,
+                status: ReceiptStatus::Accepted,
+            })
+        );
+        let questions = store.waiting_in(&host.workspace);
+        let [asked] = questions.as_slice() else {
+            panic!("one question: {questions:?}");
+        };
+        assert_eq!(asked.invocation, id);
+        let tracked = records.listed_one(&host.workspace, &id).unwrap();
+        assert_eq!(tracked.request.on_behalf_of, Some(parent));
+        assert!(tracked.ended_ms.is_none());
+
+        if withdraw {
+            assert_eq!(
+                remote_action(
+                    &mut window,
+                    &channel,
+                    RemoteActionMessage::Cancel { invocation: id }
+                )
+                .await,
+                RemoteActionMessage::CancelResponse {
+                    invocation: id,
+                    result: Ok(())
+                }
+            );
+        } else {
+            let decline = resolving(&asked.asked.record, "decline");
+            workspaces
+                .resolve_asked(&person, &decline)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        assert!(store.waiting_in(&host.workspace).is_empty());
+        let observed = remote_action(&mut window, &channel, following(id)).await;
+        let ReceiptStatus::Cancelled { message } = stands(&observed) else {
+            panic!("the window should see cancellation: {observed:?}");
+        };
+        if !withdraw {
+            assert_eq!(
+                message.as_deref(),
+                Some(tilo_actions::remote::asked::DECLINED)
+            );
+        }
+        let query = InvocationsQuery {
+            invocation: Some(id.0.to_string()),
+            ..Default::default()
+        };
+        let listing = broker
+            .invocation_listing(&host.workspace, &person, &query)
+            .unwrap();
+        let [row] = listing.items.as_slice() else {
+            panic!("one child: {listing:?}");
+        };
+        assert_eq!(row.status, InvocationStatus::Cancelled);
+        let recorded = records.get(&tracked.caller, &id).unwrap();
+        assert!(recorded.ended_ms.is_some());
+        assert_eq!(recorded.state.unwrap().receipt().status, stands(&observed));
+        assert!(broker.remote_job(&tracked.caller, &id).is_none());
+    }
+    assert_eq!(
+        window
+            .call(Operation::Invocation {
+                record: channel,
+                id: job,
+                call: InvocationCall::Complete {
+                    code: "denied".into(),
+                    message: "declined".into(),
+                },
+            })
+            .await,
+        Ok(Reply::Done)
+    );
+}
+
+/// A workspace question, unlike a page's, is held on the shared invocation record.
+#[tokio::test(flavor = "current_thread")]
+async fn an_approved_document_call_stays_observable_until_admission() {
+    use tilo_actions::remote::{
+        InvokeRequest, ReceiptStatus, RemoteActionMessage, application_action_target,
+    };
+
+    let _home = device_identity();
+    let host = device_with_shell().await;
+    let workspaces = host.record_host.workspaces();
+    let app = "so.tilo.calendar";
+    let offer = calendar_edit();
     let action = tilo_actions::ActionDescriptor::offered(&offer, "Calendar");
-    let (mut window, channel) = connect_publisher(&host, WINDOW, app, action).await;
+    let (mut window, channel) = connect_publisher(&host, WINDOW, app, [action]).await;
     let target = application_action_target(&host.workspace, app, offer.resource, offer.action);
     let mut request = InvokeRequest::plain(target, serde_json::Map::new());
     request.asks = true;

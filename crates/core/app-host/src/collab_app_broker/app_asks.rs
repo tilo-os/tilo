@@ -165,37 +165,43 @@ impl AppAsks {
         let asks = Arc::clone(self);
         let admission = provider.invoke(&caller, request);
         admission.then(move |answer| {
-            let accepted = matches!(
-                &answer,
-                Some(Ok(InvocationReceipt {
-                    status: ReceiptStatus::Accepted,
-                    ..
-                }))
-            );
             // Only an admitted invocation has an observable provider. A rejection or a
             // dropped admission ends the original question here.
-            let refused = match answer {
-                Some(Ok(InvocationReceipt {
-                    status:
-                        ReceiptStatus::Accepted
-                        | ReceiptStatus::Completed { .. }
-                        | ReceiptStatus::Failed { .. }
-                        | ReceiptStatus::Cancelled { .. },
-                    ..
-                })) => None,
-                _ => Some(cancelled(invocation, NO_LONGER_ASKED)),
+            let accepted = match answer {
+                Some(Ok(receipt)) if !matches!(receipt.status, ReceiptStatus::Rejected { .. }) => {
+                    !receipt.status.is_terminal()
+                }
+                _ => {
+                    asks.end_unrun(&caller, invocation, NO_LONGER_ASKED);
+                    return;
+                }
             };
-            let transferred = asks
-                .calls
-                .lock_recover()
-                .moved(invocation, refused)
-                .is_some();
+            let transferred = asks.calls.lock_recover().moved(invocation, None).is_some();
             if !transferred && accepted {
                 // The app withdrew before the provider had a handle to cancel.
                 provider.cancel(&caller, &invocation).then(|_| {});
             }
         });
         Ok(())
+    }
+
+    /// No provider will complete a call that ended at its question. Give its
+    /// caller and the device's existing record the same answer. Waking readers
+    /// of the workspace can call back into this dispatch, so release the lock first.
+    fn end_unrun(&self, caller: &Caller, invocation: InvocationId, message: &str) {
+        let state = cancelled(invocation, message);
+        let waiting = self
+            .calls
+            .lock_recover()
+            .moved(invocation, Some(state.clone()));
+        if let Some((provider, at)) = waiting
+            && let Some(records) = provider.state.invocations.get()
+            && let Some(record) = records.get(caller, &invocation)
+            && record.workspace.as_deref() == Some(&at.workspace)
+            && record.ended_ms.is_none()
+        {
+            records.answered(state);
+        }
     }
 
     /// An app can withdraw during admission too, after its card has left the asked store.
@@ -669,17 +675,12 @@ impl AskedDispatch for AppAsks {
         asks.admit(provider, caller, request)
     }
 
-    fn declined(&self, _: &Caller, invocation: InvocationId) -> Result<(), ActionCallError> {
-        self.calls.lock_recover().moved(
-            invocation,
-            Some(cancelled(invocation, tilo_actions::remote::asked::DECLINED)),
-        );
+    fn declined(&self, caller: &Caller, invocation: InvocationId) -> Result<(), ActionCallError> {
+        self.end_unrun(caller, invocation, tilo_actions::remote::asked::DECLINED);
         Ok(())
     }
 
-    fn withdrawn(&self, _: &Caller, invocation: InvocationId, message: &str) {
-        self.calls
-            .lock_recover()
-            .moved(invocation, Some(cancelled(invocation, message)));
+    fn withdrawn(&self, caller: &Caller, invocation: InvocationId, message: &str) {
+        self.end_unrun(caller, invocation, message);
     }
 }
