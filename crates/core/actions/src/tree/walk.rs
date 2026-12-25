@@ -431,6 +431,16 @@ pub fn names_files(name: &str) -> bool {
         .any(|files| name == super::folded(files))
 }
 
+pub(super) const FOLDER_KIND: &str = "folder";
+/// The kind a search names a file of the workspace's folder by, as the search publishes it.
+pub(super) const FOUND_FILE: &str = "file";
+
+/// A path below the workspace's Files root. An explicit device or window names its own
+/// resources, and an action on the root itself may name a device operation.
+pub(super) fn workspace_entry(parsed: &Address) -> bool {
+    !is_device_resource(parsed) && !below_app(parsed).is_empty() && names_files(&app_of(parsed))
+}
+
 /// The app a name beginning with a kind names (`tasks.tracker` is the Tasks
 /// app's tracker), when the name is one kind and no app: a kind is the app's
 /// own name and one more word, and an item's kind names its collection after
@@ -1687,6 +1697,87 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         })
     }
 
+    /// `parsed` resolved in the workspace's own folder, wherever its tree is kept — never in a
+    /// window of Files, whose rows are that device's own folder: the workspace's files and
+    /// folders are the rows the workspace's listing offers, and its reads are answered by
+    /// whoever keeps the tree. `reaching` is how many of the folder's entries to read for a
+    /// listing's page and one past it, or every one.
+    ///
+    /// # Errors
+    /// The path names nothing in the folder, or the folder could not be read.
+    pub async fn folder_resolved(
+        &self,
+        parsed: &Address,
+        forms: Option<&dyn TypeNames>,
+        reaching: usize,
+    ) -> Result<Resolved, Unresolved> {
+        let provider = crate::remote::workspace_provider(self.workspace());
+        let app_id = FILES_APP.to_owned();
+        let mut levels = Levels::new();
+        let entries = below_app(parsed);
+        if entries.is_empty() || is_device_resource(parsed) {
+            return self
+                .resolve_in(parsed, app_id, provider, true, forms, &mut levels, reaching)
+                .await;
+        }
+        // The workspace provider also lists installed apps. Its Files container publishes
+        // every entry by its full path, including the paths a listing escapes as one segment.
+        // Look there directly so a missing or hidden file never resolves to an app.
+        let root = format!("{}{app_id}", crate::remote::APPLICATION_RESOURCE_PREFIX);
+        let name = entries
+            .iter()
+            .map(Segment::written)
+            .collect::<Vec<_>>()
+            .join("/");
+        let find = |level: &Level| {
+            level
+                .whole_children()
+                .iter()
+                .find(|node| {
+                    matches!(node.resource_type.as_str(), FOUND_FILE | FOLDER_KIND)
+                        && node.label == name
+                })
+                .cloned()
+        };
+        let (entry, level) = match self.named(&provider, &root, &name).await? {
+            Some(level) => (find(&level), level),
+            None => {
+                self.level_holding(&provider, &root, &mut levels, |level| Ok(find(level)))
+                    .await?
+            }
+        };
+        let node = entry.ok_or_else(|| {
+            Unresolved::Said(format!("not_found: no {name} in {}", app_of(parsed)))
+        })?;
+        // A call needs only the action already published on the row. Only a listing
+        // of the entry itself needs a page of what it holds.
+        let children = if parsed.action.is_some() {
+            Vec::new()
+        } else {
+            self.level_near(&provider, &node.id, &mut levels)
+                .await?
+                .children
+        };
+        let mut path = app_of(parsed).to_lowercase();
+        for segment in entries {
+            path.push('/');
+            path.push_str(&path_name(&segment.written()));
+        }
+        Ok(Resolved {
+            app_id,
+            provider,
+            path,
+            node: Some(node.clone()),
+            actions: node.actions.clone(),
+            children,
+            chain: vec![node],
+            levels,
+            revision: level.revision,
+            offered_by: HashMap::new(),
+            unread: Vec::new(),
+        })
+    }
+
     /// [`Self::resolve`] reading the names a path segment may go by as `forms` says they are
     /// written: a segment names a type by the name a listing prints for it (`tasks.Task`),
     /// which `forms` reads back as its kind. `reaching` is how many resources of an app's own
@@ -1698,6 +1789,9 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         forms: Option<&dyn TypeNames>,
         reaching: usize,
     ) -> Result<Resolved, Unresolved> {
+        if workspace_entry(parsed) {
+            return self.folder_resolved(parsed, forms, reaching).await;
+        }
         let mut levels = Levels::new();
         let reference = match self.app_ref(&app_of(parsed)).await {
             Ok(reference) => reference,

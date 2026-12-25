@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::answers::{ActionRow, Listing, Param, Row, UnreadService};
 use super::pick::{pick_action_anywhere, published_on};
+use super::walk::{FOLDER_KIND, FOUND_FILE, workspace_entry};
 use super::{
     Address, AppRef, Level, LsCursor, Names, Node, PageMark, Resolved, Titles, Tree, TypeNames,
     Unresolved, action_rank, app_names, app_of, below_app, named_beyond_its_start, names_files,
@@ -876,6 +877,14 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
     pub async fn call(&self, ask: CallAsk<'_>) -> Result<Calling, Unresolved> {
         let parsed = ask.parsed;
         let action = ask.action;
+        // An entry in the workspace's folder is served even with no Files window. Use
+        // the row the caller can see before looking up or starting an app instance.
+        if ask.acting.is_none() && workspace_entry(parsed) {
+            let resolved = self.folder_resolved(parsed, ask.forms, usize::MAX).await?;
+            return self
+                .in_target(parsed, action, resolved, ask.arguments, false)
+                .await;
+        }
         let acting = match ask.acting {
             Some(acting) => Some(acting),
             None => self.acting_in(parsed, action, ask.wait_ms).await?,
@@ -1251,10 +1260,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         forms: Option<&dyn TypeNames>,
         reaching: usize,
     ) -> Result<Result<Resolved, String>, Unresolved> {
-        if names_files(&app_of(parsed))
-            && (parsed.action.is_none()
-                || (!super::is_device_resource(parsed) && !below_app(parsed).is_empty()))
-        {
+        if parsed.action.is_none() && names_files(&app_of(parsed)) {
             return self.files_resolved(parsed, forms, reaching).await.map(Ok);
         }
         match self.resolve_with(parsed, forms, reaching).await {
@@ -1364,79 +1370,6 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             .children
             .retain(|node| node.resource_type == FOUND_FILE || node.resource_type == FOLDER_KIND);
         Ok(resolved)
-    }
-
-    /// `parsed` resolved in the workspace's own folder, wherever its tree is kept — never in a
-    /// window of Files, whose rows are that device's own folder: the workspace's files and
-    /// folders are the rows the workspace's listing offers, and its reads are answered by
-    /// whoever keeps the tree. `reaching` is how many of the folder's entries to read for a
-    /// listing's page and one past it, or every one.
-    ///
-    /// # Errors
-    /// The path names nothing in the folder, or the folder could not be read.
-    pub async fn folder_resolved(
-        &self,
-        parsed: &Address,
-        forms: Option<&dyn TypeNames>,
-        reaching: usize,
-    ) -> Result<Resolved, Unresolved> {
-        let provider = crate::remote::workspace_provider(self.workspace());
-        let app_id = super::FILES_APP.to_owned();
-        let mut levels = super::Levels::new();
-        let entries = below_app(parsed);
-        if entries.is_empty() || super::is_device_resource(parsed) {
-            return self
-                .resolve_in(parsed, app_id, provider, true, forms, &mut levels, reaching)
-                .await;
-        }
-        // The workspace provider also lists installed apps. Its Files container publishes
-        // every entry by its full path, including the paths a listing escapes as one segment.
-        // Look there directly so a missing or hidden file never resolves to an app.
-        let root = format!("{}{app_id}", crate::remote::APPLICATION_RESOURCE_PREFIX);
-        let name = entries
-            .iter()
-            .map(super::Segment::written)
-            .collect::<Vec<_>>()
-            .join("/");
-        let find = |level: &Level| {
-            level
-                .whole_children()
-                .iter()
-                .find(|node| {
-                    matches!(node.resource_type.as_str(), FOUND_FILE | FOLDER_KIND)
-                        && node.label == name
-                })
-                .cloned()
-        };
-        let (entry, level) = match self.named(&provider, &root, &name).await? {
-            Some(level) => (find(&level), level),
-            None => {
-                self.level_holding(&provider, &root, &mut levels, |level| Ok(find(level)))
-                    .await?
-            }
-        };
-        let node = entry.ok_or_else(|| {
-            Unresolved::Said(format!("not_found: no {name} in {}", app_of(parsed)))
-        })?;
-        let here = self.level_near(&provider, &node.id, &mut levels).await?;
-        let mut path = app_of(parsed).to_lowercase();
-        for segment in entries {
-            path.push('/');
-            path.push_str(&super::path_name(&segment.written()));
-        }
-        Ok(Resolved {
-            app_id,
-            provider,
-            path,
-            node: Some(node.clone()),
-            actions: node.actions.clone(),
-            children: here.children,
-            chain: vec![node],
-            levels,
-            revision: level.revision,
-            offered_by: std::collections::HashMap::new(),
-            unread: Vec::new(),
-        })
     }
 
     /// The app's other documents, where it keeps one per file (a PDF each): a row each, by the
@@ -1670,10 +1603,6 @@ fn delivered_action(resolved: &Resolved, action: &str) -> Option<ActionDescripto
         })
         .cloned()
 }
-
-const FOLDER_KIND: &str = "folder";
-/// The kind a search names a file of the workspace's folder by, as the search publishes it.
-const FOUND_FILE: &str = "file";
 
 fn running_app_ids(running: &[&(String, Value)]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();

@@ -50,6 +50,13 @@ fn an_agent_follows_a_files_path_named_after_an_app() {
             &session,
             workspace,
             "write-file",
+            json!({"folder": "Trips", "name": "checklist.md", "text": "Pack light."}),
+        )
+        .await;
+        files(
+            &session,
+            workspace,
+            "write-file",
             json!({"name": "open", "text": "A file named after an action."}),
         )
         .await;
@@ -86,17 +93,57 @@ fn an_agent_follows_a_files_path_named_after_an_app() {
             path = row["path"].as_str().unwrap().to_owned();
         }
         assert_eq!(path, format!("files/{TASK}/checklist.md"));
-        for (at, kind, action) in [
-            ("files/Tasks", "folder", "list"),
-            ("so.tilo.file-explorer/Tasks#list", "folder", "list"),
-            (path.as_str(), "file", "read-text"),
-            ("files/open", "file", "read-text"),
+        for (at, kind, action, expected) in [
+            ("files/Tasks", "folder", "list", "12 Plan the launch"),
+            ("files/Trips", "folder", "list", "checklist.md"),
+            (path.as_str(), "file", "read-text", NOTES),
+            (
+                "files/Trips/checklist.md",
+                "file",
+                "read-text",
+                "Pack light.",
+            ),
+            (
+                "files/open",
+                "file",
+                "read-text",
+                "A file named after an action.",
+            ),
         ] {
             let page = agent.tool_structured("tilo_ls", &json!({"path": at})).await;
             let listed = &page["structuredContent"];
             assert_eq!(listed["kind"], kind, "{page}");
             assert_eq!(listed["actions"][0]["id"], action, "{page}");
+            let call = format!("{at}#{action}");
+            let reply = agent
+                .tool_structured("tilo_do", &json!({"path": call, "args": {}}))
+                .await;
+            let answer = &reply["structuredContent"];
+            assert_eq!(answer["status"], "ok", "{call}: {reply}");
+            assert_eq!(answer["path"], call, "{reply}");
+            if kind == "folder" {
+                assert_eq!(names_in(&answer["result"]), [expected], "{reply}");
+            } else {
+                assert_eq!(answer["result"]["text"], expected, "{reply}");
+            }
         }
+        let alias = "so.tilo.file-explorer/Tasks#list";
+        let page = agent
+            .tool_structured("tilo_ls", &json!({"path": alias}))
+            .await;
+        assert_eq!(
+            page["structuredContent"]["actions"][0]["id"], "list",
+            "{page}"
+        );
+        let (listed, failed) = said(
+            &agent
+                .tool(
+                    "tilo_do",
+                    &json!({"path": alias, "args": {"folder": "Tasks"}}),
+                )
+                .await,
+        );
+        assert!(!failed && listed.contains("12 Plan the launch"), "{listed}");
         for app in [tasks, fs_protocol::tree::FILES_APP] {
             let page = host::listed(&host, app).await.unwrap();
             assert_eq!(host::running_record(&page, workspace, app), None, "{app}");
@@ -114,7 +161,11 @@ fn an_agent_follows_a_files_path_named_after_an_app() {
             .unwrap()
             .workspace;
         let elsewhere = host.agent_in(&other);
-        for (tool, at) in [("tilo_ls", "files/Tasks"), ("tilo_read", path.as_str())] {
+        for (tool, at) in [
+            ("tilo_ls", "files/Tasks"),
+            ("tilo_read", path.as_str()),
+            ("tilo_do", "files/Tasks#list"),
+        ] {
             let reply = elsewhere.tool(tool, &json!({"path": at})).await;
             assert_eq!(reply["isError"], true, "{reply}");
         }
@@ -1056,6 +1107,15 @@ fn an_agent_on_a_turn_keeps_and_reads_the_folder_as_its_rules_allow() {
         .await;
         let listed = act("files#list", json!({"folder": TASK})).await;
         assert!(listed.contains("notes.md"), "{listed}");
+        let listed = act("files/Tasks#list", json!({})).await;
+        assert!(listed.contains("12 Plan the launch"), "{listed}");
+        // A folder offers a read. Even a caller allowed to change the tree cannot
+        // reach a root mutation by calling it on that row.
+        refuse(
+            "files/Tasks#trash",
+            json!({"folder": TASK, "entries": ["notes.md"]}),
+        )
+        .await;
         let file = format!("{TASK}/notes.md");
         let read = act("files#read-text", json!({"file": file})).await;
         assert!(read.contains("Book the hall."), "{read}");
@@ -1093,6 +1153,7 @@ fn an_agent_on_a_turn_keeps_and_reads_the_folder_as_its_rules_allow() {
             let reply = free.tool(tool, &json!({"path": path})).await;
             assert_eq!(reply["isError"], true, "{reply}");
         }
+        refuse("files/Tasks#list", json!({})).await;
         refuse("files#list", json!({"folder": TASK})).await;
         refuse("files#read-text", json!({"file": file})).await;
         refuse("files#read-text", json!({"content": content})).await;
