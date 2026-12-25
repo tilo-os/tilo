@@ -301,15 +301,98 @@ impl PersonServices {
     /// items lacking a raw pointer are tagged `EpistemicKind::Inferred` + `inferred:no-raw-source`)
     /// and wires typed entity-to-entity edges across projects, workflows, org members, agents,
     /// stakeholders, delegations, plans, blockers, open loops, and explicit distilled relations.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "projects structured stage 2-5 distillation records into mastered entities and typed entity-to-entity claims"
-    )]
     pub fn project_distillation_into_knowledge(
         &self,
         person: &[u8; 32],
         workspace: Option<&str>,
         proj: &DistillationProjection<'_>,
+    ) -> Result<(), String> {
+        Self::project_profile(proj, now_ms(), |req, ts| {
+            self.with_knowledge_write(person, workspace, |book, index, root| {
+            let mut dirty = DirtySet::default();
+            if !req.entities.is_empty() || !req.claims.is_empty() {
+                let _ = book.ingest_update(
+                    req,
+                    KnowledgeAuthority::LargeModel,
+                    "distillation",
+                    ts,
+                    index,
+                    &mut dirty,
+                )?;
+            }
+            // Project explicit raw SourceConflicts as first-class `CompetingClaim` contradictions.
+            if let Some(ex) = proj.executive_dossier {
+                for sc in &ex.source_conflicts {
+                    let subj = book
+                        .resolve_entity_id(&sc.entity_id)
+                        .or_else(|| book.resolve_entity_id(&sc.topic))
+                        .unwrap_or_default();
+                    let seed = format!(
+                        "competing|{}|{}|{}",
+                        fold_key(&sc.topic),
+                        fold_key(&sc.claim_a),
+                        fold_key(&sc.claim_b)
+                    );
+                    let id = format!(
+                        "ctr-{}",
+                        blake3::hash(seed.as_bytes())
+                            .to_hex()
+                            .as_str()
+                            .get(..10)
+                            .unwrap_or("0000000000")
+                    );
+                    if !book.contradictions.contains_key(&id) {
+                        book.contradictions.insert(
+                            id.clone(),
+                            tilo_actions::remote::person_knowledge::ContradictionRecord {
+                                id,
+                                kind: tilo_actions::remote::person_knowledge::ContradictionKind::CompetingClaim,
+                                subject_id: subj.clone(),
+                                headline: clean_one_line(
+                                    &format!("Conflicting sources on {}", sc.topic),
+                                    180,
+                                ),
+                                detail: format!(
+                                    "Claim A ({}, {}): {} VS Claim B ({}, {}): {}. {}",
+                                    sc.source_ref_a,
+                                    sc.date_a,
+                                    sc.claim_a,
+                                    sc.source_ref_b,
+                                    sc.date_b,
+                                    sc.claim_b,
+                                    sc.note
+                                ),
+                                claim_ids: Vec::new(),
+                                source_refs: vec![sc.source_ref_a.clone(), sc.source_ref_b.clone()],
+                                resolved: false,
+                                resolution: String::new(),
+                                detected_at_ms: ts,
+                                resolved_at_ms: None,
+                                resolved_by: String::new(),
+                            },
+                        );
+                        dirty.write_contradictions = true;
+                        dirty.write_index = true;
+                        if !subj.is_empty() {
+                            dirty.entities.insert(subj);
+                        }
+                    }
+                }
+            }
+            let _ = markdown::flush_dirty(root, book, index, &dirty)?;
+            Ok(((), !dirty.is_empty()))
+        })
+        })
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "projects structured stage 2-5 distillation records into mastered entities and typed entity-to-entity claims"
+    )]
+    fn project_profile(
+        proj: &DistillationProjection<'_>,
+        ts: i64,
+        apply: impl FnOnce(&IngestUpdateRequest, i64) -> Result<(), String>,
     ) -> Result<(), String> {
         const NO_RAW_SOURCE_REF: &str = "inferred:no-raw-source";
 
@@ -1640,81 +1723,7 @@ impl PersonServices {
             return Ok(());
         }
 
-        let ts = now_ms();
-        self.with_knowledge_write(person, workspace, |book, index, root| {
-            let mut dirty = DirtySet::default();
-            if !req.entities.is_empty() || !req.claims.is_empty() {
-                let _ = book.ingest_update(
-                    &req,
-                    KnowledgeAuthority::LargeModel,
-                    "distillation",
-                    ts,
-                    index,
-                    &mut dirty,
-                )?;
-            }
-            // Project explicit raw SourceConflicts as first-class `CompetingClaim` contradictions.
-            if let Some(ex) = proj.executive_dossier {
-                for sc in &ex.source_conflicts {
-                    let subj = book
-                        .resolve_entity_id(&sc.entity_id)
-                        .or_else(|| book.resolve_entity_id(&sc.topic))
-                        .unwrap_or_default();
-                    let seed = format!(
-                        "competing|{}|{}|{}",
-                        fold_key(&sc.topic),
-                        fold_key(&sc.claim_a),
-                        fold_key(&sc.claim_b)
-                    );
-                    let id = format!(
-                        "ctr-{}",
-                        blake3::hash(seed.as_bytes())
-                            .to_hex()
-                            .as_str()
-                            .get(..10)
-                            .unwrap_or("0000000000")
-                    );
-                    if !book.contradictions.contains_key(&id) {
-                        book.contradictions.insert(
-                            id.clone(),
-                            tilo_actions::remote::person_knowledge::ContradictionRecord {
-                                id,
-                                kind: tilo_actions::remote::person_knowledge::ContradictionKind::CompetingClaim,
-                                subject_id: subj.clone(),
-                                headline: clean_one_line(
-                                    &format!("Conflicting sources on {}", sc.topic),
-                                    180,
-                                ),
-                                detail: format!(
-                                    "Claim A ({}, {}): {} VS Claim B ({}, {}): {}. {}",
-                                    sc.source_ref_a,
-                                    sc.date_a,
-                                    sc.claim_a,
-                                    sc.source_ref_b,
-                                    sc.date_b,
-                                    sc.claim_b,
-                                    sc.note
-                                ),
-                                claim_ids: Vec::new(),
-                                source_refs: vec![sc.source_ref_a.clone(), sc.source_ref_b.clone()],
-                                resolved: false,
-                                resolution: String::new(),
-                                detected_at_ms: ts,
-                                resolved_at_ms: None,
-                                resolved_by: String::new(),
-                            },
-                        );
-                        dirty.write_contradictions = true;
-                        dirty.write_index = true;
-                        if !subj.is_empty() {
-                            dirty.entities.insert(subj);
-                        }
-                    }
-                }
-            }
-            let _ = markdown::flush_dirty(root, book, index, &dirty)?;
-            Ok(((), !dirty.is_empty()))
-        })
+        apply(&req, ts)
     }
 
     #[allow(

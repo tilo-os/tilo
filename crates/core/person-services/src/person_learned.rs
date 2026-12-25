@@ -359,32 +359,43 @@ impl crate::PersonServices {
         authority: FactAuthority,
         change: impl FnOnce(&mut Replica<Learned, AppNamed>) -> Result<R, String>,
     ) -> Result<R, String> {
-        let auth_label = authority_label(authority);
         self.change_learned(person, workspace, by, |resource| {
             let before = state(resource)?;
             let result = change(resource)?;
-            let after = state(resource)?;
-            enforce_authority(&before, &after, authority)?;
-            let touched: Vec<Id> = after
-                .facts
-                .iter()
-                .filter(|(id, f)| before.facts.get(id).is_none_or(|b| b != *f))
-                .map(|(id, _)| id.clone())
-                .collect();
-            if !touched.is_empty() {
-                let patch = FactMetaPatch {
-                    starts_on: None,
-                    ends_on: None,
-                    authority: Some(Some(auth_label.to_owned())),
-                    by: by.map(|id| Some(id.to_owned())),
-                };
-                let doc = resource.doc_mut();
-                for id in &touched {
-                    write_fact_meta(doc, id, &patch)?;
-                }
-            }
+            Self::stamp_authority(resource, &before, by, authority)?;
             Ok(result)
         })
+    }
+
+    fn stamp_authority(
+        resource: &mut Replica<Learned, AppNamed>,
+        before: &Learned,
+        by: Option<&str>,
+        authority: FactAuthority,
+    ) -> Result<(), String> {
+        let auth_label = authority_label(authority);
+
+        let after = state(resource)?;
+        enforce_authority(before, &after, authority)?;
+        let touched: Vec<Id> = after
+            .facts
+            .iter()
+            .filter(|(id, f)| before.facts.get(id).is_none_or(|b| b != *f))
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !touched.is_empty() {
+            let patch = FactMetaPatch {
+                starts_on: None,
+                ends_on: None,
+                authority: Some(Some(auth_label.to_owned())),
+                by: by.map(|id| Some(id.to_owned())),
+            };
+            let doc = resource.doc_mut();
+            for id in &touched {
+                write_fact_meta(doc, id, &patch)?;
+            }
+        }
+        Ok(())
     }
 
     /// Record a learned fact at `LargeModel` authority and return its id.
