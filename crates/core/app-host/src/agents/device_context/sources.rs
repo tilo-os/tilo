@@ -325,9 +325,7 @@ pub(super) fn scoped_observations(
             // The approved review may keep a grounded quotation with its
             // attribution. An import has no editable document identity and
             // must never update a direct note with the same folder and title.
-            if note.origin.is_none() {
-                return None;
-            }
+            note.origin?;
             note.excerpt.clone()
         }
         "file" => {

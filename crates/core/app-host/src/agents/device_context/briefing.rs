@@ -58,7 +58,7 @@ impl Prepared {
     fn estimate(&self, model: &ModelDescriptor) -> Result<Vec<(u64, u32)>, AnalysisHold> {
         use super::truth_audit::synthesis::{ProfileGraph, TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT};
         use tilo_actions::remote::person_device_context::{
-            ANALYSIS_MAX_CALLS, Stage2SortSummaryRecord,
+            ANALYSIS_MAX_CALLS, CompanyBlueprintRecord, Stage2SortSummaryRecord,
         };
         let instructions = ground_instructions();
         let plan = super::profile::plan_prompt(&instructions);
@@ -69,8 +69,9 @@ impl Prepared {
         let sort = Stage2SortSummaryRecord::default();
         let graph = ProfileGraph::new(&self.evidence, &sort, &audit);
         let graph_bytes = graph.input(&self.base).len();
-        let plan_bytes = graph_bytes
-            .saturating_add(prompts::format_stage3_company_block(&Default::default()).len());
+        let plan_bytes = graph_bytes.saturating_add(
+            prompts::format_stage3_company_block(&CompanyBlueprintRecord::default()).len(),
+        );
         let critique_bytes = plan_bytes
             .saturating_add(prompts::format_stage4_ceo_block(&DistillOutput::default()).len());
         let prompts: [(&str, usize); ANALYSIS_MAX_CALLS as usize] = [
@@ -163,7 +164,7 @@ fn limits(
         .min(limits.map_or(u32::MAX, |l| l.max_output_tokens));
     let bytes = u64::try_from(bytes)
         .ok()
-        .and_then(|b| b.checked_add(SAVED.len() as u64 + 2))
+        .and_then(|b| b.checked_add(SAVED.len() as u64)?.checked_add(2))
         .ok_or(AnalysisHold::Incomplete)?;
     let tokens = estimated_text_tokens(bytes).saturating_add(512);
     if output < 128 || tokens > window.saturating_sub(output as usize) as u64 {
