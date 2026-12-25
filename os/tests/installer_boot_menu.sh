@@ -19,16 +19,51 @@ printf 'windows binary' > "$esp/EFI/Microsoft/Boot/bootmgfw.efi"
 printf 'ubuntu shim' > "$esp/EFI/ubuntu/shimx64.efi"
 printf 'ubuntu grub' > "$esp/EFI/ubuntu/grubx64.efi"
 printf 'fedora grub' > "$esp/EFI/fedora/grubx64.efi"
-output="$(TILO_BOOT_MENU_ARCH=x86_64 "$menu" install "$esp" "$uuid")" || bad "boot menu fixture installs"
-if grep -Fxq loader/entries/tilo-windows.conf <<<"$output" \
+output="$(TILO_BOOT_MENU_ARCH=x86_64 "$menu" install "$esp" "$uuid" --new-config)" || bad "boot menu fixture installs"
+if grep -Fxq auto-windows <<<"$output" \
    && grep -Fxq loader/entries/tilo-linux-ubuntu.conf <<<"$output" \
    && grep -Fxq loader/entries/tilo-linux-fedora.conf <<<"$output" \
-   && grep -Fqx 'efi /EFI/Microsoft/Boot/bootmgfw.efi' "$esp/loader/entries/tilo-windows.conf" \
+   && [ ! -e "$esp/loader/entries/tilo-windows.conf" ] \
    && grep -Fqx 'efi /EFI/ubuntu/shimx64.efi' "$esp/loader/entries/tilo-linux-ubuntu.conf" \
    && grep -Fqx 'efi /EFI/fedora/grubx64.efi' "$esp/loader/entries/tilo-linux-fedora.conf"; then
-  ok "Windows and Linux loaders get deterministic same-ESP systemd-boot entries"
+  ok "the menu uses automatic Windows discovery alongside Linux shortcuts"
 else
   bad "Windows/Linux entry contents are incomplete"
+fi
+
+if grep -Fxq 'timeout 5' "$esp/loader/loader.conf" && grep -Fxq 'editor no' "$esp/loader/loader.conf"; then
+  ok "a new shared menu shows the other systems with the boot editor disabled"
+else
+  bad "missing countdown or unprotected boot editor"
+fi
+
+printf 'timeout 0\neditor yes\ndefault tilo.conf' > "$esp/loader/loader.conf"
+if TILO_BOOT_MENU_ARCH=x86_64 "$menu" install "$esp" "$uuid" --new-config >/dev/null \
+    && grep -Fxq 'default tilo.conf' "$esp/loader/loader.conf" \
+    && ! grep -Eq '^timeout 0|^editor yes' "$esp/loader/loader.conf" \
+    && grep -Fxq 'timeout 5' "$esp/loader/loader.conf" \
+    && grep -Fxq 'editor no' "$esp/loader/loader.conf"; then
+  ok "a generated configuration keeps its default entry with the new countdown"
+else
+  bad "generated loader settings suppressed the menu or lost the default entry"
+fi
+
+for timeout in 8 0 menu-hidden; do
+  printf 'timeout %s\neditor no\nconsole-mode keep\n' "$timeout" > "$work/original.conf"
+  cp "$work/original.conf" "$esp/loader/loader.conf"
+  if TILO_BOOT_MENU_ARCH=x86_64 "$menu" install "$esp" "$uuid" >/dev/null \
+      && cmp -s "$work/original.conf" "$esp/loader/loader.conf"; then
+    ok "existing boot configuration with timeout $timeout survives reinstall"
+  else
+    bad "changed an existing boot configuration with timeout $timeout"
+  fi
+done
+
+mkdir -p "$work/alone/EFI/tilo"
+if "$menu" install "$work/alone" "$uuid" --new-config >/dev/null && [ ! -e "$work/alone/loader" ]; then
+  ok "no menu delay without a same-ESP shortcut"
+else
+  bad "changed a Tilo-only EFI partition"
 fi
 
 arm="$work/arm"
@@ -42,6 +77,21 @@ else
   bad "ARM64 loader discovery or entry syntax is wrong"
 fi
 
+win="$work/windows-only"
+mkdir -p "$win/EFI"
+cp -r "$esp/EFI/Microsoft" "$win/EFI/"
+if "$menu" install "$win" "$uuid" --new-config >/dev/null \
+    && grep -Fxq 'timeout 5' "$win/loader/loader.conf" && [ ! -e "$win/loader/entries" ]; then
+  ok "a Windows-only disk gets a visible menu without duplicate shortcuts"
+else
+  bad "Windows-only menu missing or duplicated"
+fi
+
+printf 'auto-entries no\n' > "$esp/loader/loader.conf"
+if ! "$menu" install "$esp" "$uuid" >/dev/null \
+    || ! grep -Fqx 'efi /EFI/Microsoft/Boot/bootmgfw.efi' "$esp/loader/entries/tilo-windows.conf"; then
+  bad "Windows shortcut missing when automatic entries are disabled"
+fi
 owned="$($artifacts "$esp" "$uuid")"
 if grep -Fxq loader/entries/tilo-windows.conf <<<"$owned" \
    && grep -Fxq loader/entries/tilo-linux-ubuntu.conf <<<"$owned" \
@@ -85,6 +135,16 @@ elif [ ! -e "$work/outside/entries/tilo-linux-ubuntu.conf" ]; then
   ok "symlinked output directories fail closed without traversal"
 else
   bad "boot entry escaped through a symlink"
+fi
+
+mkdir -p "$work/linked-conf/loader" "$work/linked-conf/EFI/ubuntu"
+printf shim > "$work/linked-conf/EFI/ubuntu/shimx64.efi"
+ln -s "$work/outside/loader.conf" "$work/linked-conf/loader/loader.conf"
+if TILO_BOOT_MENU_ARCH=x86_64 "$menu" install "$work/linked-conf" "$uuid" >"$work/linked.out" 2>&1 \
+    || [ -e "$work/outside/loader.conf" ] || [ -e "$work/linked-conf/loader/entries" ]; then
+  bad "followed a linked configuration or wrote entries before rejecting it"
+else
+  ok "symlinked boot configuration fails before writing any menu files"
 fi
 
 owned_conf="$work/foreign-owned/EFI/ubuntu"
