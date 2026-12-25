@@ -109,6 +109,7 @@ scenario "A profile from an old drive" = i7w5f5ni
 scenario "Choose a home" = nw6pxaas
 scenario "Choose browser data" = 33aijzd7
 scenario "Only saved passwords" = xcdsylra
+scenario "Several browsers" = my3irbx7
 scenario "a cloud drive" = u7ezdugl
 scenario "a mail account not looked at yet" = dlsjt37n
 scenario "a migration halfway" = 5ob3u63g

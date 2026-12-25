@@ -658,16 +658,19 @@ view migration_page(g: Migration) {
                             text(
                                 if reviewing_browser {
                                     if destination == "" {
-                                        "Your selection will be copied to this workspace."
-                                    } else {
-                                        "Your selection will be copied to {destination}."
-                                    }
+                                        "Copy to this workspace"
+                                    } else { "Copy to {destination}" }
                                 } else if destination == "" {
                                     "This workspace"
                                 } else { "Workspace: {destination}" },
                                 secondary: reviewing_browser,
                             )
-                            ui.Link("settings://workspace", label: "People and access")
+                            ui.Link(
+                                "settings://workspace",
+                                label: if reviewing_browser {
+                                    "Who has access?"
+                                } else { "People and access" },
+                            )
                         }
                     }
                 }
@@ -876,7 +879,7 @@ view migration_body(g: Migration) {
                             }
                         } else if c.kind == "pages of history" {
                             ui.ListRow(
-                                "Pages visited",
+                                "Browsing history",
                                 icon: .history,
                                 meta: "{c.count}",
                                 mark: .arrow_up_right,
@@ -949,7 +952,39 @@ view migration_body(g: Migration) {
         }
         if g.state != .complete {
             stack(gap: .related) {
-                if not browser_review {
+                if browser_review {
+                    let bookmarks = g.items.filter(x -> x.kind == "bookmarks")
+                    let history = g.items.filter(x -> x.kind == "history")
+                    if bookmarks.len() > 1 or history.len() > 1 {
+                        ui.MenuButton("Select across profiles", icon: .list_checks, role: .plain) {
+                            // A profile key also selects credentials. Only send leaf keys.
+                            for kind in ["bookmarks", "history"] {
+                                let parts = if kind == "bookmarks" { bookmarks } else { history }
+                                if parts.len() > 1 {
+                                    let clear = not parts.any(x -> not x.chosen)
+                                    ui.MenuItem(
+                                        if kind == "bookmarks" {
+                                            if clear {
+                                                "Deselect all bookmarks"
+                                            } else { "Select all bookmarks" }
+                                        } else if clear {
+                                            "Deselect all history"
+                                        } else { "Select all history" },
+                                        icon: if kind == "bookmarks" {
+                                            .bookmark
+                                        } else { .history },
+                                    ) {
+                                        on choose: engine.choose(
+                                            source: g.source,
+                                            items: parts.map(x -> x.key),
+                                            leave_out: clear,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
                     text("What to bring in", role: .heading)
                 }
                 if g.items.is_empty() {
@@ -1282,7 +1317,7 @@ view item_row(g: Migration, x: Item) {
             let category = if x.kind == "bookmarks" {
                 "Bookmarks"
             } else if x.kind == "history" {
-                "Pages visited"
+                "Browsing history"
             } else if x.kind == "passwords" { "Passwords" } else { "Website sign-ins" }
             row(gap: .tight, align: .center) {
                 stack(fill) {

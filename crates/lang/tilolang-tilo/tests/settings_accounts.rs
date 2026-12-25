@@ -277,7 +277,7 @@ fn press(view: &mut ViewInstance, label: &str) {
     view.poll_patches().expect("what the press left draws");
 }
 
-/// Choose the item labelled `label` of the add-an-account menu.
+/// Choose the menu item labelled `label`.
 #[track_caller]
 fn choose(view: &mut ViewInstance, label: &str) {
     let item = control(view, "ui.MenuItem", "label", label);
@@ -609,7 +609,7 @@ fn migration_receipts_open_the_matching_browser_library() {
         ),
         (
             "A profile from an old drive",
-            "Pages visited",
+            "Browsing history",
             "import_history",
         ),
     ] {
@@ -707,26 +707,46 @@ fn migration_browser_choices_request_only_the_category_the_person_changed() {
     assert_eq!(view.tree().of_kind("ui.Checkbox").len(), 4);
     for (label, category, leave_out) in [
         ("Bookmarks", "bookmarks", true),
-        ("Pages visited", "history", false),
+        ("Browsing history", "history", false),
         ("Passwords", "passwords", false),
         ("Website sign-ins", "sign-ins", false),
     ] {
         let key = control(&view, "ui.Checkbox", "label", label);
         view.fire(&key, "check").unwrap();
         view.poll_patches().unwrap();
-        assert_eq!(sent.called().1, "choose");
-        let supplied = |value| Value::Opt(Some(Box::new(value)));
         let item = Value::text(format!("firefox/default-release/{category}"));
-        assert_eq!(sent.argument("items"), supplied(Value::List(vec![item])));
-        assert!(
-            tilolang_runtime::value::same_value(
-                &sent.argument("leave_out"),
-                &supplied(Value::Bool(leave_out))
-            ),
-            "{label}"
-        );
-        assert_eq!(sent.take().len(), 1);
+        assert_browser_choice(&sent, vec![item], leave_out);
     }
+}
+
+#[test]
+fn migration_profile_shortcuts_leave_credentials_and_other_categories_alone() {
+    let host = Host::new(crate::common::ada(), || None).unwrap();
+    let app = crate::fixtures::load_migrations(&host);
+    let (mut view, _) = open_migration(&host, &app, "Several browsers");
+    let sent = Sent::new();
+    host.runtime().set_foreign_invoker(sent.clone());
+    for (label, category, leave_out) in [
+        ("Deselect all bookmarks", "bookmarks", true),
+        ("Select all history", "history", false),
+    ] {
+        choose(&mut view, label);
+        let keys =
+            ["Firefox", "Chromium"].map(|profile| Value::text(format!("{profile}/{category}")));
+        assert_browser_choice(&sent, keys.into(), leave_out);
+    }
+}
+
+#[track_caller]
+fn assert_browser_choice(sent: &Sent, keys: Vec<Value>, leave_out: bool) {
+    assert_eq!(sent.called().1, "choose");
+    let supplied = |value| Value::Opt(Some(Box::new(value)));
+    assert_eq!(sent.argument("items"), supplied(Value::List(keys)));
+    assert!(tilolang_runtime::value::same_value(
+        &sent.argument("leave_out"),
+        &supplied(Value::Bool(leave_out))
+    ));
+    assert_eq!(sent.take().len(), 1);
 }
 
 #[test]
