@@ -59,7 +59,7 @@ struct MacLearningCard: View {
             }
             details(review)
             VStack(alignment: .leading, spacing: 4) {
-                Text(AssistantWords.learnScope.said)
+                Text((review.sources.contains(.notes) ? AssistantWords.learnNotesScope : .learnScope).said)
                 Text(AssistantWords.learnCost.said).foregroundStyle(Token.ink)
             }
             HStack(spacing: 10) {

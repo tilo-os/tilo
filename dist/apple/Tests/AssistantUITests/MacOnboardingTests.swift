@@ -244,7 +244,7 @@ final class MacOnboardingTests: XCTestCase {
 
     private var approve: String { AssistantWords.learnApprove.said(["version": "7"]) }
 
-    private func review(_ visit: Visit, intro: AssistantCore.DayIntro = .notStarted, retry: Bool = false) async throws {
+    private func review(_ visit: Visit, intro: AssistantCore.DayIntro = .notStarted, retry: Bool = false, notes: Bool = true) async throws {
         try await visit.chooseModel(intro: intro)
         await visit.drive.until("review of the current saved version") { visit.drive.has(self.approve, role: "AXButton") }
         guard visit.drive.has(approve, role: "AXButton") else {
@@ -253,8 +253,9 @@ final class MacOnboardingTests: XCTestCase {
         }
         await visit.drive.settle()
         XCTAssertTrue(visit.drive.shows(AssistantWords.learnCost.said))
-        XCTAssertTrue(visit.drive.shows(AssistantWords.learnScope.said))
-        XCTAssertTrue(visit.drive.shows(AssistantWords.learnNotes.said))
+        XCTAssertEqual(visit.drive.shows(AssistantWords.learnScope.said), !notes)
+        XCTAssertEqual(visit.drive.shows(AssistantWords.learnNotesScope.said), notes)
+        XCTAssertEqual(visit.drive.shows(AssistantWords.learnNotes.said), notes)
         XCTAssertEqual(visit.drive.shows(AssistantWords.learnVerified.said(["version": "7"])), !retry)
         XCTAssertEqual(visit.drive.shows(AssistantWords.learnFailedProfile.said(["version": "7"])), retry)
         XCTAssertFalse(visit.drive.has(AssistantWords.tryAgain.said, role: "AXButton"))
@@ -286,6 +287,25 @@ final class MacOnboardingTests: XCTestCase {
         visit.drive.press(approve, role: "AXButton")
         await visit.drive.until("a verified briefing") { visit.model.macContext.canReleaseIntroduction }
         try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
+    }
+
+    func testCalendarAloneNeverRequestsNotesAndPreservesTheOfferedIntent() async throws {
+        for retry in [false, true] {
+            snapshot.forget()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            let visit = try open("{held:true,stopped:true,full:3,calendarOnly:true,failedProfile:\(retry)}")
+            defer { visit.close() }
+            visit.window.appearance = NSAppearance(named: retry ? .aqua : .darkAqua)
+            visit.window.setContentSize(NSSize(width: 880, height: 560))
+            try await review(visit, retry: retry, notes: false)
+            XCTAssertTrue(visit.drive.shows(AssistantWords.learnCalendar.said))
+            visit.drive.picture(retry ? "calendar-retry" : "calendar-review", of: visit.window.contentView)
+            visit.drive.press(approve, role: "AXButton")
+            await visit.drive.until("calendar briefing") { visit.model.macContext.canReleaseIntroduction }
+            let approval = try await visit.run("return records.approved")
+            XCTAssertEqual(approval, retry ? "retryFailedSavedContextOnce" : "learnFromSavedContextOnce")
+            try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
+        }
     }
 
     func testFreshApprovalLearnsOnceFinishesAndOpensMainAfterRestart() async throws {
@@ -519,7 +539,7 @@ final class MacOnboardingTests: XCTestCase {
     }
 
     func testPeerRejectsAChangedOwnerExpiredOfferOldHostAndForeignStatus() async throws {
-        for scenario in ["oldHost", "expired", "move", "foreign"] {
+        for scenario in ["oldHost", "expired", "move", "foreign", "legacyOffer", "legacyRetry", "missingScope"] {
             snapshot.forget()
             UserDefaults.standard.removePersistentDomain(forName: suite)
             let visit = try open("{held:false,stopped:true,full:3,\(scenario):\(scenario != "move")}")
@@ -709,7 +729,7 @@ final class MacOnboardingTests: XCTestCase {
     const models = () => ({providers:[{id:'p',name:'Example',configured:true,enabled:true,
       models:[{id:'cedar',label:'Cedar'}]}],assignments:records.models ?? []});
     records.savedAt ??= Date.now()-400000;
-    const context = () => ({devices:[{deviceId:'studio',presentSources:['notes'],contentHash:'v4',
+    const context = () => ({devices:[{deviceId:'studio',presentSources:records.calendarOnly ? ['calendar'] : ['notes'],contentHash:'v4',
       updatedAtMs:records.savedAt + (records.replaced ? 1 : 0),
       distilledFactsCount:records.attempt && !records.stopped ? (records.wrongCount ? 4 : factCount) : 0,
       distilledHash:'v4',distillationPending:false}],hasContext:true,distillationPending:false,
@@ -717,10 +737,15 @@ final class MacOnboardingTests: XCTestCase {
     window.writes = []; window.sent = []; window.reads = 0;
     const offer = {state:'fullOffered',version:3,generation:'7',recordedAtMs:records.savedAt,
       offerId:'ab'.repeat(32),expiresAtMs:Date.now()+60000,parts:3,enabledSources:['calendar','notes'],
-      model:'Cedar',destination:'Example provider',dayLimitMicros:1000000,maxCalls:6};
+      model:'Cedar',destination:'Example provider',dayLimitMicros:1000000,maxCalls:7,
+      approval:'learnFromSavedContextOnce',notesScope:'mixedSavedExcerpts'};
     const factCount = records.failedProfile ? 2 : 5;
     if (records.failedProfile) Object.assign(offer, {
-      approval:'retryFailedProfileOnce',parts:1,enabledSources:['notes'],dayLimitMicros:5000000});
+      approval:'retryFailedSavedContextOnce',parts:1,enabledSources:['notes'],dayLimitMicros:5000000});
+    if (records.calendarOnly) {
+      offer.enabledSources = ['calendar'];
+      delete offer.notesScope;
+    }
     const device = {person,workspace,analysisFullVersion:records.full,ownWorkspace:async()=>({id:workspace,name:'Press'}),
       async invoke({provider,address:{resource,action}}, args, options) {
         if (!['list','read','status','summary','analysis-offer'].includes(action)) writes.push(action);
@@ -742,6 +767,14 @@ final class MacOnboardingTests: XCTestCase {
           if (records.full !== 3 || records.oldHost || args.version !== 3) return unknown();
           const receipt = done;
           if (action === 'analysis-offer') {
+            if (records.legacyOffer || records.legacyRetry) {
+              const old = {...offer,maxCalls:6};
+              delete old.notesScope;
+              if (records.legacyRetry) old.approval = 'retryFailedProfileOnce';
+              else delete old.approval;
+              return receipt(old);
+            }
+            if (records.missingScope) return receipt({...offer,notesScope:undefined});
             if (records.expired) return receipt({...offer,expiresAtMs:Date.now()-1});
             if (records.limitMissing) return receipt({state:'held',reason:'spendLimitRequired'});
             if (records.refused) return receipt({state:'held',reason:'unverifiedUpload'});
@@ -751,7 +784,8 @@ final class MacOnboardingTests: XCTestCase {
             return receipt(offer);
           }
           if (records.attempt || args.offerId !== offer.offerId || args.expiresAtMs !== offer.expiresAtMs ||
-              args.approval !== (offer.approval ?? 'learnFromCurrentSavedVersionOnce')) return unknown();
+              args.approval !== offer.approval) return unknown();
+          records.approved = args.approval;
           if (records.preclaim) {
             records.preclaim = false;
             offer.offerId = 'cd'.repeat(32);

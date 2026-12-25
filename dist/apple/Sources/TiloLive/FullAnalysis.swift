@@ -11,7 +11,11 @@ package struct FullAnalysisReview: Equatable, Sendable, CustomReflectable, Custo
     package let enabledSources: [String]
     package let model, destination: String
     package let dayLimitMicros: UInt64
-    package let retryFailedProfile: Bool
+    fileprivate enum Approval: String, Decodable, Sendable {
+        case learnFromSavedContextOnce, retryFailedSavedContextOnce
+    }
+    fileprivate let approval: Approval
+    package var retryFailedProfile: Bool { approval == .retryFailedSavedContextOnce }
 
     package var description: String { "Private learning review" }
     package var customMirror: Mirror { Mirror(self, children: []) }
@@ -56,20 +60,25 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
             return value
         }
         switch (try text("state"), fields.allKeys.count) {
-        case ("fullOffered", 12), ("fullOffered", 13):
-            let retry = fields.contains("approval")
-            guard fields.allKeys.count == (retry ? 13 : 12) else { throw invalid }
-            if retry, try text("approval") != "retryFailedProfileOnce" { throw invalid }
+        case ("fullOffered", 13), ("fullOffered", 14):
+            let approval = try fields.decode(FullAnalysisReview.Approval.self, forKey: "approval")
             let id = try text("offerId"), generation = try text("generation")
             let recorded = try fields.decode(Int64.self, forKey: "recordedAtMs")
             let expiry = try fields.decode(Int64.self, forKey: "expiresAtMs")
             let parts = try fields.decode(UInt32.self, forKey: "parts")
             let sources = try fields.decode([String].self, forKey: "enabledSources")
+            // The same Notes switch covers multiple collectors. Its presence
+            // must agree with the signed scope before the card can be shown.
+            if sources.contains("notes") {
+                guard fields.allKeys.count == 14, try text("notesScope") == "mixedSavedExcerpts" else { throw invalid }
+            } else {
+                guard fields.allKeys.count == 13 else { throw invalid }
+            }
             let model = try text("model"), destination = try text("destination")
             let limit = try fields.decode(UInt64.self, forKey: "dayLimitMicros")
             guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
                   try fields.decode(Int.self, forKey: "version") == 3,
-                  try fields.decode(Int.self, forKey: "maxCalls") == 6,
+                  try fields.decode(Int.self, forKey: "maxCalls") == 7,
                   let number = UInt64(generation), number > 0, String(number) == generation,
                   recorded > 0, recorded < expiry, expiry <= bound, limit > 0, limit <= bound,
                   parts > 0, !sources.isEmpty, Set(sources).count == sources.count,
@@ -77,7 +86,7 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
             else { throw invalid }
             self = .offered(Protected(id), FullAnalysisReview(generation: generation, recordedAtMs: recorded,
                 expiresAtMs: expiry, parts: parts, enabledSources: sources, model: model,
-                destination: destination, dayLimitMicros: limit, retryFailedProfile: retry))
+                destination: destination, dayLimitMicros: limit, approval: approval))
         case ("held", 2):
             let reason = try fields.decode(Hold.self, forKey: "reason")
             self = .result(reason == .spendLimitRequired ? .spendLimitRequired : .held)
@@ -139,7 +148,7 @@ extension TiloEngine {
         let request = fullAnalysis.request
         let reply = try await ask(.assistant, "analyze-once", of: "assistant.context",
             ["version": 3, "expiresAtMs": .number(Double(displayed.expiresAtMs)),
-             "approval": displayed.retryFailedProfile ? "retryFailedProfileOnce" : "learnFromCurrentSavedVersionOnce"],
+             "approval": .string(offer.review.approval.rawValue)],
             protected: ("offerId", offer.id), reviewOwner: (person, workspace), as: FullAnalysisReply.self)
         try Task.checkCancellation()
         guard fullAnalysis.request == request, case .result(let result) = reply else { throw Problem.noAnswer }

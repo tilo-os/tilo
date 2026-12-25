@@ -561,7 +561,7 @@ public enum EngineScript {
             if (!owner || !fullReview || device.analysisFullVersion !== 3 || argument?.version !== 3) return unknown(provider, action);
             const count = Object.keys(argument).length;
             if (action === 'analysis-offer' ? count !== 1 || hidden != null :
-                count !== 3 || !['learnFromCurrentSavedVersionOnce','retryFailedProfileOnce'].includes(argument.approval) ||
+                count !== 3 || !['learnFromSavedContextOnce', 'retryFailedSavedContextOnce'].includes(argument.approval) ||
                 !Number.isSafeInteger(argument.expiresAtMs) || argument.expiresAtMs <= Date.now() ||
                 hidden?.field !== 'offerId' || !secret.trim()) return unknown(provider, action);
           }
@@ -601,9 +601,10 @@ public enum EngineScript {
                   !value ||
                   // Older v3 peers can pass a learning decision through as status.
                   // Reject its top-level keys before the extensible status decoder drops them.
-                  (briefing && ['state', 'reason', 'facts', 'offerId', 'approval'].some(key => Object.hasOwn(value, key))) ||
+                  (briefing && ['state', 'reason', 'facts', 'offerId', 'approval', 'notesScope', 'maxCalls']
+                    .some(key => Object.hasOwn(value, key))) ||
                   (learning && value.state === 'fullOffered' && (action !== 'analysis-offer' || value.version !== 3 ||
-                    value.maxCalls !== 6 || !Number.isSafeInteger(value.recordedAtMs) ||
+                    value.maxCalls !== 7 || !Number.isSafeInteger(value.recordedAtMs) ||
                     !Number.isSafeInteger(value.expiresAtMs) || !Number.isSafeInteger(value.parts) ||
                     !Number.isSafeInteger(value.dayLimitMicros))) ||
                   (learning && value.state === 'learned' && !Number.isSafeInteger(value.facts))) {

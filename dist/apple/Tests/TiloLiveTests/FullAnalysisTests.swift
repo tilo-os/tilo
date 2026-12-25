@@ -29,7 +29,8 @@ final class FullAnalysisTests: XCTestCase {
     <script>
       location.hash = '#/w/studio/so.tilo.chat';
       window.tiloMount = {semantics:document.getElementById('semantics')};
-      window.offer = {state:'fullOffered',version:3,maxCalls:6,generation:'2',recordedAtMs:Date.now()-4000,offerId:'b'.repeat(64),expiresAtMs:Date.now()+60000,parts:3,
+      window.offer = {state:'fullOffered',version:3,maxCalls:7,generation:'2',recordedAtMs:Date.now()-4000,offerId:'b'.repeat(64),expiresAtMs:Date.now()+60000,parts:3,
+        approval:'learnFromSavedContextOnce',notesScope:'mixedSavedExcerpts',
         enabledSources:['calendar','notes'],model:'Example',destination:'Example provider',dayLimitMicros:1000000};
       window.value = offer;
       window.calls = [];
@@ -53,7 +54,7 @@ final class FullAnalysisTests: XCTestCase {
           if (action === 'analysis-offer') {
             if (Object.keys(args).length !== 1) throw Error('unexpected offer fields');
           } else if (action !== 'analyze-once' || Object.keys(args).length !== 4 || args.offerId !== offer.offerId ||
-              args.expiresAtMs !== offer.expiresAtMs || args.approval !== 'learnFromCurrentSavedVersionOnce') throw Error('unexpected request');
+              args.expiresAtMs !== offer.expiresAtMs || args.approval !== offer.approval) throw Error('unexpected request');
           if (window.delay) await new Promise(resolve => { window.release = resolve; });
           if (window.deny) throw Error('private-sentinel ' + offer.offerId);
           if (window.move) device.workspace = 'different';
@@ -168,7 +169,8 @@ final class FullAnalysisTests: XCTestCase {
         XCTAssertTrue(current.briefingReady)
         for decision in ["state:'notStarted',reason:'changed'", "state:'notStarted'", "state:null",
                          "state:'learned',facts:5", "state:'held',reason:'paused'", "state:'consumed'",
-                         "reason:'changed'", "facts:5", "offerId:offer.offerId", "approval:null"] {
+                         "reason:'changed'", "facts:5", "offerId:offer.offerId", "approval:null",
+                         "notesScope:'mixedSavedExcerpts'", "maxCalls:7"] {
             try await run("window.override = {output:{value:{...ready," + decision + "}}}")
             await rejected { try await self.engine.deviceContextStatus(person: self.owner, workspace: "studio") }
         }
@@ -179,12 +181,37 @@ final class FullAnalysisTests: XCTestCase {
         XCTAssertEqual(ordinary, current)
     }
 
+    func testChangedScopeAndRetryRequireTheirOwnReview() async throws {
+        try await run("delete offer.notesScope; offer.enabledSources = ['calendar']")
+        let calendar = try await offer()
+        XCTAssertFalse(calendar.retryFailedProfile)
+        try await run("""
+            offer.offerId = 'c'.repeat(64); offer.approval = 'retryFailedSavedContextOnce'
+            offer.enabledSources.push('notes'); offer.notesScope = 'mixedSavedExcerpts'
+            """)
+        let retry = try await offer()
+        XCTAssertTrue(retry.retryFailedProfile)
+        XCTAssertEqual(retry.enabledSources, ["calendar", "notes"])
+        await rejected { try await self.submit(calendar) }
+        try await run("value = {state:'learned',facts:2}")
+        let result = try await submit(retry)
+        XCTAssertEqual(result, .learned(facts: 2))
+        let calls = try await run("return calls.join(',')")
+        XCTAssertEqual(calls, "analysis-offer,analysis-offer,analyze-once")
+    }
+
     func testStrictReceiptAndReplyVariants() async throws {
         for invalid in [
             "{...offer,version:2}", "{...offer,state:'currentOffered'}", "{...offer,parts:0}",
-            "{...offer,approval:null}", "{...offer,approval:'retry'}",
-            "{...offer,approval:'learnFromCurrentSavedVersionOnce'}",
-            "{...offer,maxCalls:7}", "{...offer,maxCalls:undefined}", "{...offer,dayLimitMicros:0}",
+            "{...offer,approval:undefined}", "{...offer,approval:null}", "{...offer,approval:'retry'}",
+            "{...offer,approval:'learnFromCurrentSavedVersionOnce'}", "{...offer,approval:'retryFailedProfileOnce'}",
+            "{...offer,maxCalls:6,approval:undefined,notesScope:undefined}",
+            "{...offer,maxCalls:6,approval:'retryFailedProfileOnce',notesScope:undefined}",
+            "{...offer,maxCalls:6}", "{...offer,maxCalls:8}", "{...offer,maxCalls:undefined}",
+            "{...offer,notesScope:null}", "{...offer,notesScope:undefined}", "{...offer,notesScope:'appleNotes'}",
+            "{...offer,enabledSources:['calendar']}", "{...offer,enabledSources:['calendar'],notesScope:null}",
+            "{...offer,approval:'retryFailedSavedContextOnce',notesScope:undefined}",
+            "{...offer,dayLimitMicros:0}",
             "{...offer,dayLimitMicros:Number.MAX_SAFE_INTEGER+1}", "{...offer,generation:'02'}",
             "{...offer,recordedAtMs:0}", "{...offer,expiresAtMs:Date.now()-1}",
             "{...offer,enabledSources:['notes','notes']}", "{...offer,destination:offer.offerId}",
