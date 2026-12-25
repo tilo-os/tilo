@@ -22,10 +22,18 @@ pub struct AnalyzeOnceRequest {
     pub approval: AnalysisApproval,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "String")]
 pub enum AnalysisApproval {
+    #[default]
     LearnFromCurrentSavedVersionOnce,
+    RetryFailedProfileOnce,
+}
+
+impl AnalysisApproval {
+    fn original(&self) -> bool {
+        *self == Self::LearnFromCurrentSavedVersionOnce
+    }
 }
 
 impl TryFrom<String> for AnalysisApproval {
@@ -34,6 +42,7 @@ impl TryFrom<String> for AnalysisApproval {
     fn try_from(value: String) -> Result<Self, Self::Error> {
         match value.as_str() {
             "learnFromCurrentSavedVersionOnce" => Ok(Self::LearnFromCurrentSavedVersionOnce),
+            "retryFailedProfileOnce" => Ok(Self::RetryFailedProfileOnce),
             _ => Err("expected explicit approval of one full review"),
         }
     }
@@ -67,6 +76,10 @@ pub enum AnalysisStatus {
     /// The cap is the daily limit in USD micros, not a quotation or remaining balance.
     FullOffered {
         version: u8,
+        /// Older peers must reject the extra field rather than present the
+        /// historical-upload disclosure for a potentially billable repeat.
+        #[serde(default, skip_serializing_if = "AnalysisApproval::original")]
+        approval: AnalysisApproval,
         generation: String,
         recorded_at_ms: i64,
         offer_id: String,

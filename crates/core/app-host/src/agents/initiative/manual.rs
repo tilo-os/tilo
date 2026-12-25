@@ -388,6 +388,19 @@ impl Initiative {
 }
 
 impl tilo_person_services::person_device_context::ReviewConsent for Initiative {
+    fn profile_activation<'a>(
+        &'a self,
+        workspace: &'a str,
+        person: &'a [u8; 32],
+    ) -> AnalysisFuture<'a, String> {
+        Box::pin(async move {
+            self.review_primary(workspace, person, false)
+                .await
+                .map(|(_, activation)| activation)
+                .ok_or(AnalysisHold::Paused)
+        })
+    }
+
     fn analysis_scope<'a>(
         &'a self,
         workspace: &'a str,

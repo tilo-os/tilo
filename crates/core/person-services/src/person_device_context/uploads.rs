@@ -24,6 +24,10 @@ pub(super) struct Receipt {
     /// request fingerprint, including workspace and base, identifies a retry.
     id: String,
     batches: Vec<String>,
+    /// A complete, untagged Mac scan. Never infer this from an empty id:
+    /// that is also the encoding of an older conditional update.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) whole: bool,
 }
 
 /// The Swift sender includes these non-optional defaults in its sorted
@@ -83,10 +87,10 @@ fn mac_scan_defaults(fields: &mut serde_json::Map<String, serde_json::Value>) {
 }
 
 impl Receipt {
-    // receive_context writes an untagged receipt only for a conditional
-    // update. A failed multipart proof alone says nothing about its cause.
+    // A failed multipart proof alone says nothing about its cause.
     pub(super) fn is_conditional_update(&self) -> bool {
-        self.id.is_empty()
+        !self.whole
+            && self.id.is_empty()
             && matches!(self.batches.as_slice(), [digest] if blake3::Hash::from_hex(digest).is_ok())
     }
 
@@ -94,7 +98,7 @@ impl Receipt {
         self.batches.len()
     }
 
-    /// For a full multi-part Mac scan, match the *entire*
+    /// For a full Mac scan, match the *entire*
     /// original receipt. An enabled section omitted on sync can still be in
     /// the merged store, so a matching first batch alone proves too little.
     pub(super) fn proves_full_transfer(
@@ -106,8 +110,12 @@ impl Receipt {
         use sha2::{Digest as _, Sha256};
         use tilo_actions::remote::person_device_context::DeviceContextTransfer;
         let count = self.batches.len();
-        if !(2..=MAX_TRANSFER_BATCHES as usize).contains(&count)
-            || !is_valid_device_id(&self.id)
+        let valid_transfer = if self.whole {
+            count == 1 && self.id.is_empty()
+        } else {
+            (2..=MAX_TRANSFER_BATCHES as usize).contains(&count) && is_valid_device_id(&self.id)
+        };
+        if !valid_transfer
             || device.platform != "macos"
             || !device
                 .enabled_sources
@@ -160,7 +168,7 @@ impl Receipt {
             clear_disabled: true,
             sections: DeviceContextSections::default(),
             base_hash: None,
-            transfer: Some(DeviceContextTransfer {
+            transfer: (!self.whole).then_some(DeviceContextTransfer {
                 id: self.id.clone(),
                 index: 0,
                 count: u32::try_from(count).map_err(|_| CONFLICT)?,
@@ -254,6 +262,14 @@ fn supplied(sections: &DeviceContextSections, source: ContextSource) -> bool {
         ContextSource::Apps => sections.apps.is_some(),
         ContextSource::Files => sections.files.is_some() || sections.ai_chats.is_some(),
     }
+}
+
+fn is_whole_scan(args: &SyncDeviceContext) -> bool {
+    args.transfer.is_none()
+        && args.base_hash.is_none()
+        && args.content_hash.trim() != PARTIAL_UPLOAD_HASH
+        && args.clear_disabled
+        && args.platform == "macos"
 }
 
 fn already_committed(
@@ -445,7 +461,8 @@ impl PersonServices {
         if args.base_hash.is_some() && args.clear_disabled {
             return Err("A context delta cannot clear disabled sources.".to_owned());
         }
-        let hash = if tagged.is_some() || args.base_hash.is_some() {
+        let whole = is_whole_scan(&args);
+        let hash = if whole || tagged.is_some() || args.base_hash.is_some() {
             digest(workspace, &args)?
         } else {
             String::new()
@@ -524,6 +541,7 @@ impl PersonServices {
                 receipt: Receipt {
                     id,
                     batches: Vec::new(),
+                    whole,
                 },
             }
         };
@@ -535,8 +553,10 @@ impl PersonServices {
             self.stage_upload(person, &name, &update)?;
             return Ok(None);
         }
-        let receipt = (update.first.transfer.is_some() || update.first.base_hash.is_some())
-            .then_some(update.receipt);
+        let receipt = (update.receipt.whole
+            || update.first.transfer.is_some()
+            || update.first.base_hash.is_some())
+        .then_some(update.receipt);
         Ok(Some((update.first, receipt)))
     }
 }
@@ -587,6 +607,7 @@ mod recovery_tests {
         ] {
             let mut receipt = Receipt {
                 id: "upload".into(),
+                whole: false,
                 batches: Vec::new(),
             };
             for (index, group) in groups.iter().enumerate() {
@@ -658,6 +679,7 @@ mod recovery_tests {
         ] {
             let mut receipt = Receipt {
                 id: "upload".into(),
+                whole: false,
                 batches: Vec::new(),
             };
             for (index, group) in [

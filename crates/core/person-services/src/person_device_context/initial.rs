@@ -40,6 +40,9 @@ pub(super) enum State {
     Requested,
     Sent,
     Paused,
+    /// The original profile worker received a finished but unusable answer.
+    /// Bind it to the original receipt, dispatch and active primary.
+    FailedProfile([u8; 32]),
 }
 
 impl Attempt {
@@ -133,7 +136,7 @@ impl DeviceContextStore {
         let Some(receipt) = self
             .receipts
             .get(id)
-            .filter(|_| self.slots.contains_key(id))
+            .filter(|r| !r.whole && self.slots.contains_key(id))
         else {
             return Ok(false);
         };
@@ -218,6 +221,12 @@ impl DeviceContextStore {
                 // reason if another unresolved input could be its source.
                 next.removed_source = old.pending_after_removal();
             } else if !changed {
+                if replaced
+                    && let Some(a) = self.upload_attempts.get_mut(&self.input_version(device))
+                    && matches!(a.state, State::FailedProfile(_))
+                {
+                    a.state = State::Sent;
+                }
                 continue;
             } else if let Some(d) = prior.filter(|d| {
                 same || retagged == Some(id)
@@ -241,7 +250,7 @@ impl DeviceContextStore {
                     next.workspace.clone_from(&a.workspace);
                     next.eligibility.clone_from(&a.eligibility);
                     next.state = match a.state {
-                        State::Requested => State::Sent,
+                        State::Requested | State::FailedProfile(_) => State::Sent,
                         other => other,
                     };
                 } else {
@@ -451,6 +460,10 @@ impl PersonServices {
             if a.state == State::Paused {
                 status.distillation_stage = Some("failed".into());
                 status.distillation_detail = Some("Analysis stopped.".into());
+            } else if matches!(a.state, State::FailedProfile(_)) {
+                status.distillation_stage = Some("failed".into());
+                status.distillation_detail =
+                    Some("I couldn't use the model's answer to prepare your plan.".into());
             } else if owner.is_some()
                 && owner == a.workspace.as_deref()
                 && !a.authorized(viewer.and_then(|(_, stamp)| stamp))
@@ -614,6 +627,7 @@ impl PersonServices {
                             }
                             ConsentChange::Grant(true) => {
                                 paused
+                                    || matches!(a.state, State::FailedProfile(_))
                                     || (a.state == State::Sent
                                         && !a.authorized(eligibility.as_ref()))
                             }

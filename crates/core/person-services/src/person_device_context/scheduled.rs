@@ -115,6 +115,7 @@ struct Dispatch {
     revision: String,
     claim: Claim,
     profile: Option<bool>,
+    first_profile: Option<[u8; 32]>,
     started: AtomicBool,
 }
 
@@ -137,6 +138,7 @@ impl ReviewDispatch {
         device: &str,
         revision: &str,
         claim: Claim,
+        first_profile: Option<[u8; 32]>,
     ) -> Self {
         // Classifiers can be the first paid call. Freeze the onboarding
         // choice for the whole dispatch and record it with that first claim.
@@ -154,6 +156,7 @@ impl ReviewDispatch {
             revision: revision.to_owned(),
             claim,
             profile,
+            first_profile,
             started: AtomicBool::new(false),
         }))
     }
@@ -163,6 +166,52 @@ impl ReviewDispatch {
     #[must_use]
     pub fn profile_review(&self) -> Option<bool> {
         self.0.profile
+    }
+
+    /// Only the worker which handed off this first profile can attest to
+    /// its terminal answer. A lost response leaves the original Sent intact.
+    pub async fn failed_profile(&self, services: &PersonServices) -> Result<(), String> {
+        let dispatch = &self.0;
+        let Some(proof) = dispatch.first_profile else {
+            return Ok(());
+        };
+        if !dispatch.started.load(Ordering::Relaxed)
+            || dispatch.profile != Some(true)
+            || !matches!(&dispatch.claim, Claim::Upload(a) if a.state == State::Fresh)
+        {
+            return Ok(());
+        }
+        let person = &dispatch.person;
+        let lock = person_sections_lock(person);
+        let _guard = lock.lock().await;
+        services.inner.device_context.mutate_strict_quiet(
+            person,
+            &services.device_context_meta_path(person),
+            MAX_META_STORE_BYTES,
+            ERR_META_TOO_LARGE,
+            |state| {
+                state.validate()?;
+                if services.stopped()
+                    || !state.has_version(&dispatch.device, &dispatch.revision)
+                    || state.publication.analysis_once.is_some()
+                {
+                    return Ok(((), false));
+                }
+                let Some(attempt) = state.upload_attempts.get_mut(&dispatch.revision) else {
+                    return Ok(((), false));
+                };
+                if self.owns(attempt)
+                    && attempt.state == State::Sent
+                    && attempt.profile
+                    && attempt.eligibility.is_none()
+                {
+                    attempt.state = State::FailedProfile(proof);
+                    return Ok(((), true));
+                }
+                Ok(((), false))
+            },
+        )?;
+        Ok(())
     }
 
     pub(crate) fn scheduled(&self) -> bool {

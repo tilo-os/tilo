@@ -8,12 +8,13 @@ use super::{
     ANALYSIS_FULL_VERSION, AnalysisCheck, AnalysisHold, AnalysisInput, AnalysisScope,
     AnalysisStatus, AnalyzeOnceRequest, DeviceContextSections, PersonServices,
 };
-use tilo_actions::remote::person_device_context::ContextSource;
+use tilo_actions::remote::person_device_context::{AnalysisApproval, ContextSource};
 
 const OFFER_MS: i64 = 10 * 60 * 1000;
 
 struct Verified {
     revision: String,
+    approval: AnalysisApproval,
     observed_at_ms: i64,
     parts: u32,
     enabled: Vec<ContextSource>,
@@ -26,6 +27,37 @@ fn fingerprint(value: impl serde::Serialize) -> Result<String, AnalysisHold> {
 }
 
 impl DeviceContextStore {
+    fn saved_approval(
+        &self,
+        workspace: &str,
+        device: &super::super::DeviceSummary,
+    ) -> Result<AnalysisApproval, AnalysisHold> {
+        if self.upload_attempts.is_empty() {
+            return Ok(AnalysisApproval::LearnFromCurrentSavedVersionOnce);
+        }
+        let Some(attempt) = self.attempt(device).filter(|a| {
+            self.upload_attempts.len() == 1
+                && a.workspace.as_deref() == Some(workspace)
+                && a.profile
+                && !a.legacy
+                && a.eligibility.is_none()
+                && a.reviewed.is_none()
+        }) else {
+            return Err(AnalysisHold::AlreadyAttempted);
+        };
+        match attempt.state {
+            initial::State::FailedProfile(_) => Ok(AnalysisApproval::RetryFailedProfileOnce),
+            // A read during the original worker must not spend the peer's
+            // one-time decision. Sent alone cannot say how the turn ended.
+            initial::State::Sent
+                if device.distillation_pending && self.publication.analysis_once.is_none() =>
+            {
+                Err(AnalysisHold::Incomplete)
+            }
+            _ => Err(AnalysisHold::AlreadyAttempted),
+        }
+    }
+
     // No fallback to the latest device, a partial transfer or an inherited input.
     fn verified_upload(
         &self,
@@ -46,13 +78,14 @@ impl DeviceContextStore {
         {
             return Err(Paused);
         }
-        if !self.upload_attempts.is_empty() || !self.review_attempts.is_empty() {
+        if !self.review_attempts.is_empty() {
             return Err(AlreadyAttempted);
         }
         if self.devices.len() != 1 || !(1..u64::MAX).contains(&self.publication.generation) {
             return Err(Changed);
         }
         let device = self.devices.values().next().ok_or(UnverifiedUpload)?;
+        let approval = self.saved_approval(workspace, device)?;
         if matches!(
             self.publication.analysis_once,
             Some(AnalysisRecord::Published { .. })
@@ -75,6 +108,9 @@ impl DeviceContextStore {
         let id = &device.device_id;
         let slot = self.slots.get(id).ok_or(UnverifiedUpload)?;
         let receipt = self.receipts.get(id).ok_or(UnverifiedUpload)?;
+        if receipt.whole && approval != AnalysisApproval::RetryFailedProfileOnce {
+            return Err(UnverifiedUpload);
+        }
         if device.present_sources.is_empty() || self.slots.len() != 1 || self.receipts.len() != 1 {
             return Err(UnverifiedUpload);
         }
@@ -107,8 +143,15 @@ impl DeviceContextStore {
             &device.enabled_sources,
             &device.present_sources,
         ))?;
+        // Keep the historical contract byte-for-byte. A repeat requires a
+        // distinct decision bound to the exact failed dispatch.
+        let revision = match self.attempt(device) {
+            Some(attempt) => fingerprint((&revision, &approval, attempt))?,
+            None => revision,
+        };
         Ok(Verified {
             revision,
+            approval,
             observed_at_ms: device.updated_at_ms,
             parts: u32::try_from(receipt.part_count()).map_err(|_| UnverifiedUpload)?,
             enabled: device.enabled_sources.clone(),
@@ -203,7 +246,48 @@ impl PersonServices {
         check_expiry(input.expires_at_ms, DeviceContextRuntime::now_ms())
     }
 
-    fn analysis_upload(
+    // Capture only a fingerprint. The live receipt must independently pass
+    // the full transfer verifier on every read, claim, handoff and publication.
+    pub(in super::super) async fn profile_receipt(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+        state: &DeviceContextStore,
+        device: &super::super::DeviceSummary,
+    ) -> Option<[u8; 32]> {
+        let workspace = workspace?;
+        let attempt = state.attempt(device)?;
+        let receipt = state.receipts.get(&device.device_id)?;
+        let slot = state.slots.get(&device.device_id)?;
+        if attempt.workspace.as_deref() != Some(workspace)
+            || attempt.legacy
+            || attempt.reviewed.is_some()
+            || state.devices.len() != 1
+            || !self.owns_private_workspace(person, workspace).await
+        {
+            return None;
+        }
+        let active = self
+            .analysis_host()
+            .ok()?
+            .profile_activation(workspace, person)
+            .await
+            .ok()?;
+        let bytes = serde_json::to_vec(&(
+            person,
+            workspace,
+            active,
+            state.input_version(device),
+            &attempt.id,
+            device.updated_at_ms,
+            slot,
+            receipt,
+        ))
+        .ok()?;
+        Some(*blake3::hash(&bytes).as_bytes())
+    }
+
+    async fn analysis_upload(
         &self,
         person: &[u8; 32],
         workspace: &str,
@@ -232,6 +316,16 @@ impl PersonServices {
         let verified = state.verified_upload(person, workspace, |id| {
             self.committed_sections(person, &state, id)
         })?;
+        if let Some(device) = state.devices.values().next()
+            && let Some(initial::State::FailedProfile(proof)) =
+                state.attempt(device).map(|a| a.state)
+            && self
+                .profile_receipt(person, Some(workspace), &state, device)
+                .await
+                != Some(proof)
+        {
+            return Err(AnalysisHold::Changed);
+        }
         Ok((state, verified))
     }
 
@@ -329,7 +423,7 @@ impl PersonServices {
         self.verified_briefing(&guard, &state, Some(workspace))
             .await
             .ok()?;
-        let (_, upload) = self.analysis_upload(person, workspace).ok()?;
+        let (_, upload) = self.analysis_upload(person, workspace).await.ok()?;
         let device = state.devices.values().next()?;
         let matched = self
             .confirm_learning(person, workspace, assistant, facts)
@@ -387,7 +481,7 @@ impl PersonServices {
             self.check_analysis_signer(person, workspace, signer)?;
             return Ok(AnalysisStatus::Consumed);
         }
-        let (state, upload) = self.analysis_upload(person, workspace)?;
+        let (state, upload) = self.analysis_upload(person, workspace).await?;
         let check = if state.publication.analysis_once.is_none() {
             upload.offer_check()
         } else {
@@ -444,6 +538,7 @@ impl PersonServices {
                 )?;
                 Ok(AnalysisStatus::FullOffered {
                     version,
+                    approval: upload.approval,
                     generation: state.publication.generation.to_string(),
                     recorded_at_ms: upload.observed_at_ms,
                     offer_id,
@@ -517,7 +612,7 @@ impl PersonServices {
         // refused definitively only when the original receipt still reads.
         // Never treat storage uncertainty as a new decision.
         if reason == AnalysisHold::Unavailable {
-            self.analysis_upload(person, workspace)?;
+            self.analysis_upload(person, workspace).await?;
         }
         Ok(AnalysisStatus::NotStarted { reason })
     }
@@ -536,9 +631,12 @@ impl PersonServices {
         }
         let guard = DeviceContextWrite::acquire(person).await;
 
-        let (state, upload) = self.analysis_upload(person, workspace)?;
+        let (state, upload) = self.analysis_upload(person, workspace).await?;
         if state.publication.analysis_once.is_some() {
             return Err(AlreadyAttempted);
+        }
+        if request.approval != upload.approval {
+            return Err(Changed);
         }
         check_expiry(request.expires_at_ms, DeviceContextRuntime::now_ms())?;
         let scope = self
@@ -588,7 +686,9 @@ impl PersonServices {
         ordinal: u8,
     ) -> Result<(DeviceContextStore, String, String), AnalysisHold> {
         self.check_analysis_input(input)?;
-        let (state, upload) = self.analysis_upload(&input.person, &input.workspace)?;
+        let (state, upload) = self
+            .analysis_upload(&input.person, &input.workspace)
+            .await?;
         let Some(AnalysisRecord::FullReview {
             offer: expected,
             handed_off,

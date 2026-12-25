@@ -322,6 +322,16 @@ pub struct ReviewEligibility {
 /// The initiative service owns the signed grant and the current primary
 /// assistant policy. A host without it cannot authorize a migrated retry.
 pub trait ReviewConsent: Send + Sync {
+    /// Identity of the active primary's state operation, independent of any
+    /// later choice of daily limit. This is not permission to use a model.
+    fn profile_activation<'a>(
+        &'a self,
+        _workspace: &'a str,
+        _person: &'a [u8; 32],
+    ) -> analysis::AnalysisFuture<'a, String> {
+        Box::pin(async { Err(person_device_context::AnalysisHold::Unavailable) })
+    }
+
     /// A read-only selection, independent of any standing suggestions permission.
     fn analysis_scope<'a>(
         &'a self,
@@ -1426,6 +1436,13 @@ impl PersonServices {
         let revision = state.input_version(chosen);
         let attempt = state.attempt(chosen)?.clone();
         let attempt_id = attempt.id.clone();
+        let first_profile =
+            if attempt.state == initial::State::Fresh && self.is_device_onboarding_held(person) {
+                self.profile_receipt(person, workspace, &state, chosen)
+                    .await
+            } else {
+                None
+            };
         let dispatch = ReviewDispatch::new(
             self,
             person,
@@ -1433,6 +1450,7 @@ impl PersonServices {
             &chosen.device_id,
             &revision,
             scheduled::Claim::Upload(attempt),
+            first_profile,
         );
         let sections = if dispatch.profile_review() == Some(true) {
             // The person's first scan describes this device's selection.
@@ -1584,6 +1602,7 @@ impl PersonServices {
                     &chosen.device_id,
                     &record_hash,
                     scheduled::Claim::Scheduled(wake.key.clone()),
+                    None,
                 )
             }),
             record_hash,

@@ -151,6 +151,7 @@ async fn exactly_one_original_record_and_all_receipt_parts_are_required() {
 fn each_visible_and_hidden_term_and_the_signer_are_bound() {
     let upload = Verified {
         revision: "test".into(),
+        approval: AnalysisApproval::LearnFromCurrentSavedVersionOnce,
         observed_at_ms: 123,
         parts: 3,
         enabled: vec![],

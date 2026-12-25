@@ -74,11 +74,24 @@ impl Profile<'_> {
                 } else {
                     (larger_model, Interaction::Task, DISTILL_OUTPUT_TOKENS)
                 };
-                Ok(runner
+                let answer = runner
                     .ask_and_charge(model.clone(), kind, Prompt::Json(prompt), body, tokens)
-                    .await
-                    .as_deref()
-                    .and_then(parse_json_lenient))
+                    .await;
+                let parsed = answer.as_deref().and_then(parse_json_lenient);
+                // Only the required plan ends this profile on a parse failure.
+                // ask_and_charge returns text only for a finished turn. Optional
+                // shards and a missing critique have their own fallbacks.
+                if ordinal == 5
+                    && answer.is_some()
+                    && parsed.is_none()
+                    && let Some(dispatch) = &runner.pending.dispatch
+                {
+                    dispatch
+                        .failed_profile(&PersonServices::of(&runner.host.workspaces))
+                        .await
+                        .map_err(|_| AnalysisHold::Unavailable)?;
+                }
+                Ok(parsed)
             }
             Self::Saved(review) => {
                 let raw = review.ask(ordinal, prompt, body).await?;
