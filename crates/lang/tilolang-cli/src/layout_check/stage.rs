@@ -3596,10 +3596,15 @@ pub(crate) mod tests {
             .find_map(|child| empty_state_saying(child, said))
     }
 
-    /// Cancel leaves a sheet on whichever of its steps the person stands: Backups' setup sheet
-    /// closes at Cancel's press on its first step, and as well once Next has taken it on to where
-    /// the backup is kept and beyond, where the sheet was redrawn in place first. Set up again
-    /// after it closed, it opens, and closes again.
+    fn press_setup(staged: &mut Staged, label: &str) {
+        let id = crate::layout_check::button_named(&staged.harness().inspection().root, label)
+            .unwrap_or_else(|| panic!("the setup sheet offers {label}"));
+        staged.press(&id, true).expect("the control presses");
+        staged.freshen().expect("the window comes to rest");
+    }
+
+    /// Cancel closes the sheet both as staged and after it redraws in place. Opening it
+    /// again from the empty state lets the person start over.
     #[test]
     fn cancel_closes_a_sheet_on_any_of_its_steps() {
         /// Opens the sheet again from the window's empty state.
@@ -3608,7 +3613,7 @@ pub(crate) mod tests {
             ("choosing what to back up", &["Cancel"][..]),
             ("setting up a backup", &["Cancel"][..]),
             ("choosing what to back up", &["Next", "Cancel"][..]),
-            ("choosing what to back up", &["Next", "Next", "Cancel"][..]),
+            ("how long runs are kept", &["Cancel"][..]),
             (
                 "choosing what to back up",
                 &["Cancel", AGAIN, "Next", "Cancel"][..],
@@ -3621,8 +3626,8 @@ pub(crate) mod tests {
             let (_, mut staged) = staged_over("backups", scenario, (1280, 800));
             staged.freshen().expect("the window comes to rest");
             for press in presses {
-                let root = &staged.harness().inspection().root;
                 if *press == AGAIN {
+                    let root = &staged.harness().inspection().root;
                     let id = empty_state_saying(root, "No backups yet")
                         .expect("the window with no backup says so");
                     staged.press_action(&id).expect("its action presses");
@@ -3633,16 +3638,77 @@ pub(crate) mod tests {
                     );
                     continue;
                 }
-                let id = crate::layout_check::button_named(root, press)
-                    .unwrap_or_else(|| panic!("the sheet offers {press}"));
-                staged.press(&id, true).expect("the button presses");
-                staged.freshen().expect("the window comes to rest");
+                press_setup(&mut staged, press);
             }
             assert!(
                 !shows_dialog(&staged.harness().inspection().root, "Set up a backup"),
                 "{presses:?} from {scenario:?} closes the sheet"
             );
         }
+    }
+
+    /// A drive arriving while the sheet is open is offered, but only choosing it lets the
+    /// person advance to the schedule. Back keeps that choice and Cancel leaves no plan.
+    #[test]
+    fn backup_setup_requires_a_destination_before_scheduling() {
+        let (_, mut staged) = staged_over("backups", "choosing what to back up", (1280, 800));
+        staged.freshen().expect("the window comes to rest");
+        press_setup(&mut staged, "Next");
+        let root = &staged.harness().inspection().root;
+        assert!(shown_named(root, "No drive plugged in"));
+        let next = named(root, &[tilo_ui_base::a11y::Role::Button], "Next").expect("Next");
+        assert!(next.semantics.as_ref().unwrap().state.disabled);
+        staged
+            .press(next.test_id.as_deref().expect("Next has a target"), true)
+            .expect("a tap on disabled Next");
+        staged.freshen().expect("the window comes to rest");
+        let root = &staged.harness().inspection().root;
+        assert!(shown_named(root, "No drive plugged in"));
+
+        staged.publish_reading(
+            "disks",
+            "so.tilo.device#Disks",
+            &serde_json::json!({
+                "serving": true,
+                "drives": [{
+                    "name": "sdb", "kind": "disk", "removable": true,
+                    "size_bytes": 64_000_000_000_u64,
+                    "partitions": [{
+                        "name": "sdb1", "label": "Studio USB", "uuid": "ABCD-1234",
+                        "mountpoint": "/media/Studio", "size_bytes": 63_000_000_000_u64
+                    }]
+                }]
+            }),
+        );
+        staged.freshen().expect("the window shows the drive");
+        let root = &staged.harness().inspection().root;
+        assert!(announced(root, "Next").expect("Next").state.disabled);
+        press_setup(&mut staged, "Studio USB");
+        let host = staged.window.instance.host().expect("the app's host");
+        let draft = host.root_of(&staged.app).expect("the Backups window");
+        for (field, value) in [
+            ("draft_place", "drive"),
+            ("draft_account", "ABCD-1234"),
+            ("draft_place_name", "Studio USB"),
+        ] {
+            assert_eq!(
+                host.runtime().read(&draft, field).unwrap(),
+                RuntimeValue::text(value)
+            );
+        }
+        press_setup(&mut staged, "Next");
+        let root = &staged.harness().inspection().root;
+        assert!(shown_named(root, "Every day"));
+        press_setup(&mut staged, "Back");
+        let root = &staged.harness().inspection().root;
+        assert!(shown_named(root, "Folder on the drive"));
+        press_setup(&mut staged, "Next");
+        let root = &staged.harness().inspection().root;
+        assert!(shown_named(root, "Every day"));
+        press_setup(&mut staged, "Cancel");
+        let root = &staged.harness().inspection().root;
+        assert!(!shows_dialog(root, "Set up a backup"));
+        assert!(empty_state_saying(root, "No backups yet").is_some());
     }
 
     /// A press that calls the platform beside the window carries: a starred card's Add phone
