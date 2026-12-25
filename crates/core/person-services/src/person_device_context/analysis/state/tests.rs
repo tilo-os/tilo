@@ -618,31 +618,24 @@ async fn simultaneous_claims_cannot_replay_or_skip_a_stage_even_after_reopen() {
             .analysis_scope(who, &ws, AnalysisCheck::Current)
             .await
             .unwrap();
-        old.offer_id = fingerprint((
-            ("learn-saved-context-v3", 7),
-            upload.binding(&route).unwrap(),
-            None::<String>,
-            signer,
-            old.expires_at_ms,
-        ))
-        .unwrap();
-        assert!(matches!(
-            s.claim_analysis_once(who, &ws, &old, None, signer).await,
-            Err(AnalysisHold::Changed)
-        ));
-        let old_binding = fingerprint((&upload.revision, route)).unwrap();
-        old.offer_id = fingerprint((
-            ("learn-current-version-once-v3", 6),
-            old_binding,
-            None::<String>,
-            signer,
-            old.expires_at_ms,
-        ))
-        .unwrap();
-        assert!(matches!(
-            s.claim_analysis_once(who, &ws, &old, None, signer).await,
-            Err(AnalysisHold::Changed)
-        ));
+        let prior = [
+            (
+                ("learn-saved-context-v3", 7),
+                upload.binding(&route).unwrap(),
+            ),
+            (
+                ("learn-current-version-once-v3", 6),
+                fingerprint((&upload.revision, route)).unwrap(),
+            ),
+        ];
+        for (domain, binding) in prior {
+            old.offer_id =
+                fingerprint((domain, binding, None::<String>, signer, old.expires_at_ms)).unwrap();
+            assert!(matches!(
+                s.claim_analysis_once(who, &ws, &old, None, signer).await,
+                Err(AnalysisHold::Changed)
+            ));
+        }
         assert_eq!(s.load_device_context_store(who).unwrap(), state);
         request = accept(current(&s, who, &ws, signer).await.unwrap(), &state);
         assert!(

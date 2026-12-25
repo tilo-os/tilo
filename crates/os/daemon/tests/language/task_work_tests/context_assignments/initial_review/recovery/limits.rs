@@ -1,5 +1,6 @@
 //! The owner changes the daily limit using the ordinary workspace roster action.
 use super::*;
+use tokio::sync::Notify;
 
 pub(super) fn unmetered(o: &Value) -> Value {
     assert_eq!(o["state"], "fullOffered", "{o}");
@@ -113,8 +114,8 @@ fn changing_the_limit_never_promotes_a_choice_or_starts_a_review() {
 struct InFlight {
     script: Arc<ScriptedProvider>,
     at: usize,
-    started: tokio::sync::Notify,
-    resume: tokio::sync::Notify,
+    started: Notify,
+    resume: Notify,
 }
 
 impl ModelProvider for InFlight {
@@ -139,8 +140,8 @@ fn edit_during_review(at: usize) {
         let gate = Arc::new(InFlight {
             script: ScriptedProvider::answering([]),
             at,
-            started: Default::default(),
-            resume: Default::default(),
+            started: Notify::new(),
+            resume: Notify::new(),
         });
         studio_review(&gate.script);
         PersonServices::of(host.daemon().workspaces()).answer_models_with(gate.clone());
