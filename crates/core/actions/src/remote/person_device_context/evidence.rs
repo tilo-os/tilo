@@ -227,7 +227,7 @@ mod tests {
         assert!(row.documentary_excerpt(at));
         assert!(!row.profile_excerpt(at));
         for tail in [
-            " /Users/test/receipt",
+            " /Users/you/receipt",
             " ../private",
             "/file",
             " /12/24/2026",

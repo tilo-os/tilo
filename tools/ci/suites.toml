@@ -1823,10 +1823,16 @@ readers = [
 package = "tilo-daemon"
 # The agents' and triggers' tests run Chat, Tasks, Mail and Clocks from their sources, through the
 # language runtime the daemon links and mounts; the host tests also install the Rust apps and hold the
-# tilo.sh book to the pages it lists.
-inputs = ["apps/", "dist/macos/collection_local_runtime.py", "docs/tilo-sh/pages.toml"]
+# tilo.sh book to the pages it lists. The signed profile test uses the app host's graph reply.
+inputs = [
+  "apps/",
+  "crates/core/app-host/src/agents/device_context/truth_audit/synthesis/mixed.json",
+  "dist/macos/collection_local_runtime.py",
+  "docs/tilo-sh/pages.toml",
+]
 readers = [
   "crates/os/daemon/tests/language/customer_workspaces.rs",
+  "crates/os/daemon/tests/language/task_work_tests/context_assignments/initial_review/profile/fresh/synthesis.rs",
   "crates/os/daemon/tests/language/triggers_tests.rs",
 ]
 
