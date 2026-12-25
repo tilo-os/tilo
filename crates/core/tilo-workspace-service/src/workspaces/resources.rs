@@ -345,6 +345,22 @@ fn apps_heads_hash(peer: &tilo_peer_state::StatePeer) -> [u8; 32] {
     *hasher.finalize().as_bytes()
 }
 
+/// Finish publication even when the retained task is dropped while carrying a partial batch.
+struct Keeping<'a>(&'a mut HostedWorkspace);
+
+impl<'a> Keeping<'a> {
+    fn begin(hosted: &'a mut HostedWorkspace) -> Self {
+        hosted.resources.batch();
+        Self(hosted)
+    }
+}
+
+impl Drop for Keeping<'_> {
+    fn drop(&mut self) {
+        self.0.resources.batch_kept();
+    }
+}
+
 /// One workspace's store, and where it keeps its documents.
 pub(super) struct Resources {
     /// Behind a lock of its own: the store reads documents through a source no two threads
@@ -407,7 +423,7 @@ pub(super) struct Resources {
     /// Whether a batch of writes is being kept ([`Self::batch`]), and whether one of them
     /// changed a document: its snapshot and the views of it are brought up to date once, as the
     /// batch ends.
-    batch: Option<bool>,
+    batch: Option<(super::shared_store::Batch, bool)>,
     /// A change to the apps the workspace runs was taken in since the replica last read them
     /// ([`Self::take_apps_moved`]).
     apps_moved: bool,
@@ -657,12 +673,17 @@ impl Resources {
     /// is taken, and the queries apps keep open and the live rows are brought up to date once,
     /// when the batch ends.
     pub(super) fn batch(&mut self) {
-        self.batch.get_or_insert(false);
+        self.batch
+            .get_or_insert_with(|| (super::shared_store::Batch::new(&self.store), false));
     }
 
     /// End the batch [`Self::batch`] began.
     pub(super) fn batch_kept(&mut self) {
-        if self.batch.take() != Some(true) {
+        let Some((publication, changed)) = self.batch.take() else {
+            return;
+        };
+        drop(publication);
+        if !changed {
             return;
         }
         self.tell_opened();
@@ -755,6 +776,9 @@ impl Resources {
 
     /// [`Self::readers`] while the workspace is read, not held alone.
     pub(super) fn known_readers(&self, doc: &str) -> Option<String> {
+        if self.batch.is_some() {
+            return self.readers(doc);
+        }
         // A document the store holds but has not placed names no readers yet: its set is not
         // known here, and its keys are asked of the set the device's key service keeps for it.
         self.store
@@ -818,7 +842,11 @@ impl Resources {
         // add for them is the document work a test counts.
         #[cfg(test)]
         let rows_before = self.store_mut().index().held(doc).count();
-        let refused = {
+        let refused = if whole && let Some((publication, _)) = &mut self.batch {
+            publication
+                .receive_whole(doc, readers, changes, admit)
+                .map(|refused| refused.into_iter().collect())
+        } else {
             let mut store = self.store_mut();
             if whole {
                 store
@@ -980,7 +1008,7 @@ impl Resources {
         self.logged_heads.insert(doc.to_owned(), heads);
         self.used.insert(doc.to_owned(), tilo_clock::now());
         self.unsnapshotted.insert(doc.to_owned());
-        if let Some(changed) = &mut self.batch {
+        if let Some((_, changed)) = &mut self.batch {
             *changed = true;
             return Ok(());
         }
@@ -5593,9 +5621,10 @@ impl Workspaces {
         // process, and a write waits out the key service or a link there without the thread
         // that asked ([`Workspaces::carry_write`]).
         let retained = tilo_peer_state::reach::carrying(async move {
+            let keeping = Keeping::begin(&mut hosted);
             let (result, carrying) = workspaces
                 .keep_batches(
-                    &mut hosted,
+                    keeping.0,
                     &device,
                     &apps,
                     (&writes, &requests),
@@ -5603,7 +5632,7 @@ impl Workspaces {
                 )
                 .instrument(tracing::trace_span!("records.apply"))
                 .await;
-            hosted.resources.batch_kept();
+            drop(keeping);
             // The workspace's copy is written through once for the whole action, before it is
             // answered, with the workspace let go: every document it wrote at once, and nobody's
             // read or write waits on the disk.
@@ -5770,7 +5799,6 @@ impl Workspaces {
         let messages = requests;
         #[cfg(test)]
         write_work::frames(messages.iter().map(Vec::len).sum::<usize>());
-        hosted.resources.batch();
         let mut kept: Vec<neighbour_wire::NeighbourMsg> = Vec::new();
         let mut taken = Ok(());
         for (at, (batch, messages)) in batches.iter().zip(messages).enumerate() {

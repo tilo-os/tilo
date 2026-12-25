@@ -228,20 +228,7 @@ fn a_write_in_the_change_log_is_there_after_a_start() {
     assert!(last, "the last write reads as it was made");
 }
 
-/// A member's writes are kept in the change log as they arrived and read back after a start,
-/// and one its holder refused is not among them.
-#[test]
-fn a_received_write_is_there_after_a_start_and_a_refused_one_is_not() {
-    let dir = tempfile::tempdir().unwrap();
-    let kind = "task";
-    let doc = format!("*/{kind}#0");
-    let source = super::Resources::open(
-        &dir.path().join("source.workspace"),
-        tilo_server_protocol::WorkspaceId::new(),
-    );
-    let id = tilo_server_protocol::WorkspaceId::new();
-    let file = dir.path().join("workspace.workspace");
-    let mut resources = super::Resources::open(&file, id);
+fn declare_task(resources: &super::Resources, kind: &str) {
     resources
         .store()
         .declare(tilo_resource_store::Schema {
@@ -263,6 +250,154 @@ fn a_received_write_is_there_after_a_start_and_a_refused_one_is_not() {
             ..tilo_resource_store::Schema::default()
         })
         .unwrap();
+}
+
+fn new_task(id: &str) -> Resource {
+    Resource {
+        readers: "*".into(),
+        parent: None,
+        order: None,
+        fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::from(id)))]),
+        read: None,
+    }
+}
+
+fn receive_task(
+    resources: &mut super::Resources,
+    source: &mut tilo_resource_store::Store,
+    kind: &str,
+    allowed: bool,
+) {
+    let doc = format!("*/{kind}#0");
+    let before = resources.heads(&doc);
+    let writes = source
+        .put(kind, kind, new_task(kind), &Stamp::default())
+        .unwrap();
+    for write in &writes {
+        assert!(resources.written_kinds(write).contains(kind));
+    }
+    let changes = source
+        .document(&doc)
+        .unwrap()
+        .get_changes(&before)
+        .into_iter()
+        .map(|change| tilo_resource_store::Received {
+            change,
+            author: [1; 32],
+            claimed: None,
+        })
+        .collect();
+    let refused = resources
+        .receive(
+            &doc,
+            "*",
+            (changes, true),
+            &|_: &tilo_resource_store::Proposal<'_>| allowed,
+        )
+        .unwrap();
+    assert_eq!(refused.is_empty(), allowed);
+}
+
+#[tokio::test]
+async fn cancelling_retention_publishes_the_documents_taken_so_far() {
+    use crate::workspaces::fixtures::{hosted, hosting_device, test_host};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    let id = hosted(workspaces).await;
+    let state = workspaces.workspace(&id).await.unwrap();
+    let mut workspace = state.lock().await;
+    declare_task(&workspace.resources, "task");
+    let shared = workspace.resources.shared();
+    let mut source = tilo_resource_store::Store::new(id);
+    tokio::select! {
+        biased;
+        () = async {
+            let keeping = super::Keeping::begin(&mut workspace);
+            receive_task(&mut keeping.0.resources, &mut source, "task", true);
+            assert!(shared.index().get("task", "task").is_none());
+            std::future::pending::<()>().await;
+        } => unreachable!(),
+        () = std::future::ready(()) => {}
+    }
+    assert!(workspace.resources.batch.is_none());
+    drop(workspace);
+    assert!(shared.index().get("task", "task").is_some());
+}
+
+#[test]
+fn a_batch_publishes_new_documents_before_return_and_keeps_other_writers() {
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("batch.workspace");
+    let id = tilo_server_protocol::WorkspaceId::new();
+    let mut resources = super::Resources::open(&file, id);
+    let shared = resources.shared();
+    let mut source = tilo_resource_store::Store::new(id.to_string());
+    for kind in ["task", "note", "other", "denied"] {
+        declare_task(&resources, kind);
+    }
+    let before = shared.index();
+    resources.batch();
+    for kind in ["task", "note"] {
+        receive_task(&mut resources, &mut source, kind, true);
+        assert!(Arc::ptr_eq(&before, &shared.index()));
+        assert!(shared.lock().index().get(kind, kind).is_some());
+        assert_eq!(
+            resources.known_readers(&format!("*/{kind}#0")).as_deref(),
+            Some("*")
+        );
+    }
+    resources.batch_kept();
+    let published = shared.index();
+    for kind in ["task", "note"] {
+        assert!(published.get(kind, kind).is_some());
+        assert!(before.get(kind, kind).is_none());
+    }
+    resources.batch();
+    receive_task(&mut resources, &mut source, "other", true);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            shared
+                .lock()
+                .put("task", "second", new_task("second"), &Stamp::default())
+                .unwrap();
+            assert!(shared.index().get("task", "second").is_some());
+        });
+    });
+    receive_task(&mut resources, &mut source, "denied", false);
+    resources.batch_kept();
+    assert!(shared.index().get("task", "second").is_some());
+    assert!(shared.index().get("other", "other").is_some());
+    assert!(shared.index().get("denied", "denied").is_none());
+    let log = resources.change_log();
+    log.sync(log.appended()).unwrap();
+    drop(resources);
+    let reopened = super::Resources::open(&file, id);
+    for kind in ["task", "note", "other"] {
+        assert!(reopened.shared().index().get(kind, kind).is_some());
+    }
+    assert!(reopened.shared().index().get("denied", "denied").is_none());
+}
+
+/// A member's writes are kept in the change log as they arrived and read back after a start,
+/// and one its holder refused is not among them.
+#[test]
+fn a_received_write_is_there_after_a_start_and_a_refused_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let kind = "task";
+    let doc = format!("*/{kind}#0");
+    let source = super::Resources::open(
+        &dir.path().join("source.workspace"),
+        tilo_server_protocol::WorkspaceId::new(),
+    );
+    let id = tilo_server_protocol::WorkspaceId::new();
+    let file = dir.path().join("workspace.workspace");
+    let mut resources = super::Resources::open(&file, id);
+    declare_task(&resources, kind);
     // The last write's author may not make it.
     let refused = [3; 32];
     let admit = |proposal: &tilo_resource_store::Proposal<'_>| *proposal.author != refused;

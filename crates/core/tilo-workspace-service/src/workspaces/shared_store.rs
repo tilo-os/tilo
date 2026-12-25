@@ -12,7 +12,8 @@
 //! copy last published. A copy costs what the commits since the last one changed, since the
 //! index's maps share every part a commit leaves alone. A reader so sees the store as one holder
 //! of the lock left it, never a commit half made, and a writer whose write was answered reads it
-//! back, since the copy was published before the lock let go.
+//! back. During a retained batch, new documents can share a publication before the batch
+//! answers. Readers of existing documents and independent writers keep the same guarantees.
 
 use std::panic::Location;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -90,6 +91,67 @@ impl SharedStore {
     }
 }
 
+/// A retained action can add many new documents. Keep the last published index for
+/// lock-free reads until the action ends, without changing how any other holder publishes.
+pub(super) struct Batch {
+    store: Arc<SharedStore>,
+    pending: bool,
+}
+
+impl Batch {
+    pub(super) fn new(store: &Arc<SharedStore>) -> Self {
+        Self {
+            store: Arc::clone(store),
+            pending: false,
+        }
+    }
+
+    /// The live store judges and applies every change. Only a previously absent document
+    /// can wait: no reader can lose access to an existing row through this publication.
+    /// App changes have their own immediate wake, so always publish those here too.
+    pub(super) fn receive_whole(
+        &mut self,
+        doc: &str,
+        readers: &str,
+        changes: Vec<tilo_resource_store::Received>,
+        admit: &dyn tilo_resource_store::Admit,
+    ) -> Result<
+        Option<(automerge::ChangeHash, tilo_resource_store::Refusal)>,
+        tilo_resource_store::StoreError,
+    > {
+        let mut held = self.store.lock();
+        // Reading the claims opens the document, even for its first change. Require
+        // that reading to have found no history and the index to know no placement.
+        let new = held.index().readers(doc).is_none()
+            && held
+                .document(doc)
+                .is_some_and(|document| document.get_heads().is_empty())
+            && tilo_resource_store::content_resource(doc).is_none()
+            && !tilo_resource_store::apps::holds_records(doc);
+        let result = held.receive_whole(doc, readers, changes, admit);
+        if new && matches!(result, Ok(None)) && {
+            // A new placement alone does not prove that the identities are new.
+            let published = self.store.published.load();
+            held.index()
+                .held(doc)
+                .all(|(kind, id)| published.get(kind, id).is_none())
+        } {
+            self.pending = true;
+            held.changed = false;
+        }
+        result
+    }
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        if self.pending {
+            // Publish the current index under the lock, including any intervening writer.
+            self.store.lock().changed = true;
+        }
+    }
+}
+
 /// The store, held: see [`SharedStore::lock`].
 pub(super) struct StoreGuard<'a> {
     store: MutexGuard<'a, Store>,
@@ -101,6 +163,15 @@ pub(super) struct StoreGuard<'a> {
 }
 
 impl StoreGuard<'_> {
+    /// Resolving claims loads the document without changing the index. As with
+    /// a sourced read, preserve any earlier mutation's obligation to publish.
+    pub(super) fn written_kinds(
+        &mut self,
+        write: &tilo_resource_store::Written,
+    ) -> std::collections::BTreeSet<String> {
+        self.store.written_kinds(write)
+    }
+
     /// Reading can bring a saved document into memory without changing the
     /// index. Keep the published copy and any earlier write's changed flag.
     pub(super) fn read_sourced(
