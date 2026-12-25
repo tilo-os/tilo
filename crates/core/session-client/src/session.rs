@@ -5823,6 +5823,33 @@ mod tests {
         }
     }
 
+    fn analysis_actions() -> [(&'static str, serde_json::Value); 3] {
+        use tilo_actions::remote::person_device_context as context;
+        let version = context::ANALYSIS_FULL_VERSION;
+        let offer = context::AnalysisOfferRequest::Status { version };
+        let submit = context::AnalyzeOnceRequest {
+            version,
+            approval: context::AnalysisApproval::LearnFromSavedContextOnce,
+            offer_id: "ab".repeat(32),
+            expires_at_ms: 1_800_000_000_000,
+        };
+        [
+            (
+                context::ANALYSIS_OFFER,
+                serde_json::to_value(offer).unwrap(),
+            ),
+            (
+                context::ANALYSIS_OFFER,
+                serde_json::to_value(context::AnalysisOfferRequest::CheckOrigin {
+                    version,
+                    check_note_origin: context::NoteOrigin::AppleNotes,
+                })
+                .unwrap(),
+            ),
+            (context::ANALYZE_ONCE, serde_json::to_value(submit).unwrap()),
+        ]
+    }
+
     #[tokio::test]
     async fn analysis_only_sends_the_signed_workspace_call_once() {
         use ed25519_dalek::SigningKey;
@@ -5848,29 +5875,7 @@ mod tests {
         sign_device_cert(&mut cert, &root).unwrap();
         let scope = WorkspaceId::from_u128(1).to_string();
         let other = WorkspaceId::from_u128(2).to_string();
-        let version = context::ANALYSIS_FULL_VERSION;
-        let offer = context::AnalysisOfferRequest::Status { version };
-        let submit = context::AnalyzeOnceRequest {
-            version,
-            approval: context::AnalysisApproval::LearnFromSavedContextOnce,
-            offer_id: "ab".repeat(32),
-            expires_at_ms: 1_800_000_000_000,
-        };
-        for (verb, fields) in [
-            (
-                context::ANALYSIS_OFFER,
-                serde_json::to_value(offer).unwrap(),
-            ),
-            (
-                context::ANALYSIS_OFFER,
-                serde_json::to_value(context::AnalysisOfferRequest::CheckOrigin {
-                    version,
-                    check_note_origin: context::NoteOrigin::AppleNotes,
-                })
-                .unwrap(),
-            ),
-            (context::ANALYZE_ONCE, serde_json::to_value(submit).unwrap()),
-        ] {
+        for (verb, fields) in analysis_actions() {
             let request =
                 InvokeRequest::plain(context::target(verb), fields.as_object().unwrap().clone());
             let id = request.invocation;
