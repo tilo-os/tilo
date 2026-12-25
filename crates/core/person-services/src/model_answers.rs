@@ -1153,6 +1153,8 @@ impl ModelAnswerer {
             })??;
         let mut resolved = resolved;
         resolved.takes(request)?;
+        let bounded = resolved.bounded_upload(self.scheduled.as_ref(), request);
+        let request = bounded.as_ref().unwrap_or(request);
         let output_cap = agent_provider_config::wire::output_cap(
             &resolved.profile,
             &resolved.model.id,
@@ -2245,6 +2247,37 @@ struct Resolved {
 }
 
 impl Resolved {
+    /// Use the ordinary answer allowance for an initial device analysis whose
+    /// hosted model lists no maximum. Do this after resolution, before the same
+    /// request goes through reservation and delivery.
+    fn bounded_upload(
+        &self,
+        dispatch: Option<&crate::person_device_context::ReviewDispatch>,
+        request: &ModelRequest,
+    ) -> Option<ModelRequest> {
+        if dispatch?.scheduled()
+            || self.model.max_output_tokens.is_some()
+            || self.model.request_limits.is_some()
+            || !agent_provider_config::transform::is_openai_api(&self.profile)
+            || self.profile.omit_params.iter().any(|field| {
+                matches!(
+                    field.as_str(),
+                    "max_tokens" | "max_completion_tokens" | "max_output_tokens"
+                )
+            })
+        {
+            return None;
+        }
+        let cap = self.model.output_tokens();
+        if cap == 0 || request.max_output_tokens <= cap {
+            return None;
+        }
+        Some(ModelRequest {
+            max_output_tokens: cap,
+            ..request.clone()
+        })
+    }
+
     /// Whether the model takes everything `request` carries.
     fn takes(&self, request: &ModelRequest) -> Result<(), ModelRefusal> {
         // The person's choice can change between preparing the turn and

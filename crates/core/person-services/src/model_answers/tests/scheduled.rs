@@ -2,9 +2,9 @@
 //! model response is synthetic and the classifier transport is closed.
 
 use super::*;
-use crate::person_device_context::{ReviewDispatch, ScheduledQuestion};
+use crate::person_device_context::{PendingDeviceDistillation, ReviewDispatch, ScheduledQuestion};
 
-async fn source(services: &crate::PersonServices, text: &str) -> ScheduledQuestion {
+async fn upload(services: &crate::PersonServices, text: &str) -> PendingDeviceDistillation {
     let person = services.device_cert().user_public_key;
     let workspace = ADA.to_string();
     let request = serde_json::from_value(serde_json::json!({
@@ -16,10 +16,16 @@ async fn source(services: &crate::PersonServices, text: &str) -> ScheduledQuesti
         .sync_device_context((&person, Some(&workspace)), request)
         .await
         .unwrap();
-    let pending = services
+    services
         .person_pending_device_distillation(&person, Some(&workspace))
         .await
-        .unwrap();
+        .unwrap()
+}
+
+async fn source(services: &crate::PersonServices, text: &str) -> ScheduledQuestion {
+    let person = services.device_cert().user_public_key;
+    let workspace = ADA.to_string();
+    let pending = upload(services, text).await;
     services
         .record_device_context_distillation(
             &person,
@@ -360,5 +366,137 @@ async fn a_local_refusal_cannot_spend_or_consume_the_upload() {
     assert_eq!(script.asked().len(), 1);
     assert!(script.asked().first().unwrap().protected);
     assert!(pending().await.is_none());
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unsized_upload_reserves_and_sends_the_same_answer_allowance() {
+    use agent_provider_config::{OpenAiApi, wire};
+
+    for (api, field, asked) in [
+        (None, "max_output_tokens", 128_000),
+        (
+            Some(OpenAiApi::ChatCompletions),
+            "max_completion_tokens",
+            65_536,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, model, script) =
+            spend_model(dir.path(), &SOL, [Reply::text("{}").costing(52_210)]).await;
+        let services = crate::PersonServices::of(host.workspaces());
+        let root = services.workspace_root(&ADA.to_string());
+        let mut config = provider_config(&root);
+        let profile = config.profiles.first_mut().unwrap();
+        profile.openai_api = api;
+        save_provider_config(&root, &config).unwrap();
+        let initial = upload(&services, "Review the quote.").await;
+        let call = model.for_scheduled_review(initial.dispatch);
+        let mut request = asking("Work");
+        request.tool_choice = ToolChoice::None;
+        request.max_output_tokens = asked;
+
+        // One input token and the standard 16,384 output tokens at the
+        // selected model's rates. A local denial leaves the upload available.
+        let day = scout("2027-04-06", Some(163_842));
+        let short = call.clone().within_budget(Some(TurnBudget::new(163_841)));
+        assert_eq!(
+            short
+                .answer(&request, soon(), &mut |_| {})
+                .await
+                .unwrap_err(),
+            ModelRefusal::InsufficientBudget {
+                estimated_micros: 163_842,
+                remaining_micros: 163_841,
+            }
+        );
+        assert!(script.asked().is_empty());
+        let call = call.spending_as(day.clone());
+        let mut held = 0;
+        let result = call
+            .answer(&request, soon(), &mut |_| {
+                held = call.reserved_by(&day);
+            })
+            .await
+            .unwrap();
+        assert_eq!(held, 163_842);
+        assert_eq!(call.reserved_by(&day), 0);
+        assert_eq!(result.spent_today_micros, Some(52_210));
+        assert_eq!(call.try_spent_by(&day), Ok(52_210));
+        assert_eq!(request.max_output_tokens, asked);
+
+        let sent = script.asked();
+        assert_eq!(sent.len(), 1);
+        let sent = &sent[0];
+        assert!(sent.protected);
+        assert_eq!(sent.model, "gpt-6.2-sol");
+        assert_eq!(sent.endpoint, SOL.endpoint);
+        assert_eq!(sent.request.messages, request.messages);
+        assert_eq!(
+            sent.request.max_output_tokens,
+            ModelDescriptor::DEFAULT_OUTPUT_TOKENS
+        );
+        let profile = config.profiles.first().unwrap();
+        let body = wire::body(profile, &sent.model, &sent.request, wire::Ask::default()).unwrap();
+        assert_eq!(body[field], 16_384);
+        assert_eq!(provider_config(&root), config);
+        host.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn the_upload_fallback_respects_explicit_limits_and_other_calls() {
+    use agent_provider_config::{ModelRequestLimits, wire};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (host, model, script) = spend_model(dir.path(), &SOL, []).await;
+    let services = crate::PersonServices::of(host.workspaces());
+    let questions = [source(&services, "First quote").await];
+    let scheduled = due(&services, &questions).await.unwrap();
+    let initial = upload(&services, "Second quote").await.dispatch.unwrap();
+    let mut resolved = model.resolve().unwrap();
+    let mut request = asking("Work");
+    request.tool_choice = ToolChoice::None;
+    request.max_output_tokens = 128_000;
+    assert!(resolved.bounded_upload(None, &request).is_none());
+    assert!(
+        resolved
+            .bounded_upload(Some(&scheduled), &request)
+            .is_none()
+    );
+    request.max_output_tokens = 3072;
+    assert!(resolved.bounded_upload(Some(&initial), &request).is_none());
+    request.max_output_tokens = 128_000;
+    resolved.model.context_window = Some(8192);
+    let small = resolved.bounded_upload(Some(&initial), &request).unwrap();
+    assert_eq!(small.max_output_tokens, 8192);
+    resolved.model.context_window = None;
+    resolved.model.max_output_tokens = Some(32_768);
+    assert!(resolved.bounded_upload(Some(&initial), &request).is_none());
+    resolved.model.max_output_tokens = None;
+    resolved.model.request_limits = Some(ModelRequestLimits {
+        max_output_tokens: 32_768,
+        runtime_context_tokens: None,
+        plan_timeout_ms: None,
+    });
+    resolved.profile.models[0] = resolved.model.clone();
+    assert!(resolved.bounded_upload(Some(&initial), &request).is_none());
+    assert_eq!(
+        wire::output_cap(&resolved.profile, &resolved.model.id, 128_000).unwrap(),
+        32_768
+    );
+    resolved.model.request_limits = None;
+    resolved.profile.models[0] = resolved.model.clone();
+    resolved
+        .profile
+        .omit_params
+        .push("max_output_tokens".into());
+    assert!(resolved.bounded_upload(Some(&initial), &request).is_none());
+    resolved.profile.omit_params.clear();
+    resolved.profile.endpoint = "https://api.openai.com.example.test/v1".into();
+    assert!(resolved.bounded_upload(Some(&initial), &request).is_none());
+    resolved.profile = ProviderProfile::hosted(ProviderProtocol::Anthropic);
+    assert!(resolved.bounded_upload(Some(&initial), &request).is_none());
+    assert!(script.asked().is_empty());
     host.shutdown().await;
 }
