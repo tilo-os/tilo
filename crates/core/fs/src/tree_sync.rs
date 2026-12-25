@@ -1900,25 +1900,6 @@ impl Sync {
             || self.whole.load(Ordering::Relaxed)
     }
 
-    /// The records' heads and the chunks the tree lists, read under one hold of the namespace:
-    /// what a pass reads to find what changed here. `None` when the mount holds the namespace.
-    fn heads_and_listed(&self) -> Option<HeadsAndListed> {
-        let person = self.peer.acting_as();
-        let mut namespace = self.namespace_now()?;
-        let _holding = tracing::trace_span!(
-            target: HOLD_TARGET,
-            "namespace.hold",
-            site = "heads",
-            workspace = self.workspace.as_str()
-        )
-        .entered();
-        Some((
-            namespace.publishable_heads(),
-            namespace.readable_chunks(person.as_ref()),
-            namespace.document_revision(0),
-        ))
-    }
-
     /// Hand the peer what the namespace changed since it last did, once the batch the first of
     /// those changes started is due: one write per record that changed. Answers the records'
     /// heads it read, for the pass to say where the folder stands without reading them again;
@@ -1931,7 +1912,19 @@ impl Sync {
         if !self.ready_to_push() {
             return None;
         }
-        let (heads, listed, checked_root) = self.heads_and_listed()?;
+        let (heads, listed, checked_root) = match heads_and_listed(
+            &self.namespace,
+            &self.workspace,
+            self.peer.acting_as(),
+        )
+        .await
+        {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                tracing::warn!(%error, workspace = %self.workspace, "could not read the tree for a pending workspace write");
+                return None;
+            }
+        };
         let dirty: Vec<TreeChunk> = heads
             .iter()
             .filter(|(chunk, heads)| {
@@ -2520,6 +2513,36 @@ fn going_out(
         .collect();
     due.sort_by_key(|due| due.chunk == 0);
     due
+}
+
+/// Read the heads, listed chunks and root revision under the same lock.
+/// A mount read can hold the lock without making a change that wakes us.
+/// Once the batch is due, wait for that read off the runtime worker.
+async fn heads_and_listed(
+    namespace: &Arc<Mutex<Namespace>>,
+    workspace: &str,
+    person: Option<[u8; 32]>,
+) -> Result<HeadsAndListed, tokio::task::JoinError> {
+    let read = move |namespace: &mut Namespace, workspace: &str| {
+        let _holding = tracing::trace_span!(
+            target: HOLD_TARGET,
+            "namespace.hold",
+            site = "heads",
+            workspace
+        )
+        .entered();
+        (
+            namespace.publishable_heads(),
+            namespace.readable_chunks(person.as_ref()),
+            namespace.document_revision(0),
+        )
+    };
+    if let Some(mut namespace) = try_namespace(namespace) {
+        return Ok(read(&mut namespace, workspace));
+    }
+    let namespace = Arc::clone(namespace);
+    let workspace = workspace.to_owned();
+    tokio::task::spawn_blocking(move || read(&mut namespace.lock_recover(), &workspace)).await
 }
 
 /// The tree's own layout and every record it lists, as the merge left them, read under a hold of
@@ -3737,6 +3760,57 @@ mod tests {
             asked, 1,
             "64 words from the devices that keep content asked {asked} times"
         );
+    }
+
+    /// The last file copied on this device reaches another device even when
+    /// the mount is reading the namespace as the batch comes due. No later
+    /// edit, refresh or `wait_sent` call should be needed to wake the sender.
+    #[tokio::test]
+    async fn a_busy_mount_does_not_strand_the_last_file_of_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Arc::default();
+        let laptop = member(&shared, dir.path(), 1).await;
+        laptop.wait_sent(Duration::from_secs(30)).await.unwrap();
+        let desktop = member(&shared, dir.path(), 2).await;
+        desktop.wait_sent(Duration::from_secs(30)).await.unwrap();
+
+        laptop
+            .namespace
+            .lock_recover()
+            .create_file(crate::namespace::ROOT_INO, "Plans.md", None, 1, 1)
+            .unwrap();
+        yielding("the copy is waiting for its batch", || {
+            !laptop.status().sent
+        })
+        .await;
+
+        let namespace = Arc::clone(&laptop.namespace);
+        let (locked, reading) = tokio::sync::oneshot::channel();
+        let (release, done) = std::sync::mpsc::channel();
+        let mount = tokio::task::spawn_blocking(move || {
+            let _reader = namespace.lock_recover();
+            locked.send(()).unwrap();
+            done.recv_timeout(Duration::from_secs(30)).unwrap();
+        });
+        reading.await.unwrap();
+        let before = laptop.begun.load(Ordering::Acquire);
+        laptop.whole.store(true, Ordering::Relaxed);
+        laptop.wake.notify_one();
+        yielding("the sender tried while the mount was reading", || {
+            laptop.begun.load(Ordering::Acquire) > before
+        })
+        .await;
+        release.send(()).unwrap();
+        mount.await.unwrap();
+
+        until("the other device never saw the copied file", || {
+            desktop
+                .namespace
+                .lock_recover()
+                .entry_at("Plans.md")
+                .is_some()
+        })
+        .await;
     }
 
     /// A folder with nothing to do runs no pass as time passes: every wake it has is an event.
