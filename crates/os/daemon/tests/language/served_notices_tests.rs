@@ -139,6 +139,9 @@ async fn a_notice_raised_in_the_daemon_follows_the_person_and_their_answers_reac
         APP,
         &packages.surface(APP).expect("the app declares its surface"),
     );
+    tilo_workspace_service::workspaces::fixtures::install_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
     raise(&workspaces, &workspace, &packages, &person).await;
 
     let package = Package::Compiled(Compiled::new(packages.clone()));
