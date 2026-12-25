@@ -129,6 +129,21 @@ impl Builder {
     /// Start with the owner's socket at the given path for a real CLI client.
     #[track_caller]
     pub fn start_with_admin_control(self, admin_control: Option<PathBuf>) -> Fixture {
+        self.start_session(admin_control, false)
+    }
+
+    /// Let initial login make the person. The usual fixture already has one when setup opens.
+    #[track_caller]
+    pub fn first_login(app: &str) -> Fixture {
+        Self::installing(app)
+            .only_this_app()
+            // The launcher records the person's first use of search in Settings.
+            .service(Box::new(settings_sections::service::SettingsService::new()))
+            .start_session(None, true)
+    }
+
+    #[track_caller]
+    fn start_session(self, admin_control: Option<PathBuf>, first_login: bool) -> Fixture {
         // What the daemon says of the calls it serves, at `RUST_LOG`'s word (warnings by default):
         // a link it closes and a call it refuses are explained there.
         crate::common::people::install_log();
@@ -147,14 +162,24 @@ impl Builder {
         ));
         let launch_record = Arc::new(Launches::default());
         let lists = Lists::fixed(AppLists::read());
-        // This computer's person is founded by its daemon, as the first set-up on a machine does,
-        // by the name the fixture's builder gave them.
+        let (device, options) = if first_login {
+            sign_in(home)
+        } else {
+            let device = crate::common::device_daemon(home, Some(&self.person));
+            let options = Options {
+                person: device.person.clone(),
+                collab: false,
+                setup: self.setup,
+                ..Options::default()
+            };
+            (device, options)
+        };
         let crate::common::Device {
             daemon,
             person,
             home,
             profile,
-        } = crate::common::device_daemon(home, Some(&self.person));
+        } = device;
         let session_link = daemon
             .link_shell(within)
             .expect("the daemon makes the session's link");
@@ -173,8 +198,6 @@ impl Builder {
             Session::headless(
                 Options {
                     presentation: ui::headless::fixture_runner_inputs,
-                    person: person.clone(),
-                    collab: false,
                     app_socket: AppSocket::Launcher,
                     admin_control,
                     apps: Some(Rc::clone(&apps) as Rc<dyn AppActions>),
@@ -187,8 +210,7 @@ impl Builder {
                     wake,
                     // An app's window draws in this run's session binary, its render service.
                     render_service: Some(tilo_test_env::package_binary!("tilo-session")),
-                    setup: self.setup,
-                    ..Options::default()
+                    ..options
                 },
                 &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
             )
@@ -229,6 +251,42 @@ impl Builder {
         }
         fixture
     }
+}
+
+/// The same startup entry as a sign-in with a founding link. Only the disposable daemon may
+/// answer. The harness supplies the shell link in place of a greeter after startup returns.
+fn sign_in(mut home: tilo_test_env::TestHome) -> (crate::common::Device, Options) {
+    use tilo_api::daemon::{this_computer, this_computer_own, who::who};
+    use tilo_session::startup::{Identity, before_shell, identity};
+
+    let profile = tilo_test_env::runtime_tempdir().expect("a disposable profile");
+    home.env()
+        .set(tilo_machine::DAEMON_PROFILE_VAR, profile.path())
+        .remove(tilo_machine::DAEMON_NATIVE_VAR)
+        .remove(tilo_machine::DAEMON_OWN_VAR);
+    let daemon = crate::common::start_daemon(profile.path());
+    for place in [this_computer(), this_computer_own()] {
+        assert_eq!(place.expect("profile").native(), daemon.native_socket());
+    }
+    let before = who().expect("the new computer answers");
+    assert!(before.founding && before.person.is_none() && !before.claimed);
+    let login = identity(before.founding);
+    assert_eq!(login, Identity::Shell);
+    let after = who().expect("the same computer answers after login");
+    assert!(after.claimed);
+    let person = hex::encode(after.person.expect("login made a person"));
+    let device = crate::common::Device {
+        daemon,
+        person,
+        home,
+        profile,
+    };
+    // Leave the default caller. The session must take up the person the daemon just made.
+    let options = Options {
+        setup: before_shell(&login, false, before.founding),
+        ..Options::default()
+    };
+    (device, options)
 }
 
 /// This computer's home, as a device that installed this tree's apps holds it: the identity its

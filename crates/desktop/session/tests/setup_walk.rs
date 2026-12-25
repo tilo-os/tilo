@@ -332,6 +332,76 @@ fn tour_opens_account_settings_by_pointer() {
     opens_from_setup(&mut fixture.session, ACCOUNTS, "settings");
 }
 
+/// The desktop and the first app must both use the person just made, without a second login.
+/// Each route starts on its own empty computer so neither inherits a working app connection.
+mod first_login {
+    use super::*;
+    use crate::common::{LAUNCHER_SEARCH, NOTES, linked::Builder, places};
+
+    fn first_open(open: impl FnOnce(&mut Session)) {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut fixture = Builder::first_login(NOTES);
+        let home = tilo_action_policy::roles::workspace_of_person(&fixture.person_id)
+            .expect("the new person's workspace");
+        assert_eq!(fixture.workspace, home);
+        let session = &mut fixture.session;
+
+        shows(session, BACKUP_STEP);
+        press(session, LATER);
+        until(session, "the codecs offer or the hand-off", |s| {
+            offers(s, "Not now") || offers(s, FINISH)
+        });
+        if offers(session, "Not now") {
+            press(session, "Not now");
+        }
+        shows(session, WELCOME);
+        press(session, FINISH);
+        until(session, "the empty desktop", |s| {
+            !s.setup_up() && s.shell_control("Open an app").is_some()
+        });
+        assert!(places(session).is_empty());
+
+        open(session);
+        until(session, "the first launch", |s| {
+            assert!(s.shell_refusals().is_empty(), "{:?}", s.shell_refusals());
+            places(s).iter().any(|p| p.shows == NOTES)
+        });
+        // A tab can precede a failed broker connection. Require the window and a write
+        // acknowledged by the appearance of a new note's own actions in this workspace.
+        fixture.until_in_front(NOTES);
+        let book = fixture.until_publishing(NOTES, "Notebook", "new_note");
+        assert!(
+            !fixture
+                .published(NOTES)
+                .iter()
+                .any(|d| d.address.action == "retitle")
+        );
+        fixture
+            .invoke(NOTES, &book, "new_note")
+            .expect("create a note");
+        fixture.until_publishing(NOTES, "Note", "retitle");
+        assert_eq!(fixture.session.workspace_in_front(), Some(home));
+        let refusals = fixture.session.shell_refusals();
+        assert!(refusals.is_empty(), "{refusals:?}");
+    }
+
+    #[test]
+    fn notes_card() {
+        first_open(|session| crate::common::press(session, "Notes"));
+    }
+
+    #[test]
+    fn apps_list() {
+        first_open(|session| {
+            crate::common::press(session, "Open an app");
+            until(session, "the launcher", |s| {
+                s.shell_control(LAUNCHER_SEARCH).is_some()
+            });
+            crate::launch::choose(session, "notes", "Notes");
+        });
+    }
+}
+
 /// Creating waits for the acknowledgement, and a click on the acknowledgement's words, not only
 /// on its box, is what ticks it.
 #[test]

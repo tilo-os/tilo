@@ -127,7 +127,7 @@ use crate::common::helpers::invoke;
 
 /// Open search on `query` and choose the row `title` through the actions search publishes, as a
 /// person typing and pressing it does.
-fn choose(session: &mut Session, query: &str, title: &str) {
+pub(crate) fn choose(session: &mut Session, query: &str, title: &str) {
     invoke(
         session,
         SHELL_RESOURCE,
