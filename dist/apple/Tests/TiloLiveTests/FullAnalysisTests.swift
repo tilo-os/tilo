@@ -182,6 +182,8 @@ final class FullAnalysisTests: XCTestCase {
     func testStrictReceiptAndReplyVariants() async throws {
         for invalid in [
             "{...offer,version:2}", "{...offer,state:'currentOffered'}", "{...offer,parts:0}",
+            "{...offer,approval:null}", "{...offer,approval:'retry'}",
+            "{...offer,approval:'learnFromCurrentSavedVersionOnce'}",
             "{...offer,maxCalls:7}", "{...offer,maxCalls:undefined}", "{...offer,dayLimitMicros:0}",
             "{...offer,dayLimitMicros:Number.MAX_SAFE_INTEGER+1}", "{...offer,generation:'02'}",
             "{...offer,recordedAtMs:0}", "{...offer,expiresAtMs:Date.now()-1}",

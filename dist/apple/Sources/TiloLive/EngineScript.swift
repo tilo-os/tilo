@@ -561,7 +561,7 @@ public enum EngineScript {
             if (!owner || !fullReview || device.analysisFullVersion !== 3 || argument?.version !== 3) return unknown(provider, action);
             const count = Object.keys(argument).length;
             if (action === 'analysis-offer' ? count !== 1 || hidden != null :
-                count !== 3 || argument.approval !== 'learnFromCurrentSavedVersionOnce' ||
+                count !== 3 || !['learnFromCurrentSavedVersionOnce','retryFailedProfileOnce'].includes(argument.approval) ||
                 !Number.isSafeInteger(argument.expiresAtMs) || argument.expiresAtMs <= Date.now() ||
                 hidden?.field !== 'offerId' || !secret.trim()) return unknown(provider, action);
           }

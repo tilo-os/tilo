@@ -524,6 +524,7 @@
 "mac-save-failed" = "I couldn't finish saving the analysis.";
 "learn-offer" = "Analyze the current version once?";
 "learn-verified" = "Version {version} is verified. It may differ from the earlier copy, which couldn’t be verified. Approval for a single model call doesn’t apply.";
+"learn-failed-profile" = "Version {version} is verified. The first analysis failed. You may have been charged for it and could be charged again.";
 "learn-saved" = "Saved on";
 "learn-parts" = "Parts";
 "learn-sources" = "Enabled sources";

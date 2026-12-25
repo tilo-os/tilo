@@ -54,7 +54,8 @@ struct MacLearningCard: View {
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 title(.learnOffer)
-                Text(AssistantWords.learnVerified.said(version)).frame(minHeight: 36, alignment: .leading)
+                Text((review.retryFailedProfile ? AssistantWords.learnFailedProfile : .learnVerified).said(version))
+                    .frame(minHeight: 36, alignment: .leading)
             }
             details(review)
             VStack(alignment: .leading, spacing: 4) {

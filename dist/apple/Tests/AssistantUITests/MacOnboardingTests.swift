@@ -244,7 +244,7 @@ final class MacOnboardingTests: XCTestCase {
 
     private var approve: String { AssistantWords.learnApprove.said(["version": "7"]) }
 
-    private func review(_ visit: Visit, intro: AssistantCore.DayIntro = .notStarted) async throws {
+    private func review(_ visit: Visit, intro: AssistantCore.DayIntro = .notStarted, retry: Bool = false) async throws {
         try await visit.chooseModel(intro: intro)
         await visit.drive.until("review of the current saved version") { visit.drive.has(self.approve, role: "AXButton") }
         guard visit.drive.has(approve, role: "AXButton") else {
@@ -255,10 +255,37 @@ final class MacOnboardingTests: XCTestCase {
         XCTAssertTrue(visit.drive.shows(AssistantWords.learnCost.said))
         XCTAssertTrue(visit.drive.shows(AssistantWords.learnScope.said))
         XCTAssertTrue(visit.drive.shows(AssistantWords.learnNotes.said))
-        XCTAssertTrue(visit.drive.shows(AssistantWords.learnVerified.said(["version": "7"])))
+        XCTAssertEqual(visit.drive.shows(AssistantWords.learnVerified.said(["version": "7"])), !retry)
+        XCTAssertEqual(visit.drive.shows(AssistantWords.learnFailedProfile.said(["version": "7"])), retry)
         XCTAssertFalse(visit.drive.has(AssistantWords.tryAgain.said, role: "AXButton"))
         XCTAssertFalse(visit.drive.has(AssistantWords.setupMacContinue.said, role: "AXButton"))
         try await visit.assertWrites(["create-agent", "set-assignments"])
+    }
+
+    func testFailedProfileDisclosesRepeatChargesAndWaitsForANewChoice() async throws {
+        if let fonts = ProcessInfo.processInfo.environment["TILO_FONTS_DIR"] {
+            Typeface.register(in: URL(fileURLWithPath: fonts))
+        }
+        let visit = try open("{held:true,stopped:true,full:3,failedProfile:true}")
+        defer { visit.close() }
+        try await review(visit, retry: true)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            visit.window.appearance = NSAppearance(named: appearance)
+            for size in [NSSize(width: 1180, height: 1084), NSSize(width: 880, height: 560)] {
+                visit.window.setContentSize(size)
+                await visit.drive.settle(280)
+                visit.drive.picture("retry-\(Int(size.width))-\(appearance.rawValue)", of: visit.window.contentView)
+                XCTAssertTrue(visit.drive.shows(AssistantWords.learnFailedProfile.said(["version": "7"])))
+            }
+        }
+        visit.drive.press(AssistantWords.cancel.said, role: "AXButton")
+        await visit.drive.until("review dismissed") { visit.model.macContext.learning == .idle }
+        visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+        await visit.drive.until("a new review") { visit.drive.has(self.approve, role: "AXButton") }
+        try await visit.assertWrites(["create-agent", "set-assignments"])
+        visit.drive.press(approve, role: "AXButton")
+        await visit.drive.until("a verified briefing") { visit.model.macContext.canReleaseIntroduction }
+        try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
     }
 
     func testFreshApprovalLearnsOnceFinishesAndOpensMainAfterRestart() async throws {
@@ -684,13 +711,16 @@ final class MacOnboardingTests: XCTestCase {
     records.savedAt ??= Date.now()-400000;
     const context = () => ({devices:[{deviceId:'studio',presentSources:['notes'],contentHash:'v4',
       updatedAtMs:records.savedAt + (records.replaced ? 1 : 0),
-      distilledFactsCount:records.attempt && !records.stopped ? (records.wrongCount ? 4 : 5) : 0,
+      distilledFactsCount:records.attempt && !records.stopped ? (records.wrongCount ? 4 : factCount) : 0,
       distilledHash:'v4',distillationPending:false}],hasContext:true,distillationPending:false,
       briefingReady:true,introHeld:records.held,lifeSummary:'Print exhibition'});
     window.writes = []; window.sent = []; window.reads = 0;
     const offer = {state:'fullOffered',version:3,generation:'7',recordedAtMs:records.savedAt,
       offerId:'ab'.repeat(32),expiresAtMs:Date.now()+60000,parts:3,enabledSources:['calendar','notes'],
       model:'Cedar',destination:'Example provider',dayLimitMicros:1000000,maxCalls:6};
+    const factCount = records.failedProfile ? 2 : 5;
+    if (records.failedProfile) Object.assign(offer, {
+      approval:'retryFailedProfileOnce',parts:1,enabledSources:['notes'],dayLimitMicros:5000000});
     const device = {person,workspace,analysisFullVersion:records.full,ownWorkspace:async()=>({id:workspace,name:'Press'}),
       async invoke({provider,address:{resource,action}}, args, options) {
         if (!['list','read','status','summary','analysis-offer'].includes(action)) writes.push(action);
@@ -717,11 +747,11 @@ final class MacOnboardingTests: XCTestCase {
             if (records.refused) return receipt({state:'held',reason:'unverifiedUpload'});
             if (records.attempt && records.late && !records.published) return receipt({state:'consumed'});
             if (records.attempt && !records.uncertain) return receipt(records.lost ? {state:'consumed'} :
-              {state:'learned',facts:records.different ? 2 : 5});
+              {state:'learned',facts:records.different ? 2 : factCount});
             return receipt(offer);
           }
           if (records.attempt || args.offerId !== offer.offerId || args.expiresAtMs !== offer.expiresAtMs ||
-              args.approval !== 'learnFromCurrentSavedVersionOnce') return unknown();
+              args.approval !== (offer.approval ?? 'learnFromCurrentSavedVersionOnce')) return unknown();
           if (records.preclaim) {
             records.preclaim = false;
             offer.offerId = 'cd'.repeat(32);
@@ -731,7 +761,7 @@ final class MacOnboardingTests: XCTestCase {
           if (records.lost || records.uncertain) return unknown();
           records.stopped = false;
           if (records.changedAfter) records.changed = true;
-          return receipt({state:'learned',facts:5});
+          return receipt({state:'learned',facts:factCount});
         }
         case 'assistant.context sync':
           records.received = args.sections.notes[0].origin + ':' + args.contentHash;
@@ -741,7 +771,7 @@ final class MacOnboardingTests: XCTestCase {
           reads++;
           if (records.corrected) return unknown();
           const status = context();
-          status.devices[0].enabledSources = ['calendar','notes'];
+          status.devices[0].enabledSources = offer.enabledSources;
           if (records.changed) Object.assign(status.devices[0], {contentHash:'v5',distilledHash:'v5'});
           if (records.stale) status.devices[0].distilledHash = 'v3';
           if (records.writing) Object.assign(status, {distillationStage:'briefing',briefingReady:false});
@@ -749,7 +779,8 @@ final class MacOnboardingTests: XCTestCase {
             Object.assign(status, {distillationPending:true,distillationStage:'failed',briefingReady:false,
               distillationDetail:'Analysis is on hold. The original private workspace has not been verified.'});
             if (records.noStage) delete status.distillationStage;
-            Object.assign(status.devices[0], {distillationPending:true,distilledHash:'v3'});
+            Object.assign(status.devices[0], {distillationPending:true,distilledHash:records.failedProfile ? '' : 'v3'});
+            if (records.failedProfile) status.distillationDetail = "I couldn't use the model's answer to prepare your plan.";
           }
           if (records.mixedStatus && status.briefingReady) Object.assign(status, {state:'notStarted',reason:'changed'});
           if (args != null) return unknown();

@@ -11,12 +11,14 @@ public struct MacLearningReview: Equatable, Sendable, CustomReflectable, CustomS
     package let sources: [MacContextSource]
     package let model, destination: String
     package let dayLimitMicros: UInt64
+    package let retryFailedProfile: Bool
 
     package init(generation: String, recorded: Date, expires: Date, parts: UInt32, sources: [MacContextSource],
-                 model: String, destination: String, dayLimitMicros: UInt64) {
+                 model: String, destination: String, dayLimitMicros: UInt64, retryFailedProfile: Bool) {
         self.generation = generation; self.recorded = recorded; self.expires = expires
         self.parts = parts; self.sources = sources; self.model = model; self.destination = destination
         self.dayLimitMicros = dayLimitMicros
+        self.retryFailedProfile = retryFailedProfile
     }
 
     public var description: String { "Private learning review" }

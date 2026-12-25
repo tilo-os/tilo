@@ -11,6 +11,7 @@ package struct FullAnalysisReview: Equatable, Sendable, CustomReflectable, Custo
     package let enabledSources: [String]
     package let model, destination: String
     package let dayLimitMicros: UInt64
+    package let retryFailedProfile: Bool
 
     package var description: String { "Private learning review" }
     package var customMirror: Mirror { Mirror(self, children: []) }
@@ -55,7 +56,10 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
             return value
         }
         switch (try text("state"), fields.allKeys.count) {
-        case ("fullOffered", 12):
+        case ("fullOffered", 12), ("fullOffered", 13):
+            let retry = fields.contains("approval")
+            guard fields.allKeys.count == (retry ? 13 : 12) else { throw invalid }
+            if retry, try text("approval") != "retryFailedProfileOnce" { throw invalid }
             let id = try text("offerId"), generation = try text("generation")
             let recorded = try fields.decode(Int64.self, forKey: "recordedAtMs")
             let expiry = try fields.decode(Int64.self, forKey: "expiresAtMs")
@@ -73,7 +77,7 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
             else { throw invalid }
             self = .offered(Protected(id), FullAnalysisReview(generation: generation, recordedAtMs: recorded,
                 expiresAtMs: expiry, parts: parts, enabledSources: sources, model: model,
-                destination: destination, dayLimitMicros: limit))
+                destination: destination, dayLimitMicros: limit, retryFailedProfile: retry))
         case ("held", 2):
             let reason = try fields.decode(Hold.self, forKey: "reason")
             self = .result(reason == .spendLimitRequired ? .spendLimitRequired : .held)
@@ -134,7 +138,8 @@ extension TiloEngine {
         fullAnalysis.submitted = true
         let request = fullAnalysis.request
         let reply = try await ask(.assistant, "analyze-once", of: "assistant.context",
-            ["version": 3, "expiresAtMs": .number(Double(displayed.expiresAtMs)), "approval": "learnFromCurrentSavedVersionOnce"],
+            ["version": 3, "expiresAtMs": .number(Double(displayed.expiresAtMs)),
+             "approval": displayed.retryFailedProfile ? "retryFailedProfileOnce" : "learnFromCurrentSavedVersionOnce"],
             protected: ("offerId", offer.id), reviewOwner: (person, workspace), as: FullAnalysisReply.self)
         try Task.checkCancellation()
         guard fullAnalysis.request == request, case .result(let result) = reply else { throw Problem.noAnswer }
