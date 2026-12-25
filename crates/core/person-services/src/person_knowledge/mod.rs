@@ -9,6 +9,7 @@ mod isolation;
 pub mod markdown;
 pub mod model;
 pub mod seed;
+pub mod synthesis;
 
 #[cfg(test)]
 mod tests;
@@ -431,15 +432,22 @@ impl PersonServices {
         })
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "projects structured stage 2-5 distillation records into mastered entities and typed entity-to-entity claims"
-    )]
     fn project_profile(
         proj: &DistillationProjection<'_>,
         ts: i64,
         apply: impl FnOnce(&IngestUpdateRequest, i64) -> Result<(), String>,
     ) -> Result<(), String> {
+        let Some(req) = Self::profile_update(proj) else {
+            return Ok(());
+        };
+        apply(&req, ts)
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "projects structured stage 2-5 distillation records into mastered entities and typed entity-to-entity claims"
+    )]
+    fn profile_update(proj: &DistillationProjection<'_>) -> Option<IngestUpdateRequest> {
         const NO_RAW_SOURCE_REF: &str = "inferred:no-raw-source";
 
         // The distillation audit already checked the structured references. Never
@@ -1766,10 +1774,10 @@ impl PersonServices {
             .executive_dossier
             .is_some_and(|ex| !ex.source_conflicts.is_empty());
         if req.entities.is_empty() && req.claims.is_empty() && !has_conflicts {
-            return Ok(());
+            return None;
         }
 
-        apply(&req, ts)
+        Some(req)
     }
 
     #[allow(

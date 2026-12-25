@@ -1,0 +1,23 @@
+
+## Verified Knowledge Graph Entity Master (Canonical IDs, Unified Companies & Bot Exclusions)
+### Canonical Organizations (ONE node per company — NEVER duplicate by domain or legal suffix):
+- **Larch Works** [primary-company] domains=[larch.example]
+### Verified Humans (Work, Family & Personal — NEVER merge two distinct humans who share a first name):
+- **Jo Wren** <jo@larch.example> (principal · Designer @ Larch Works) via [Profile]
+
+## Tier-1 Mastered Knowledge Graph (Authoritative Entities, Relations & Tensions)
+### Canonical Organizations (ONE node per company — NEVER duplicate by domain or legal suffix):
+- **Larch Works** [primary-company] domains=[larch.example] — [beta] Print studio
+### Verified Humans (Work, Family & Personal — NEVER merge two distinct humans who share a first name):
+- **Jo Wren** <jo@larch.example> (principal · Designer @ Larch Works) via [Profile]
+- **Eden Vale** (core-team · Reviewer) (NOTE: Print review)
+- **Eden Lake** (personal-friend) lang=de (NOTE: Choir)
+### Verified Semantic Relations:
+- Larch Works `owns_project` Indigo Press [src:note-001] — [beta] Proofs
+- Eden Vale `committed_to` Review prints [src:note-001] — [open]
+- Eden Vale `advises` Larch Works [src:note-001] — Print review
+### Read-Between-the-Lines Tensions & Operational Alerts:
+- [Hidden Risk] **Review window**: Only one reviewer [src:note-001]
+- [Competing Claim] **Print review**: Observed values: Dec 27 vs Dec 29 — Verify date. [src:note-001,src:note-002]
+### Ambiguous First-Name Disambiguation Warning (NEVER conflate): 'Eden' -> Eden Lake vs. Eden Vale
+### Already-Excluded Automated / Bot / Non-Human Senders (DO NOT include as people): Ticket Router (AI Master rejected: Automated mailbox)

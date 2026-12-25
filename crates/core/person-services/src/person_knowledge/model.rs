@@ -429,7 +429,7 @@ impl KnowledgeBook {
         clippy::needless_pass_by_value,
         reason = "internal helper populating all ContradictionRecord fields"
     )]
-    fn record_contradiction(
+    pub(super) fn record_contradiction(
         &mut self,
         id_seed: &str,
         kind: ContradictionKind,
@@ -696,10 +696,6 @@ impl KnowledgeBook {
         (canonical_name, existing_id)
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "entity mastering, alias resolution, authority guard, and reindexing"
-    )]
     pub fn upsert_entity(
         &mut self,
         req: &UpsertEntityRequest,
@@ -709,7 +705,34 @@ impl KnowledgeBook {
         index: &mut KnowledgeIndex,
         dirty: &mut DirtySet,
     ) -> Result<UpsertEntityResult, String> {
-        let (canonical_name, existing_id) = self.upsert_target(req);
+        self.upsert_resolved(
+            req,
+            self.upsert_target(req),
+            caller_authority,
+            actor,
+            now_ms,
+            index,
+            dirty,
+        )
+    }
+
+    /// The profile pass resolves typed identities strictly before applying the same
+    /// upsert. Keep the public action's normal lookup and authority checks intact.
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "resolved entity mastering, authority guard, and reindexing"
+    )]
+    pub(super) fn upsert_resolved(
+        &mut self,
+        req: &UpsertEntityRequest,
+        (canonical_name, existing_id): (String, Option<String>),
+        caller_authority: KnowledgeAuthority,
+        actor: &str,
+        now_ms: i64,
+        index: &mut KnowledgeIndex,
+        dirty: &mut DirtySet,
+    ) -> Result<UpsertEntityResult, String> {
         let source_ref = clean_one_line(&req.source_ref, 200);
         if canonical_name.is_empty() {
             return Err("upsert-entity requires a non-empty canonicalName.".to_owned());

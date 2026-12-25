@@ -6,6 +6,7 @@ mod replies;
 #[cfg(test)]
 mod reply_tests;
 mod review;
+pub(super) mod synthesis;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

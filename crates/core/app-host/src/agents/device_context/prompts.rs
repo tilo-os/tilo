@@ -370,7 +370,7 @@ pub(super) fn build_stage2_shard_inputs(
 pub(super) fn format_stage2_sort_block(sort: &Stage2SortSummaryRecord) -> String {
     let json = serde_json::to_string_pretty(sort).unwrap_or_else(|_| "{}".to_owned());
     format!(
-        "\n\n=== STAGE 2 OUTPUT (AUDITED): SORTED & LABELED UNIVERSE (NOTE: items with provenance=\"inferred\" have NO raw [src:...] pointer and MUST be verified against raw data before relying on them) ===\n{json}\n"
+        "\n\n=== STAGE 2 OUTPUT: AUDITED SORTED & LABELED UNIVERSE (NOTE: ITEMS TAGGED provenance=inferred HAVE NO VERIFIED RAW SOURCE AND MUST BE VERIFIED OR DROPPED) ===\n{json}\n"
     )
 }
 

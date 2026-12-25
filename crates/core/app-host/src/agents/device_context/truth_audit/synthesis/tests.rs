@@ -1,0 +1,243 @@
+//! Fabricated cross-language contract. The two consecutive master blocks in
+//! `mixed-master.txt` are the output of the working Swift seed, typed JSON decoder,
+//! `buildMasteredGraph` and `formatEntityMasterForLLM` on this same fixture.
+use super::*;
+use crate::agents::device_context::build_distill_input;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use tilo_actions::remote::person_device_context::{
+    ContactItem, FileProjectItem, NoteItem, ProfileData, SortedGoalSeedItem, SortedPersonItem,
+    SortedProjectItem, SourceConflictRecord,
+};
+
+const EXCERPT: &str = "Eden Vale advises Larch Works on Indigo Press. Only reviewer. Review prints Dec 27. Ticket Router is automated.\nChoir with Eden Lake — Grüße!\nQuoted from Lin: I prefer early meetings.";
+
+fn mixed() -> DeviceContextSections {
+    DeviceContextSections {
+        profile: Some(ProfileData {
+            full_name: "Jo Wren".into(),
+            job_title: "Designer".into(),
+            emails: vec!["jo@larch.example".into()],
+            organization: "Larch Works".into(),
+            ..Default::default()
+        }),
+        notes: Some(vec![
+            NoteItem {
+                title: "Studio".into(),
+                folder: "Notes".into(),
+                modified_iso: "2026-12-22".into(),
+                excerpt: EXCERPT.into(),
+                ..Default::default()
+            },
+            NoteItem {
+                title: "Calendar".into(),
+                folder: "Notes".into(),
+                modified_iso: "2026-12-23".into(),
+                excerpt: "Indigo Press print review Dec 29.".into(),
+                ..Default::default()
+            },
+        ]),
+        files: Some(vec![FileProjectItem {
+            name: "Paperwheel".into(),
+            kind: "git-repo".into(),
+            modified_iso: "2026-12-22".into(),
+            readme_excerpt: "Printing tools".into(),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn swift_prompt_and_both_masters_match_and_precede_the_audited_sort() {
+    // SHA-256 of Data(CompanyMapPrompts.tier1KnowledgeGraphSystemPrompt.utf8).
+    assert_eq!(
+        hex::encode(Sha256::digest(TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT)),
+        "0e85f7e0b232f82fcfe3df2a62ac2816aa5038118277d7e430621b33e594cddd"
+    );
+    let sections = mixed();
+    let base = build_distill_input("Fixture", &sections);
+    assert!(base.contains(EXCERPT));
+    let mut audit = DeterministicAudit::analyze(&sections);
+    // Same typed conflict supplied to Swift's GraphSeedTruthInputs.
+    audit.conflicts.push(SourceConflictRecord {
+        topic: "Print review".into(),
+        claim_a: "Dec 27".into(),
+        claim_b: "Dec 29".into(),
+        source_ref_a: "src:note-001".into(),
+        source_ref_b: "src:note-002".into(),
+        note: "Verify date.".into(),
+        ..Default::default()
+    });
+    let mut sort = Stage2SortSummaryRecord {
+        sorted_people: vec![SortedPersonItem {
+            name: "Eden Vale".into(),
+            source_refs: vec!["src:mail-998".into()],
+            evidence: "Review [src:note-001]".into(),
+            ..Default::default()
+        }],
+        sorted_projects: vec![SortedProjectItem {
+            name: "Paperwheel".into(),
+            source_refs: vec!["src:file-001".into()],
+            ..Default::default()
+        }],
+        sorted_goals: vec![SortedGoalSeedItem {
+            title: "Check timing".into(),
+            source_refs: vec!["src:file-002".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    audit.audit_stage2_sort(&mut sort);
+    let pass = ProfileGraph::new(&sections, &sort, &audit);
+    let graph = pass.input(&base);
+    let reply = serde_json::from_str(include_str!("mixed.json")).unwrap();
+    let plan = pass.planning_input(&base, reply).unwrap();
+    let blocks = |input: &str| {
+        let (master, sorted) = input
+            .strip_prefix(&base)
+            .unwrap()
+            .split_once("\n\n=== STAGE 2 OUTPUT: AUDITED SORTED & LABELED UNIVERSE")
+            .unwrap();
+        (master.to_owned(), sorted.to_owned())
+    };
+    let (baseline, sort_input) = blocks(&graph);
+    let (master, sort_plan) = blocks(&plan);
+    assert_eq!(baseline + &master, include_str!("mixed-master.txt"));
+    assert_eq!(sort_input, sort_plan);
+    assert!(!sort_plan.contains("src:mail-998") && !sort_plan.contains("src:file-002"));
+    let sorted: serde_json::Value =
+        serde_json::from_str(sort_plan.split_once('\n').unwrap().1).unwrap();
+    assert_eq!(
+        sorted["sortedPeople"][0]["sourceRefs"],
+        json!(["src:note-001"])
+    );
+    assert_eq!(sorted["sortedProjects"][0]["provenance"], "source-verified");
+    assert_eq!(sorted["sortedGoals"][0]["provenance"], "inferred");
+}
+
+#[test]
+fn current_sources_only_no_first_name_join_no_principal_replacement() {
+    let mut sections = mixed();
+    sections.contacts = Some(
+        ["Eden Vale", "Eden Lake"]
+            .map(|name| ContactItem {
+                name: name.into(),
+                nickname: "Eden".into(),
+                phones: vec!["+1 (555) 010-1234".into()],
+                emails: vec![
+                    format!("{}@names.example", name.replace(' ', ".")),
+                    "shared@relay.example".into(),
+                ],
+                ..Default::default()
+            })
+            .to_vec(),
+    );
+    let audit = DeterministicAudit::analyze(&sections);
+    let base = build_distill_input("Fixture", &sections);
+    let sort = Stage2SortSummaryRecord::default();
+    let pass = ProfileGraph::new(&sections, &sort, &audit);
+    let graph = pass.input(&base);
+    assert!(!graph.contains("shared@relay.example"));
+    let reply=serde_json::from_value(json!({
+        "people":[
+            {"canonicalName":"Eden Vale","sourceRefs":["src:contact-001"]},
+            {"canonicalName":"Eden Lake","emails":["unverified@elsewhere.example"],"sourceRefs":["src:note-001"]},
+            {"canonicalName":"Self Appointed","tier":"principal","sourceRefs":["src:note-001"]},
+            {"canonicalName":"Ghost Sender","sourceRefs":["src:mail-001"]},
+            {"canonicalName":"Robot Sender","emails":["support@elsewhere.example"],"sourceRefs":["src:note-001"]}
+        ],
+        "relations":[
+            {"subject":"Eden","predicate":"manages","object":"Paperwheel","objectKind":"project","sourceRefs":["src:note-001"]},
+            {"subject":"Eden Vale","predicate":"contributes_to","object":"Paperwheel","objectKind":"project","sourceRefs":["src:file-001"]},
+            {"subject":"Eden Lake","predicate":"runs","object":"Paperwheel","objectKind":"project","sourceRefs":["src:mail-001"]},
+            {"subject":"Eden Vale","predicate":"reports_to","object":"Eden Lake","objectKind":"person","epistemic":"subtext","evidence":"[src:note-001]"}
+        ],
+        "tensions":[{"title":"Unsupported","sourceRefs":["src:mail-001"]}]
+    })).unwrap();
+    let plan = pass.planning_input(&base, reply).unwrap();
+    let tail = plan.strip_prefix(&base).unwrap();
+    for item in [
+        "Self Appointed",
+        "Ghost Sender",
+        "Robot Sender",
+        "shared@relay",
+        "unverified@",
+        "Unsupported",
+        "`manages`",
+        "`runs`",
+    ] {
+        assert!(!tail.contains(item), "{item}");
+    }
+    assert!(tail.contains("**Jo Wren** <jo@larch.example> (principal"));
+    assert!(tail.contains("**Eden Vale** <eden.vale@names.example>"));
+    assert!(tail.contains("**Eden Lake** <eden.lake@names.example>"));
+    assert!(tail.contains("Eden Vale `contributes_to` Paperwheel [src:file-001]"));
+    assert!(tail.contains("Eden Vale `reports_to` Eden Lake [src:note-001] (subtext)"));
+}
+
+#[test]
+fn conflicting_dates_survive_an_empty_model_graph_and_stale_or_untyped_replies_stop() {
+    let mut sections = mixed();
+    for (n, date) in sections
+        .notes
+        .iter_mut()
+        .flatten()
+        .zip(["2026-12-27", "2026-12-29"])
+    {
+        n.excerpt = format!("Board meeting {date}");
+    }
+    let audit = DeterministicAudit::analyze(&sections);
+    let base = build_distill_input("Fixture", &sections);
+    let sort = Stage2SortSummaryRecord::default();
+    let pass = || {
+        let g = ProfileGraph::new(&sections, &sort, &audit);
+        let _ = g.input(&base);
+        g
+    };
+    let empty = || serde_json::from_str(r#"{"people":[]}"#).unwrap();
+    let plan = pass().planning_input(&base, empty()).unwrap();
+    let block = plan.strip_prefix(&base).unwrap();
+    assert!(block.contains("[Competing Claim] **Board Meeting date**"));
+    assert!(block.contains("2026-12-27") && block.contains("2026-12-29"));
+    assert!(block.contains("[src:note-001,src:note-002]"));
+    assert_eq!(
+        pass().planning_input("replacement", empty()),
+        Err(AnalysisHold::Changed)
+    );
+    let wrong = serde_json::from_str(r#"{"facts":[]}"#).unwrap();
+    assert_eq!(
+        pass().planning_input(&base, wrong),
+        Err(AnalysisHold::Incomplete)
+    );
+    assert!(serde_json::from_str::<Tier1GraphSynthesisOutput>(r#"{"people":"none"}"#).is_err());
+}
+
+#[test]
+fn an_omitted_source_cannot_supply_a_baseline_identifier_or_a_planning_citation() {
+    let sections = mixed();
+    let audit = DeterministicAudit::analyze(&sections);
+    let sort = Stage2SortSummaryRecord::default();
+    let evidence = format!("[src:note-001] {EXCERPT}");
+    let pass = ProfileGraph::new(&sections, &sort, &audit);
+    let request = pass.input(&evidence);
+    assert!(!request.contains("jo@larch.example"));
+    let reply = serde_json::from_value(json!({
+        "organizations":[{"canonicalName":"Ghost","sourceRefs":["src:profile"]}],
+        "people":[{"canonicalName":"Jo Wren","sourceRefs":["src:note-001"]}],
+        "tensions":[{"title":"Missing calendar","sourceRefs":["src:note-002"]}]
+    }))
+    .unwrap();
+    let plan = pass.planning_input(&evidence, reply).unwrap();
+    assert!(!plan.contains("Ghost") && !plan.contains("Missing calendar"));
+    assert!(!plan.contains("jo@larch.example") && !plan.contains("(principal"));
+    let pass = ProfileGraph::new(&sections, &sort, &audit);
+    let _ = pass.input(&evidence);
+    let reply=serde_json::from_value(json!({
+        "tensions":[{"title":"Missing calendar","detail":"[src:note-002]","sourceRefs":["src:note-001"]}]
+    })).unwrap();
+    assert_eq!(
+        pass.planning_input(&evidence, reply),
+        Err(AnalysisHold::Incomplete)
+    );
+}

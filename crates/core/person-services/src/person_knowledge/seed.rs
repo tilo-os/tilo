@@ -149,7 +149,7 @@ fn email_domain(raw: &str) -> Option<String> {
     }
 }
 
-fn is_work_domain(domain: &str) -> bool {
+pub(super) fn is_work_domain(domain: &str) -> bool {
     let low = domain.trim().to_ascii_lowercase();
     !low.is_empty()
         && low.contains('.')
@@ -157,7 +157,7 @@ fn is_work_domain(domain: &str) -> bool {
         && !low.ends_with(".noreply.github.com")
 }
 
-fn is_bulk_sender_email(email: &str) -> bool {
+pub(super) fn is_bulk_sender_email(email: &str) -> bool {
     let low = email.trim().to_ascii_lowercase();
     let local = low.split_once('@').map_or(low.as_str(), |(l, _)| l);
     BULK_LOCAL_PARTS.iter().any(|p| local.contains(p))
@@ -221,6 +221,7 @@ fn display_name_from_email(email: &str) -> String {
 }
 
 struct SeedBuilder {
+    defer_resolution: bool,
     entities: Vec<UpsertEntityRequest>,
     key_to_idx: HashMap<String, usize>,
     claims: Vec<AssertClaimRequest>,
@@ -231,6 +232,7 @@ impl SeedBuilder {
     fn new() -> Self {
         Self {
             entities: Vec::new(),
+            defer_resolution: false,
             key_to_idx: HashMap::new(),
             claims: Vec::new(),
             claim_dedup: HashSet::new(),
@@ -261,6 +263,11 @@ impl SeedBuilder {
             if !fk.is_empty() && !lookup_keys.contains(&fk) {
                 lookup_keys.push(fk);
             }
+        }
+        // The profiler must identify shared mailboxes and phones across the
+        // entire snapshot before any alias joins can be made.
+        if self.defer_resolution {
+            lookup_keys.clear();
         }
         let existing_idx = lookup_keys
             .iter()
@@ -351,6 +358,9 @@ impl SeedBuilder {
         source_ref: &str,
         explanation: &str,
     ) {
+        if self.defer_resolution {
+            return;
+        }
         let subj_fk = fold_key(subject);
         if subj_fk.is_empty() || source_ref.trim().is_empty() {
             return;
@@ -406,15 +416,48 @@ fn padded_folded(raw: &str) -> String {
 /// using zero LLM calls. Masters entities with unified email/phone/domain aliases,
 /// wires typed entity-to-entity edges, and links loose artifacts across sources.
 #[must_use]
-#[allow(
-    clippy::too_many_lines,
-    reason = "deterministic Day-1 multi-source entity mastering and cross-source loose-data linker"
-)]
 pub fn build_device_context_seed_update(
     sections: &DeviceContextSections,
     now_ms: i64,
 ) -> Option<IngestUpdateRequest> {
-    let mut b = SeedBuilder::new();
+    let b = build_seed(sections, SeedBuilder::new(), now_ms);
+    if b.entities.is_empty() && b.claims.is_empty() {
+        return None;
+    }
+
+    Some(IngestUpdateRequest {
+        kind: UpdateEventKind::Sync,
+        title: "Deterministic Day-1 Device Context Seed".to_owned(),
+        summary: format!(
+            "Mastered {} entities and {} cross-source typed claims directly from raw device context.",
+            b.entities.len(),
+            b.claims.len()
+        ),
+        source_ref: "src:device-sync".to_owned(),
+        at_date: today_iso(now_ms),
+        concepts: Vec::new(),
+        entities: b.entities,
+        supersede: Vec::new(),
+        claims: b.claims,
+    })
+}
+
+pub(super) fn profile_candidates(
+    sections: &DeviceContextSections,
+    now_ms: i64,
+) -> Vec<UpsertEntityRequest> {
+    let builder = SeedBuilder {
+        defer_resolution: true,
+        ..SeedBuilder::new()
+    };
+    build_seed(sections, builder, now_ms).entities
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "deterministic Day-1 multi-source entity mastering and cross-source loose-data linker"
+)]
+fn build_seed(sections: &DeviceContextSections, mut b: SeedBuilder, now_ms: i64) -> SeedBuilder {
     let mut own_emails: HashSet<String> = HashSet::new();
     let mut primary_domains: HashSet<String> = HashSet::new();
     let mut principal_name: Option<String> = None;
@@ -477,7 +520,9 @@ pub fn build_device_context_seed_update(
             }
             principal_name = Some(mastered);
         }
-        let org_name = if p.organization.trim().is_empty() {
+        let org_name = if b.defer_resolution && p.organization.trim().is_empty() {
+            String::new()
+        } else if p.organization.trim().is_empty() {
             primary_domains
                 .iter()
                 .next()
@@ -600,7 +645,7 @@ pub fn build_device_context_seed_update(
                     .unwrap_or("")
                     .trim()
                     .to_owned();
-                let org_label = if org_raw.is_empty() {
+                let org_label = if org_raw.is_empty() && !b.defer_resolution {
                     work_dom
                         .as_deref()
                         .map(company_name_from_domain)
@@ -1073,6 +1118,10 @@ pub fn build_device_context_seed_update(
         }
     }
 
+    if b.defer_resolution {
+        return b;
+    }
+
     // 8. Loose-Data Cross-Source Linker: scan Notes, Docs, Reminders, Mail & Messages for
     // word-boundary co-mentions of mastered entities to weave disconnected artifacts into ONE graph.
     let matchable: Vec<(String, String, EntityKind)> = b
@@ -1267,23 +1316,5 @@ pub fn build_device_context_seed_update(
         }
     }
 
-    if b.entities.is_empty() && b.claims.is_empty() {
-        return None;
-    }
-
-    Some(IngestUpdateRequest {
-        kind: UpdateEventKind::Sync,
-        title: "Deterministic Day-1 Device Context Seed".to_owned(),
-        summary: format!(
-            "Mastered {} entities and {} cross-source typed claims directly from raw device context.",
-            b.entities.len(),
-            b.claims.len()
-        ),
-        source_ref: "src:device-sync".to_owned(),
-        at_date: today_iso(now_ms),
-        concepts: Vec::new(),
-        entities: b.entities,
-        supersede: Vec::new(),
-        claims: b.claims,
-    })
+    b
 }

@@ -1,0 +1,16 @@
+{
+  "organizations": [{"canonicalName":"Larch Works","domains":["larch.example"],"sphere":"primary-company","stage":"beta","summary":"Print studio","sourceRefs":["src:note-001"]}],
+  "people": [
+    {"canonicalName":"Eden Vale","sphere":"core-team","role":"Reviewer","disambiguationNote":"Print review","sourceRefs":["[src:note-001]","src:note-001","src:mail-998"]},
+    {"canonicalName":"Eden Lake","sphere":"personal-friend","preferredLanguage":"de","disambiguationNote":"Choir","sourceRefs":["src:note-001"]},
+    {"canonicalName":"Ticket Router","emails":["noreply@relay.example"],"sourceRefs":["src:note-001"]}
+  ],
+  "projects":[{"canonicalName":"Indigo Press","organization":"Larch Works","stage":"beta","summary":"Proofs","sourceRefs":["src:note-001"]}],
+  "goalsAndCommitments":[{"kind":"commitment","title":"Review prints","owner":"Eden Vale","status":"open","targetDateIso":"2026-12-27","sourceRefs":["src:note-001"]}],
+  "relations":[
+    {"subject":"Eden Vale","predicate":"advises","object":"Larch Works","evidence":"Print review","sourceRefs":["src:mail-998","[src:note-001]","src:note-001"]},
+    {"subject":"Eden Lake","predicate":"co_mentioned_with","object":"Larch Works","sourceRefs":["src:note-001"]}
+  ],
+  "tensions":[{"kind":"hidden-risk","title":"Review window","detail":"Only one reviewer","involvedEntities":["Eden Vale"],"sourceRefs":["src:note-001","src:calendar-999"]}],
+  "rejectedNonEntities":[{"rawName":"Ticket Router","identifier":"noreply@relay.example","reason":"Automated mailbox"}]
+}
