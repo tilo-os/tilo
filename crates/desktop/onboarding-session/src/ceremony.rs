@@ -96,16 +96,21 @@ pub fn setup_unfinished() -> bool {
     progress::unfinished(&crate::firstboot::collaboration_identity_paths())
 }
 
-/// Record that this device's setup reached its backup step: what startup writes after this
-/// computer's daemon made the account's person here, so a computer set up for one person still
-/// offers the recovery key and the tour rather than opening straight into the desktop.
+/// Resume a new local identity at backup, or at the code prompt when
+/// the device could not join the identity chosen in Imager.
+///
+/// The step never includes the code or any information about its issuer.
 ///
 /// # Errors
 /// This device's key or the person's settings could not be read or written.
-pub fn record_backup_step() -> Result<(), String> {
+pub fn record_first_step(retry_join: bool) -> Result<(), String> {
     progress::record(
         &crate::firstboot::collaboration_identity_paths(),
-        Some(Stage::IdentityReady),
+        Some(if retry_join {
+            Stage::RetryJoin
+        } else {
+            Stage::IdentityReady
+        }),
     )
     .map_err(|error| error.to_string())
 }
@@ -894,7 +899,8 @@ impl Ceremony {
                     Stage::IdentityReadyBackedUp | Stage::ReadyToEnterBackedUp
                 );
                 self.tour_page = match stage {
-                    Stage::IdentityReady
+                    Stage::RetryJoin
+                    | Stage::IdentityReady
                     | Stage::IdentityReadyBackedUp
                     | Stage::ReadyToEnter
                     | Stage::ReadyToEnterBackedUp => None,
@@ -903,6 +909,10 @@ impl Ceremony {
                     Stage::TourCollaborate => Some(TourPage::Collaborate),
                     Stage::TourStart => Some(TourPage::Start),
                 };
+                if stage == Stage::RetryJoin {
+                    self.flow.choose_nearby_from_backup();
+                    self.error = Some(t("onboarding-nearby-retry-image"));
+                }
                 if let Some(error) = unreadable {
                     self.progress_error = Some(t_args(
                         "onboarding-progress-unreadable",
@@ -1683,7 +1693,11 @@ impl Ceremony {
                 clear_secret(&self.backup_passphrase, &self.epoch);
                 clear_secret(&self.backup_confirmation, &self.epoch);
             } else if !(self.recovery_only && self.flow.screen() == Screen::Existing) {
+                let leaving_code = self.flow.screen() == Screen::Nearby;
                 self.flow.back();
+                if leaving_code && self.flow.screen() == Screen::Done && !self.backup_was_verified {
+                    self.record(Some(Stage::IdentityReady));
+                }
             }
         }
 

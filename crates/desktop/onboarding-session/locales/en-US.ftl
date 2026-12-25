@@ -31,6 +31,7 @@ onboarding-nearby-storage = This computer's device certificate could not be writ
 onboarding-nearby-not-started-title = Tilo's background sync did not start
 onboarding-nearby-not-started = This computer joins through it. Try again; if it keeps failing, run tilo status in a terminal.
 onboarding-nearby-unavailable-title = Adding a computer is unavailable here
+onboarding-nearby-retry-image = This device couldn’t join your Tilo identity during setup. Get a new code from your other device, or go back to keep the new identity created here.
 onboarding-nearby-unavailable = Adding this computer with a code is unavailable in this session
 onboarding-nearby-cancelled = Adding this computer stopped. Choose Join to try again.
 
