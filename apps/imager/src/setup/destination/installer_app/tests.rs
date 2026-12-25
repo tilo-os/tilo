@@ -2144,6 +2144,7 @@ fn review_distinguishes_prepared_partitions_from_free_space() {
             host.with_widget::<InstallerApp, _>(|app| {
                 for label in [
                     "installer-property-keyboard",
+                    "installer-image-note",
                     "installer-property-choose-os",
                     "installer-property-existing-files",
                 ] {
@@ -2411,6 +2412,9 @@ tilo_test_env::scenario! {
         {
             let mut app = InstallerApp::for_shot(Step::Review);
             layout_at(&mut app, 320.0, 480.0);
+            // Exercise a long review without requiring the default page to overflow.
+            expand_review_settings(&mut app);
+            layout_at(&mut app, 320.0, 480.0);
 
             let content = find_test_id(&app, "installer.content").expect("review content");
             assert!(
@@ -2418,12 +2422,11 @@ tilo_test_env::scenario! {
                 "responsive content escaped the page gutter of a compact viewport: {:?}",
                 content.get_rect()
             );
-            assert!(
-                content.get_rect().height() > 480.0,
-                "representative Review must exercise vertical overflow"
-            );
-
             let scroll = find_named(&app, "Scrollable").expect("installer scroll viewport");
+            assert!(
+                content.get_rect().height() > scroll.get_rect().height(),
+                "expanded settings should exercise scrolling inside the review viewport"
+            );
             assert!(
                 scroll.is_focusable(),
                 "overflowing installer must expose Page Up/Down, Home/End and arrow scrolling"
