@@ -23,6 +23,7 @@ pub mod dates;
 
 pub use dates::{DateWindow, IsoDate};
 
+use std::collections::BTreeMap;
 use tilo_resource::items::item_resource_id;
 use tilo_resource::{ActionCx, Collection, Id, Model, NonBlank, Refusal, SearchEntry, resource};
 
@@ -113,9 +114,20 @@ pub struct Learned {
     /// it came from and when.
     #[model(readonly)]
     pub facts: Collection<Fact>,
+    /// A forgotten observation must not be relearned on the next scan.
+    /// Retain the member-scoped source key, never the forgotten words.
+    #[model(readonly)]
+    forgotten: BTreeMap<String, i64>,
 }
 
 impl Learned {
+    #[must_use]
+    pub fn was_forgotten(&self, person: &str, observation: &Observation) -> bool {
+        self.forgotten
+            .get(&format!("{person}:{}", observation.key))
+            .is_some_and(|until| *until >= observation.observed_ms)
+    }
+
     /// What search finds in the record: each fact by what it says, opening it at its item.
     #[must_use]
     pub fn search(&self) -> Vec<SearchEntry> {
@@ -328,10 +340,19 @@ impl Learned {
         {
             return Err(no_such(fact));
         }
-        self.facts
-            .remove(fact)
-            .map(drop)
-            .ok_or_else(|| no_such(fact))
+        let removed = self.facts.remove(fact).ok_or_else(|| no_such(fact))?;
+        if let (Some(person), Some(observation)) = (about, &removed.observation) {
+            // A person's decision survives later reviews. An agent retiring
+            // obsolete evidence can accept a genuinely newer observation.
+            let until = if writer(cx).is_none() {
+                i64::MAX
+            } else {
+                observation.observed_ms
+            };
+            self.forgotten
+                .insert(format!("{person}:{}", observation.key), until);
+        }
+        Ok(())
     }
 }
 

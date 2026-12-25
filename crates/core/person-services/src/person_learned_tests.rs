@@ -120,24 +120,28 @@ const KEPT_IN: &str = "They said so (chat.workspace/messages/m1)";
 
 #[tokio::test]
 async fn only_newer_observations_can_correct_the_same_members_current_fact() {
-    use crate::person_learned::{FactAuthority, FactCorrection, FactUpdate};
+    use crate::person_learned::{FactAuthority, FactCorrection, FactUpdate, ObservedFact};
     use tilo_workspace_agent::learned::Observation;
 
     stage!(_dir, served, services, here, provider, ada, bo);
     let there = services.create("There").await.unwrap().workspace;
     let keep = |person: &DeviceCert, workspace: &str, key: &str, observed_ms, text: &str| {
         services
-            .keep_observed_fact(
+            .keep_observed_facts(
                 &person.user_public_key,
                 workspace,
                 SCOUT,
-                (text, "[src:note-001]"),
-                &Observation {
-                    key: key.into(),
-                    observed_ms,
-                },
+                &[ObservedFact {
+                    text: Some(text.into()),
+                    source: "[src:note-001]".into(),
+                    observation: Observation {
+                        key: key.into(),
+                        observed_ms,
+                    },
+                }],
             )
             .unwrap()
+            == 1
     };
     for (who, workspace) in [(&ada, &here), (&bo, &here), (&ada, &there)] {
         assert!(keep(who, workspace, "studio", 10, "Studio: West."));
@@ -209,6 +213,72 @@ async fn only_newer_observations_can_correct_the_same_members_current_fact() {
     assert!(!keep(&ada, &here, "studio", 40, "Studio: North."));
     assert!(!keep(&ada, &here, "archive", 40, "Archive: Red."));
     assert_eq!(provider.list(&ada).await, corrected);
+    let forgotten = provider
+        .ask(&ada, (FORGET, json!({"fact":original})))
+        .await
+        .unwrap();
+    assert!(!keep(&ada, &here, "studio", 50, "Studio: North."));
+    assert_eq!(provider.list(&ada).await, forgotten);
+    assert!(keep(&bo, &here, "studio", 50, "Studio: North."));
+    assert!(keep(&ada, &there, "studio", 50, "Studio: North."));
+    served.shutdown().await;
+}
+
+#[tokio::test]
+async fn contradictory_evidence_retires_only_the_unconfirmed_observation_until_resolved() {
+    use crate::person_learned::ObservedFact;
+    use tilo_workspace_agent::learned::Observation;
+
+    stage!(_dir, served, services, here, provider, ada, _bo);
+    let update = |key: &str, observed_ms, text: Option<&str>| ObservedFact {
+        text: text.map(str::to_owned),
+        source: "[src:note-001]".into(),
+        observation: Observation {
+            key: key.into(),
+            observed_ms,
+        },
+    };
+    let review = |facts: &[ObservedFact]| {
+        services
+            .keep_observed_facts(&ada.user_public_key, &here, SCOUT, facts)
+            .unwrap()
+    };
+    assert_eq!(
+        review(&[
+            update("room", 10, Some("Room: West.")),
+            update("shelf", 10, Some("Shelf: Top.")),
+            update("code", 10, Some("Code: A.")),
+        ]),
+        3
+    );
+    let list = provider.list(&ada).await;
+    let room = list.facts.iter().find(|f| f.text == "Room: West.").unwrap();
+    provider
+        .ask(
+            &ada,
+            (CORRECT, json!({"fact":room.id,"text":"Room: East."})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        review(&[
+            update("room", 20, None),
+            update("shelf", 20, None),
+            update("code", 20, Some("Code: B.")),
+        ]),
+        1
+    );
+    let current = provider.list(&ada).await;
+    assert_eq!(current.facts.len(), 2);
+    assert!(current.facts.iter().any(|f| f.text == "Code: B."));
+    assert!(
+        current
+            .facts
+            .iter()
+            .any(|f| f.text == "Room: East." && f.by.is_none())
+    );
+    assert_eq!(review(&[update("shelf", 15, Some("Shelf: Top."))]), 0);
+    assert_eq!(review(&[update("shelf", 21, Some("Shelf: Bottom."))]), 1);
     served.shutdown().await;
 }
 

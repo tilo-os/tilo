@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use tilo_person_services::person_device_context::open_loops::scan_src_tokens;
+use tilo_person_services::person_learned::ObservedFact;
 use tilo_workspace_agent::learned::{MAX_FACT, Observation};
 
 use super::{DeviceContextSections, DistilledFact, clean_single_line, join_limited, truth_audit};
@@ -161,57 +162,128 @@ fn document<'a>(
     }
 }
 
-/// Only a complete statement can establish a property. Keep qualifiers
-/// either side of the value. Dates and source identities come from the
-/// signed input, never from a model's own description of the source.
-pub(super) fn observation(
+/// Only separate complete statements. In particular a period inside an
+/// identifier or number is part of the evidence.
+fn statements(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        text = text.trim_start();
+        if text.is_empty() {
+            return None;
+        }
+        let end = text
+            .match_indices(['.', '!', '?'])
+            .filter_map(|(i, end)| i.checked_add(end.len()))
+            .find(|&i| {
+                text.get(i..)
+                    .is_some_and(|tail| tail.starts_with(char::is_whitespace))
+            })
+            .unwrap_or(text.len());
+        let (sentence, rest) = text.split_at(end);
+        text = rest;
+        Some(sentence.trim_end())
+    })
+}
+
+/// Keep qualifiers either side of the value. A model's optional value
+/// cannot change the identity of an unambiguous literal assignment.
+fn property<'a>(text: &'a str, hint: &str) -> Option<(&'a str, &'a str)> {
+    let statement = text.trim_end_matches('.');
+    if let Some(value) = [": ", " = ", " is "]
+        .iter()
+        .find_map(|sep| statement.split_once(sep).map(|(_, v)| v.trim()))
+        .filter(|v| !v.is_empty() && !v.contains(char::is_whitespace))
+    {
+        let left = statement.strip_suffix(value)?;
+        return left
+            .chars()
+            .any(char::is_alphanumeric)
+            .then_some((left, ""));
+    }
+    let value = hint;
+    let (left, right) = statement.split_once(value)?;
+    if value.is_empty() || right.contains(value) || !left.chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    Some((left, right))
+}
+
+/// A model can select several statements in one entry or put each in a
+/// separate entry. Resolve each against the original document. Never use a
+/// scan-local citation as a permanent key or a reminder due time as evidence.
+/// None leaves a general inference for the full review only.
+pub(super) fn observations(
     device: &str,
     sections: &DeviceContextSections,
     fact: &DistilledFact,
-) -> Option<(String, Observation)> {
+) -> Option<Vec<ObservedFact>> {
     let refs = scan_src_tokens(&fact.source);
+    if refs.iter().any(|id| id.starts_with("src:rem-")) {
+        return Some(Vec::new());
+    }
     let [id] = refs.as_slice() else { return None };
     let (kind, index) = slot(id)?;
-    let name = document(sections, kind, index)?;
-    let source = passage(sections, id)?;
-    let observed_ms = source.observed_ms?;
-    let text = fact.text.trim();
-    let boundary = ['.', '!', '?', '—', '|', ';'];
-    let (lead, tail) = source.text.split_once(text)?;
-    if observed_ms > tilo_clock::unix_now_ms_i64()
-        || text.is_empty()
-        || text.len() > MAX_FACT
-        || !lead.is_empty() && !lead.trim_end().ends_with(boundary)
-        || !tail.is_empty() && !text.ends_with(boundary) && !tail.starts_with(boundary)
-        || !truth_audit::completion_passage(&source.text, text)
-    {
-        return None;
-    }
-    let statement = text.trim_end_matches('.');
-    let value = fact.value.trim();
-    let value = if value.is_empty() {
-        // A two-field answer can still quote a simple assignment. Never
-        // guess where a multiword value ends and a qualifier starts.
-        [": ", " = ", " is "]
-            .iter()
-            .find_map(|sep| statement.split_once(sep).map(|(_, v)| v.trim()))
-            .filter(|v| !v.contains(char::is_whitespace))?
-    } else {
-        value
+    // Use the signed body, including text after the display excerpt.
+    // The title and folder identify the document, never a statement in it.
+    let body = match kind {
+        "note" => sections.notes.as_ref()?.get(index)?.excerpt.clone(),
+        "file" => {
+            let f = sections.files.as_ref()?.get(index)?;
+            format!("{} {}", f.detail, f.readme_excerpt)
+        }
+        _ => return None,
     };
-    let (left, right) = statement.split_once(value)?;
-    if value.is_empty()
-        || right.contains(value)
-        || !left.chars().any(char::is_alphanumeric)
-        || source.text.matches(left).count() != 1
-    {
-        return None;
+    let quotes: Vec<_> = statements(&fact.text).collect();
+    let hint = if quotes.len() == 1 {
+        fact.value.trim()
+    } else {
+        ""
+    };
+    let mut selected = quotes
+        .into_iter()
+        .filter_map(|quote| property(quote, hint).map(|key| (quote, key)))
+        .peekable();
+    selected.peek()?;
+    let Some(name) = document(sections, kind, index) else {
+        return Some(Vec::new());
+    };
+    let Some(observed_ms) = passage(sections, id)?
+        .observed_ms
+        .filter(|at| *at <= tilo_clock::unix_now_ms_i64())
+    else {
+        return Some(Vec::new());
+    };
+    let body = clean_single_line(&body, body.len());
+    let mut updates = Vec::new();
+    for (quote, (left, right)) in selected {
+        let same_statement = |line: &str| line.trim_end_matches('.') == quote.trim_end_matches('.');
+        let Some(confirmed) = statements(&body).find(|line| same_statement(line)) else {
+            continue;
+        };
+        if confirmed.len() > MAX_FACT || !truth_audit::completion_passage(&body, confirmed) {
+            continue;
+        }
+        // Check the whole passage even if the answer picked just one of
+        // two conflicting values. Neither wins by appearing first.
+        let conflict = statements(&body).any(|line| {
+            !same_statement(line)
+                && line
+                    .trim_end_matches('.')
+                    .strip_prefix(left)
+                    .and_then(|rest| rest.strip_suffix(right))
+                    .is_some_and(|other| !other.is_empty() && !other.contains(char::is_whitespace))
+                && truth_audit::completion_passage(&body, line)
+        });
+        let property = serde_json::json!([device, kind, name, left.trim(), right.trim()]);
+        let key = blake3::hash(property.to_string().as_bytes())
+            .to_hex()
+            .to_string();
+        updates.push(ObservedFact {
+            source: format!("[{id}]"),
+            observation: Observation { key, observed_ms },
+            text: (!conflict).then(|| confirmed.to_owned()),
+        });
     }
-    let property = serde_json::json!([device, kind, name, left.trim(), right.trim()]);
-    let key = blake3::hash(property.to_string().as_bytes())
-        .to_hex()
-        .to_string();
-    Some((format!("[{id}]"), Observation { key, observed_ms }))
+    Some(updates)
 }
 
 const PASSAGE_BYTES: usize = 20 * 1024;
@@ -510,7 +582,10 @@ mod tests {
                 source: id.into(),
                 value: value.into(),
             };
-            observation("studio", &sections, &fact).map(|(_, o)| o.key)
+            observations("studio", &sections, &fact)?
+                .pop()
+                .filter(|o| o.text.is_some())
+                .map(|o| o.observation.key)
         };
         let first = "[src:note-001]";
         let old = "Farbe: Blau im Januar.";
@@ -536,6 +611,25 @@ mod tests {
             key(vec![note("Plan", later)], first, later, "Grün").unwrap(),
             original
         );
+        assert!(
+            key(
+                vec![note("Plan", &format!("{old} {new}"))],
+                first,
+                new,
+                "Grün"
+            )
+            .is_none()
+        );
+        assert_eq!(
+            key(
+                vec![note("Plan", &format!("{later} {new}"))],
+                first,
+                new,
+                "Grün"
+            )
+            .unwrap(),
+            original
+        );
         assert!(key(vec![updated.clone()], first, old, "Blau").is_none());
         assert!(key(vec![updated.clone()], first, new, "").is_none());
         assert!(key(vec![updated.clone(), updated.clone()], first, new, "Grün").is_none());
@@ -546,6 +640,47 @@ mod tests {
             ..updated
         };
         assert!(key(vec![missing_time], first, new, "Grün").is_none());
+    }
+
+    #[test]
+    fn only_complete_backed_statements_can_refresh_a_property() {
+        let check = |excerpt: &str, text: &str| {
+            let sections = DeviceContextSections {
+                notes: Some(vec![NoteItem {
+                    title: "Plan".into(),
+                    modified_iso: "2025-01-03T08:00:00Z".into(),
+                    excerpt: excerpt.into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            };
+            observations(
+                "desk",
+                &sections,
+                &DistilledFact {
+                    text: text.into(),
+                    source: "Notes, [src:note-001]".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let line = "Version: 1.2.3.";
+        let partial = check(
+            "Version: 1.2.3. Fach = C7 bis Freitag.",
+            "Version: 1.2.3. Fach = C7. Farbe: Rot.",
+        );
+        assert_eq!(partial.len(), 1);
+        assert_eq!(partial[0].text.as_deref(), Some(line));
+        assert!(check("Version: 1.2.3.4.", line).is_empty());
+        for body in ["Version: 1.2.3. Version: 2.", "Version: 2. Version: 1.2.3."] {
+            let conflict = check(body, line);
+            assert_eq!(conflict.len(), 1);
+            assert_eq!(conflict[0].observation, partial[0].observation);
+            assert!(conflict[0].text.is_none());
+        }
+        let repeated = check("Version: 1.2.3. Version: 1.2.3.", line);
+        assert_eq!(repeated[0].text.as_deref(), Some(line));
     }
 
     fn saved(sections: &DeviceContextSections, refs: &[String]) -> AcceptedPassages {

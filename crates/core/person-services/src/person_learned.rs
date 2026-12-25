@@ -62,6 +62,14 @@ pub struct FactCorrection {
     pub authority: FactAuthority,
 }
 
+/// A dated observation checked against a specific source revision. A
+/// contradiction can retire a claim without authorizing a replacement.
+pub struct ObservedFact {
+    pub observation: Observation,
+    pub source: String,
+    pub text: Option<String>,
+}
+
 /// Effective authority of `fact`, defaulting legacy unauthored facts to Person.
 #[must_use]
 pub fn effective_fact_authority(fact: &Fact) -> FactAuthority {
@@ -448,17 +456,18 @@ impl crate::PersonServices {
         })
     }
 
-    /// Keep a value from a dated source. Check the current writer and evidence
-    /// under the same lock as the correction. A person may have edited the fact
-    /// while the assistant was reviewing the upload.
-    pub fn keep_observed_fact(
+    /// Reconcile all the selected passages in one change to the workspace's
+    /// learned resource. An edit or forget during the review takes precedence.
+    pub fn keep_observed_facts(
         &self,
         person: &[u8; 32],
         workspace: &str,
         agent: &str,
-        (text, source): (&str, &str),
-        observation: &Observation,
-    ) -> Result<bool, String> {
+        updates: &[ObservedFact],
+    ) -> Result<u32, String> {
+        if updates.is_empty() {
+            return Ok(0);
+        }
         let owner = hex::encode(person);
         self.change_learned_with_authority(
             person,
@@ -466,53 +475,13 @@ impl crate::PersonServices {
             Some(agent),
             FactAuthority::LargeModel,
             |resource| {
-                let before = state(resource)?;
-                let own = || before.facts.iter().filter(|(_, f)| f.is_about(&owner));
-                let prior = own().find(|(_, f)| {
-                    f.observation
-                        .as_ref()
-                        .is_some_and(|o| o.key == observation.key)
-                });
-                let id = if let Some((id, fact)) = prior {
-                    if fact.by.as_deref() != Some(agent)
-                        || fact.is_confirmed()
-                        || fact.starts_on.is_some()
-                        || fact.ends_on.is_some()
-                        || fact
-                            .observation
-                            .as_ref()
-                            .is_none_or(|o| o.observed_ms >= observation.observed_ms)
-                    {
-                        return Ok(false);
+                let mut kept = 0_u32;
+                for update in updates {
+                    if apply_observation(resource, &owner, agent, update)? {
+                        kept = kept.saturating_add(1);
                     }
-                    applied(resource.apply(Learned::CORRECT.with(learned::Correct {
-                        fact: id.clone(),
-                        text: said(text)?,
-                        source: Some(source.to_owned()),
-                    })))?;
-                    id.clone()
-                } else {
-                    // LEARN renews identical text. It must not take over a
-                    // personal correction, a dated fact or another source.
-                    if own().any(|(_, f)| f.text.eq_ignore_ascii_case(text)) {
-                        return Ok(false);
-                    }
-                    applied(resource.apply(Learned::LEARN.with(learned::Learn {
-                        text: said(text)?,
-                        source: said(source)?,
-                    })))?;
-                    state(resource)?
-                        .facts
-                        .iter()
-                        .find(|(id, _)| before.facts.get(id).is_none())
-                        .map(|(id, _)| id.clone())
-                        .ok_or_else(|| "the learned fact was not kept".to_owned())?
-                };
-                let doc = resource.doc_mut();
-                let item = fact_item(doc, &id)?;
-                tilo_resource::write_key(doc, &item, "observation", &Some(observation.clone()))
-                    .map_err(|error| error.to_string())?;
-                Ok(true)
+                }
+                Ok(kept)
             },
         )
     }
@@ -788,6 +757,74 @@ fn named_fact(learned: &Learned, person: &[u8; 32], named: &str) -> Result<Id, S
                 .to_owned(),
         ),
     }
+}
+
+fn apply_observation(
+    resource: &mut Replica<Learned, AppNamed>,
+    owner: &str,
+    agent: &str,
+    update: &ObservedFact,
+) -> Result<bool, String> {
+    let before = state(resource)?;
+    let observation = &update.observation;
+    if before.was_forgotten(owner, observation) {
+        return Ok(false);
+    }
+    let own = || before.facts.iter().filter(|(_, f)| f.is_about(owner));
+    let prior = own().find(|(_, f)| {
+        f.observation
+            .as_ref()
+            .is_some_and(|o| o.key == observation.key)
+    });
+    let id = if let Some((id, fact)) = prior {
+        if fact.by.as_deref() != Some(agent)
+            || fact.is_confirmed()
+            || fact.starts_on.is_some()
+            || fact.ends_on.is_some()
+            || fact
+                .observation
+                .as_ref()
+                .is_none_or(|o| o.observed_ms >= observation.observed_ms)
+        {
+            return Ok(false);
+        }
+        if let Some(text) = &update.text {
+            applied(resource.apply(Learned::CORRECT.with(learned::Correct {
+                fact: id.clone(),
+                text: said(text)?,
+                source: Some(update.source.clone()),
+            })))?;
+        }
+        id.clone()
+    } else {
+        let Some(text) = &update.text else {
+            return Ok(false);
+        };
+        // LEARN renews identical text. A review cannot take over a personal
+        // correction, a dated fact or an observation from another source.
+        if own().any(|(_, f)| f.text.eq_ignore_ascii_case(text)) {
+            return Ok(false);
+        }
+        applied(resource.apply(Learned::LEARN.with(learned::Learn {
+            text: said(text)?,
+            source: said(&update.source)?,
+        })))?;
+        state(resource)?
+            .facts
+            .iter()
+            .find(|(id, _)| before.facts.get(id).is_none())
+            .map(|(id, _)| id.clone())
+            .ok_or_else(|| "the learned fact was not kept".to_owned())?
+    };
+    let doc = resource.doc_mut();
+    let item = fact_item(doc, &id)?;
+    tilo_resource::write_key(doc, &item, "observation", &Some(observation.clone()))
+        .map_err(|error| error.to_string())?;
+    if update.text.is_none() {
+        applied(resource.apply(Learned::FORGET.with(learned::Forget { fact: id })))?;
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// `words` as a verb takes them: something, on one line.

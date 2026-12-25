@@ -40,6 +40,7 @@ use tilo_person_services::person_device_context::{
     DistilledBlocker, DistilledOpenLoop, DistilledPlan, DistilledResolution, OpenLoopsBook,
     PendingDeviceDistillation, ReviewDispatch, format_open_loops_for_distillation,
 };
+use tilo_person_services::person_learned::ObservedFact;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_agent::Agent;
 use tilo_workspace_agent::learned::{MAX_FACT, MAX_SOURCE};
@@ -2707,13 +2708,21 @@ impl ServerAgents {
             .await;
             return;
         }
-        let (kept_count, failed_count) = self
+        let saved = self
             .persist_distilled_facts(&runner, &parsed.facts, quick)
             .await;
-
         if !runner.is_current().await {
             return;
         }
+        let (kept_count, failed_count) = match saved {
+            Ok(counts) => counts,
+            Err(error) => {
+                tracing::warn!(%workspace, %error, "could not save verified observations");
+                self.fail_distillation(&keeper, &pending, "I couldn't finish saving the analysis.")
+                    .await;
+                return;
+            }
+        };
         let accepted = runner
             .accepted_selections(&existing_loops.items, &parsed.calls_to_action)
             .await;
@@ -3145,55 +3154,62 @@ impl ServerAgents {
         runner: &DistillRunner<'_>,
         facts: &[DistilledFact],
         quick: bool,
-    ) -> (u32, u32) {
+    ) -> Result<(u32, u32), String> {
         let keeper = runner.keeper;
-        let updates: Vec<_> = facts
-            .iter()
-            .take(MAX_FACTS_PER_DISTILL)
-            .filter_map(|fact| {
+        let mut observed = BTreeMap::<String, ObservedFact>::new();
+        let mut general = Vec::new();
+        for fact in facts.iter().take(MAX_FACTS_PER_DISTILL) {
+            if let Some(statements) =
+                sources::observations(&runner.pending.device_id, &runner.pending.sections, fact)
+            {
+                for update in statements {
+                    if observed.len() == MAX_FACTS_PER_DISTILL {
+                        break;
+                    }
+                    observed
+                        .entry(update.observation.key.clone())
+                        .and_modify(|prior| {
+                            if prior.text != update.text {
+                                prior.text = None;
+                            }
+                        })
+                        .or_insert(update);
+                }
+            } else if !quick {
+                // Only the full review can keep general inferences.
                 let text = clean_single_line(&fact.text, MAX_FACT);
-                if text.is_empty() {
-                    return None;
+                if !text.is_empty() {
+                    let mut source = clean_single_line(&fact.source, MAX_SOURCE);
+                    if source.is_empty() {
+                        source = "Mac & backups".into();
+                    }
+                    general.push((text, source));
                 }
-                if let Some((source, observation)) =
-                    sources::observation(&runner.pending.device_id, &runner.pending.sections, fact)
-                {
-                    return Some((text, source, Some(observation)));
-                }
-                // Only the full analysis reviews general inferences. A
-                // single quick response needs direct, dated evidence.
-                if quick {
-                    return None;
-                }
-                let source = clean_single_line(&fact.source, MAX_SOURCE);
-                let source = if source.is_empty() {
-                    "Mac & backups".into()
-                } else {
-                    source
-                };
-                Some((text, source, None))
-            })
-            .collect();
-        if updates.is_empty() {
-            return (0, 0);
+            }
         }
-        let Ok(write) = PersonServices::of(&self.workspaces)
+        if general.is_empty() && observed.is_empty() {
+            return Ok((0, 0));
+        }
+        general.truncate(MAX_FACTS_PER_DISTILL.saturating_sub(observed.len()));
+        let write = PersonServices::of(&self.workspaces)
             .device_distillation_write(&keeper, runner.pending)
-            .await
-        else {
-            return (0, 0);
-        };
+            .await?;
         let (workspaces, workspace, agent_id, day) = (
             self.workspaces.clone(),
             runner.workspace.to_owned(),
             runner.assistant.id.0.clone(),
             runner.day.to_owned(),
         );
-        match tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             // The blocking worker can outlive the spawning task. The worker
             // must hold the revision until the last local fact is recorded.
             let _write = write;
             let services = PersonServices::of(&workspaces);
+            let updates: Vec<_> = observed.into_values().collect();
+            let mut kept_count = services.keep_observed_facts(&keeper, &workspace, &agent_id, &updates)?;
+            if general.is_empty() {
+                return Ok((kept_count, 0));
+            }
             let owner = hex::encode(keeper);
             let mut seen: HashSet<String> = services
                 .learned_about(&workspace)
@@ -3207,8 +3223,8 @@ impl ServerAgents {
                 .unwrap_or_default();
             // Updating existing observations needs no spare slots. Never
             // prune other facts just because a source was reviewed again.
-            let additions = updates.iter()
-                .filter(|(text, _, obs)| obs.is_none() && !seen.contains(&normalize_fact_key(text)))
+            let additions = general.iter()
+                .filter(|(text, _)| !seen.contains(&normalize_fact_key(text)))
                 .count();
             if additions > 0
                 && let Err(error) = services.ensure_learned_fact_capacity(
@@ -3217,20 +3233,13 @@ impl ServerAgents {
             {
                 tracing::warn!(%workspace, %error, "could not pre-compact learned facts before distillation");
             }
-            let (mut kept_count, mut failed_count, mut logged_fact_error) = (0_u32, 0_u32, false);
-            for (text, source, observation) in updates {
-                let key = normalize_fact_key(&text);
-                if !seen.insert(key) && observation.is_none() {
+            let (mut failed_count, mut logged_fact_error) = (0_u32, false);
+            for (text, source) in general {
+                if !seen.insert(normalize_fact_key(&text)) {
                     continue;
                 }
-                let saved = if let Some(observation) = observation {
-                    services.keep_observed_fact(&keeper, &workspace, &agent_id, (&text, &source), &observation)
-                } else {
-                    services.keep_learned_fact(&keeper, &workspace, &agent_id, (&text, &source)).map(|_| true)
-                };
-                match saved {
-                    Ok(true) => kept_count = kept_count.saturating_add(1),
-                    Ok(false) => {}
+                match services.keep_learned_fact(&keeper, &workspace, &agent_id, (&text, &source)) {
+                    Ok(_) => kept_count = kept_count.saturating_add(1),
                     Err(error) => {
                         failed_count = failed_count.saturating_add(1);
                         if !logged_fact_error {
@@ -3240,16 +3249,10 @@ impl ServerAgents {
                     }
                 }
             }
-            (kept_count, failed_count)
+            Ok((kept_count, failed_count))
         })
         .await
-        {
-            Ok(counts) => counts,
-            Err(error) => {
-                tracing::warn!(%error, "distilled facts persistence worker failed");
-                (0, 0)
-            }
-        }
+        .map_err(|error| error.to_string())?
     }
 
     async fn post_distilled_intro_briefing(
