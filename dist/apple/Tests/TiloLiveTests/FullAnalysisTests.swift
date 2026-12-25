@@ -261,6 +261,8 @@ final class FullAnalysisTests: XCTestCase {
             "{state:'learned',facts:0.7}", "{state:'learned',facts:1,summary:'extra'}",
             "{state:'learned',facts:Number.MAX_SAFE_INTEGER+1}", "{state:'consumed',facts:1}",
             "{state:'notStarted',reason:'changed'}", "{state:'held',reason:'invented'}",
+            "{state:'held'}", "{state:'held',reason:null}", "{state:'held',reason:'paused',facts:1}",
+            "{state:'held',reason:'budget',detail:'private-sentinel'}", "{state:'consumed',reason:'paused'}",
             "{state:'learned',facts:4294967296}", "{...offer,offerId:'short'}",
         ] {
             try await run("value = " + invalid)
@@ -272,10 +274,22 @@ final class FullAnalysisTests: XCTestCase {
         }
         try await run("window.override = {}; value = {state:'held',reason:'unverifiedUpload'}")
         let held = try await read()
-        XCTAssertEqual(held, .held)
+        XCTAssertEqual(held, .held(.unverifiedUpload))
         try await run("value = {state:'consumed'}")
         let consumed = try await read()
         XCTAssertEqual(consumed, .consumed)
+    }
+
+    func testAlreadyAttemptedIsAHoldThatCannotArmAnotherApproval() async throws {
+        let earlier = try await offer()
+        try await run("value = {state:'held',reason:'alreadyAttempted'}")
+        let result = try await read()
+        XCTAssertEqual(result, .held(.alreadyAttempted))
+        try await run("value = offer")
+        await rejected { try await self.submit(earlier) }
+        await rejected { try await self.read() }
+        let calls = try await run("return calls.join(',')")
+        XCTAssertEqual(calls, "analysis-offer,analysis-offer,analysis-offer")
     }
 
     func testInterruptionNeverResendsOrArmsAnotherOffer() async throws {
@@ -296,7 +310,7 @@ final class FullAnalysisTests: XCTestCase {
         let denied = try await offer()
         try await run("value = {state:'notStarted',reason:'changed'}")
         let outcome = try await submit(denied)
-        XCTAssertEqual(outcome, .notStarted)
+        XCTAssertEqual(outcome, .notStarted(.changed))
         await rejected { try await self.submit(denied) }
         try await run("offer.offerId = 'c'.repeat(64); value = offer")
         let fresh = try await offer()

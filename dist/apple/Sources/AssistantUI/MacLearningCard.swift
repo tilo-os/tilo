@@ -23,12 +23,18 @@ struct MacLearningCard: View {
                 .onDisappear { model.source.cancelMacLearning(review) }
             case .submitting: message(.learnSubmitting, .learnWaiting, busy: true)
             case .consumed: message(.learnConsumedTitle, .learnConsumed)
-            case .held: message(.learnHeldTitle, .learnHeld)
-            case .spendLimitRequired: message(.learnLimitTitle, .learnLimit)
+            case .held(let reason):
+                let (heading, detail) = reason.words
+                message(heading, detail)
             case .uncertain: message(.learnUnknown, .learnUncertain)
             }
         }
         .font(.small125).lineHeight(.exact(points: 18)).foregroundStyle(Token.ink2).fixedSize(horizontal: false, vertical: true)
+        .onChange(of: learning) {
+            guard case .held(let reason) = learning else { return }
+            let (heading, detail) = reason.words
+            AccessibilityNotification.Announcement("\(heading.said). \(detail.said)").post()
+        }
     }
 
     private func title(_ text: AssistantWords) -> some View {
@@ -117,6 +123,24 @@ struct MacLearningCard: View {
         }
         .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private extension MacAnalysisHold {
+    var words: (AssistantWords, AssistantWords) {
+        switch self {
+        case .unavailable: (.learnHeldTitle, .learnHeld)
+        case .unverifiedUpload: (.learnUnverifiedTitle, .learnUnverified)
+        case .deltaUpload: (.learnDeltaTitle, .learnDelta)
+        case .withdrawn: (.learnWithdrawnTitle, .learnWithdrawn)
+        case .paused: (.learnPausedTitle, .learnPaused)
+        case .changed: (.learnChangedTitle, .learnChanged)
+        case .expired: (.learnExpiredTitle, .learnExpiredStatus)
+        case .incomplete: (.learnIncompleteTitle, .learnIncomplete)
+        case .budget: (.learnBudgetTitle, .learnBudget)
+        case .alreadyAttempted: (.learnConsumedTitle, .learnAlreadyAttempted)
+        case .spendLimitRequired: (.learnLimitTitle, .learnLimit)
+        }
     }
 }
 #endif

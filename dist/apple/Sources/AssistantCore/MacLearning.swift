@@ -25,7 +25,14 @@ public struct MacLearningReview: Equatable, Sendable, CustomReflectable, CustomS
     public var customMirror: Mirror { Mirror(self, children: []) }
 }
 
+/// The closed set of reasons in a signed full-analysis decision. Ordinary
+/// device status and transport errors cannot supply a reason.
+package enum MacAnalysisHold: String, Decodable, Sendable {
+    case unverifiedUpload, deltaUpload, changed, unavailable, paused, withdrawn
+    case alreadyAttempted, budget, incomplete, expired, spendLimitRequired
+}
+
 package enum MacLearning: Equatable, Sendable {
-    case idle, offered(MacLearningReview), submitting, held, spendLimitRequired, consumed, uncertain
+    case idle, offered(MacLearningReview), submitting, held(MacAnalysisHold), consumed, uncertain
 }
 #endif

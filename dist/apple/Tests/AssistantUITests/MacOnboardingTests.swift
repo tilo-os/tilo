@@ -544,10 +544,112 @@ final class MacOnboardingTests: XCTestCase {
             let check = AssistantWords.checkAssistant.said
             await visit.drive.until("status only") { visit.drive.has(check, role: "AXButton") }
             await visit.drive.settle()
-            XCTAssertEqual(visit.model.macContext.learning, version == 3 ? .held : .idle)
+            XCTAssertEqual(visit.model.macContext.learning, version == 3 ? .held(.unverifiedUpload) : .idle)
+            XCTAssertTrue(visit.drive.shows((version == 3 ? AssistantWords.learnUnverified : .macFailedTitle).said))
             XCTAssertFalse(visit.drive.has(approve, role: "AXButton"))
             try await visit.assertWrites(["create-agent", "set-assignments"])
         }
+    }
+
+    func testOwnerChecksExplainEachSignedHoldWithoutWriting() async throws {
+        if let fonts = ProcessInfo.processInfo.environment["TILO_FONTS_DIR"] {
+            Typeface.register(in: URL(fileURLWithPath: fonts))
+        }
+        let visit = try open("{held:false,stopped:true,noStage:true,full:3,decision:{state:'held',reason:'unavailable'}}")
+        defer { visit.close() }
+        try await visit.chooseModel()
+        visit.window.setContentSize(NSSize(width: 880, height: 560))
+        let check = AssistantWords.checkAssistant.said
+        let cases = [
+            ("unavailable", "Analysis is unavailable", "Tilo can’t analyze this saved copy in the current setup."),
+            ("unverifiedUpload", "Can’t verify the saved copy", "Tilo couldn’t confirm a complete copy for this workspace."),
+            ("deltaUpload", "This upload only contains changes", "Analysis needs a complete saved copy."),
+            ("withdrawn", "A source was withdrawn", "Tilo can no longer use this saved copy for analysis."),
+            ("paused", "Analysis is paused", "Analysis requires an active assistant."),
+            ("changed", "The analysis details changed", "The previous review no longer applies. Check status for current details."),
+            ("expired", "The offer expired", "Check status to see whether a new offer is available."),
+            ("incomplete", "Analysis can’t proceed", "There may be too little usable information, pending work, or insufficient capacity."),
+            ("budget", "Analysis is on hold", "The remaining daily allowance is too low, or Tilo couldn’t verify the cost."),
+            ("alreadyAttempted", "Analysis was already requested", "Check for a result without sending another request."),
+        ]
+        for (reason, heading, detail) in cases {
+            if reason != "unavailable" {
+                try await visit.run("wire.length = 0; records.decision.reason = '\(reason)'")
+                visit.drive.press(check, role: "AXButton")
+            }
+            await visit.drive.until(reason) { visit.drive.shows(detail) }
+            guard case .held(let hold) = visit.model.macContext.learning else { return XCTFail(reason) }
+            XCTAssertEqual(hold.rawValue, reason)
+            let reads = try await visit.run("return wire.filter(a => ['status','observe:status','analysis-offer'].includes(a)).join(',')")
+            XCTAssertTrue(reads.hasSuffix("status,observe:status,analysis-offer"), reads)
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                visit.window.appearance = NSAppearance(named: appearance)
+                await visit.drive.settle(280)
+                visit.drive.picture("hold-\(reason)-\(appearance.rawValue)", of: visit.window.contentView)
+                XCTAssertTrue(visit.drive.shows(heading))
+                XCTAssertTrue(visit.drive.shows(detail))
+                XCTAssertFalse(visit.drive.shows("original private workspace"))
+                let checks = visit.drive.nodes(check, role: "AXButton")
+                XCTAssertEqual(checks.count, 1)
+                XCTAssertTrue(try XCTUnwrap(checks.first).isEnabled)
+                for action in [approve, AssistantWords.tryAgain.said, AssistantWords.setupMacScanAndContinue.said,
+                               AssistantWords.setupMacContinue.said, AssistantWords.setupSkipForNow.said] {
+                    XCTAssertFalse(visit.drive.has(action, role: "AXButton"))
+                }
+            }
+        }
+        try await visit.assertWrites(["create-agent", "set-assignments"])
+    }
+
+    func testMissingOrMixedOwnerRepliesCannotSupplyAHold() async throws {
+        let visit = try open("{held:false,stopped:true,full:3,oldHost:true}")
+        defer { visit.close() }
+        try await visit.chooseModel()
+        await visit.drive.until("legacy failure") { visit.drive.shows(AssistantWords.macFailedTitle.said) }
+        XCTAssertEqual(visit.model.macContext.learning, .idle)
+        try await visit.run("records.oldHost = false; records.decision = {state:'held',reason:'paused',facts:1}")
+        await visit.source.refreshMacContextStatus()
+        XCTAssertEqual(visit.source.macContextCoordinator?.currentState.learning, .idle)
+        try await visit.run("delete records.decision.facts; records.mixedHold = true")
+        visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+        await visit.drive.until("unverified owner status") { visit.drive.shows(AssistantWords.macUnavailable.said) }
+        XCTAssertEqual(visit.model.macContext.learning, .idle)
+        XCTAssertFalse(visit.drive.shows(AssistantWords.learnPaused.said))
+        XCTAssertFalse(visit.drive.shows(AssistantWords.learnHeld.said))
+        try await visit.assertWrites(["create-agent", "set-assignments"])
+    }
+
+    func testSubmittedHoldsRequireMatchingReadbackAndNeverRearmOnRestart() async throws {
+        let visit = try open("{held:false,stopped:true,full:3,submittedHold:'changed'}")
+        let records: String
+        do {
+            defer { visit.close() }
+            try await review(visit)
+            try await visit.run("records.decision = {state:'held',reason:'budget'}")
+            visit.drive.press(approve, role: "AXButton")
+            await visit.drive.until("different signed reasons leave the outcome unknown") {
+                visit.drive.shows(AssistantWords.learnUncertain.said)
+            }
+            XCTAssertTrue(visit.drive.shows(AssistantWords.learnResult.said))
+            XCTAssertTrue(visit.engine.fullAnalysis.submitted)
+            visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+            await visit.drive.until("current signed reason") { visit.drive.shows(AssistantWords.learnBudget.said) }
+            XCTAssertEqual(visit.model.macContext.learning, .held(.budget))
+            try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
+            records = try await visit.run("records.decision.reason = 'spendLimitRequired'; return JSON.stringify(records)")
+        }
+        let reopened = try open(records)
+        defer { reopened.close() }
+        await reopened.drive.until("current limit after restart") { reopened.drive.shows(AssistantWords.learnLimit.said) }
+        XCTAssertEqual(reopened.model.macContext.learning, .held(.spendLimitRequired))
+        try await reopened.run("records.oldHost = true")
+        reopened.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+        await reopened.drive.until("lost reply after submission") { reopened.drive.shows(AssistantWords.learnUncertain.said) }
+        try await reopened.run("records.oldHost = false; delete records.decision; records.uncertain = true")
+        await reopened.source.refreshMacContextStatus()
+        XCTAssertEqual(reopened.source.macContextCoordinator?.currentState.learning, .uncertain)
+        XCTAssertFalse(reopened.drive.has(approve, role: "AXButton"))
+        try await reopened.assertWrites([])
     }
 
     func testPeerRejectsAChangedOwnerExpiredOfferOldHostAndForeignStatus() async throws {
@@ -662,7 +764,9 @@ final class MacOnboardingTests: XCTestCase {
         try await review(visit)
         guard case .offered(let first) = visit.model.macContext.learning else { return XCTFail("No offer") }
         visit.drive.press(approve, role: "AXButton")
-        await visit.drive.until("proved no start") { visit.model.macContext.learning == .held }
+        await visit.drive.until("proved no start") { visit.drive.shows(AssistantWords.learnChanged.said) }
+        XCTAssertEqual(visit.model.macContext.learning, .held(.changed))
+        XCTAssertFalse(visit.engine.fullAnalysis.submitted)
         visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
         await visit.drive.until("a new offer") { visit.drive.has(self.approve, role: "AXButton") }
         await visit.source.approveMacLearning(first)
@@ -812,6 +916,7 @@ final class MacOnboardingTests: XCTestCase {
             }
             if (records.missingScope) return receipt({...offer,notesScope:undefined});
             if (records.expired) return receipt({...offer,expiresAtMs:Date.now()-1});
+            if (records.decision) return receipt(records.decision);
             if (records.limitMissing) return receipt({state:'held',reason:'spendLimitRequired'});
             if (records.refused) return receipt({state:'held',reason:'unverifiedUpload'});
             if (records.attempt && records.late && !records.published) return receipt({state:'consumed'});
@@ -828,6 +933,7 @@ final class MacOnboardingTests: XCTestCase {
             return receipt({state:'notStarted',reason:'changed'});
           }
           records.attempt = true;
+          if (records.submittedHold) return receipt({state:'held',reason:records.submittedHold});
           if (records.lost || records.uncertain) return unknown();
           records.stopped = false;
           if (records.changedAfter) records.changed = true;
@@ -863,6 +969,7 @@ final class MacOnboardingTests: XCTestCase {
             if (records.failedProfile) status.distillationDetail = "I couldn't use the model's answer to prepare your plan.";
           }
           if (records.mixedStatus && status.briefingReady) Object.assign(status, {state:'notStarted',reason:'changed'});
+          if (records.mixedHold) Object.assign(status, {state:'held',reason:'paused'});
           if (args != null) return unknown();
           return done(status);
         }

@@ -1,4 +1,5 @@
 #if os(macOS)
+import enum AssistantCore.MacAnalysisHold
 import Foundation
 
 /// A confirmation refers to exactly one read in this page. Only the engine
@@ -23,7 +24,7 @@ package struct FullAnalysisReview: Equatable, Sendable, CustomReflectable, Custo
 
 package enum FullAnalysisResult: Equatable, Sendable {
     case offered(FullAnalysisReview)
-    case held, consumed, notStarted, spendLimitRequired
+    case held(MacAnalysisHold), consumed, notStarted(MacAnalysisHold)
     case learned(facts: Int)
 }
 
@@ -36,11 +37,6 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
 
     var description: String { "Private learning reply" }
     var customMirror: Mirror { Mirror(self, children: []) }
-
-    private enum Hold: String, Decodable {
-        case unverifiedUpload, deltaUpload, changed, unavailable, paused, withdrawn
-        case alreadyAttempted, budget, incomplete, expired, spendLimitRequired
-    }
 
     private struct Key: CodingKey, ExpressibleByStringLiteral {
         let stringValue: String
@@ -93,11 +89,11 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
                 expiresAtMs: expiry, parts: parts, enabledSources: sources, model: model,
                 destination: destination, dayLimitMicros: limit, approval: approval))
         case ("held", 2):
-            let reason = try fields.decode(Hold.self, forKey: "reason")
-            self = .result(reason == .spendLimitRequired ? .spendLimitRequired : .held)
+            self = .result(.held(try fields.decode(MacAnalysisHold.self, forKey: "reason")))
         case ("notStarted", 2):
-            guard try fields.decode(Hold.self, forKey: "reason") != .alreadyAttempted else { throw invalid }
-            self = .result(.notStarted)
+            let reason = try fields.decode(MacAnalysisHold.self, forKey: "reason")
+            guard reason != .alreadyAttempted else { throw invalid }
+            self = .result(.notStarted(reason))
         case ("consumed", 1): self = .result(.consumed)
         case ("learned", 2):
             let count = try fields.decode(Int.self, forKey: "facts")
@@ -140,8 +136,11 @@ extension TiloEngine {
             fullAnalysis.offer = (person, workspace, id, review)
             return .offered(review)
         case .result(let result):
-            guard result != .notStarted else { throw Problem.noAnswer }
-            if result != .held && result != .spendLimitRequired { fullAnalysis.submitted = true }
+            switch result {
+            case .notStarted, .offered: throw Problem.noAnswer
+            case .consumed, .learned, .held(.alreadyAttempted): fullAnalysis.submitted = true
+            case .held: break
+            }
             return result
         }
     }
@@ -162,7 +161,7 @@ extension TiloEngine {
         guard fullAnalysis.request == request, case .result(let result) = reply else { throw Problem.noAnswer }
         // Only a correlated denial before the host claimed this invocation
         // permits a fresh choice. The old offer was discarded before dispatch.
-        if result == .notStarted { fullAnalysis.submitted = false }
+        if case .notStarted = result { fullAnalysis.submitted = false }
         return result
     }
 }

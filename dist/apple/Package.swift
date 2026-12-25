@@ -58,7 +58,9 @@ let package = Package(
         .target(name: "AssistantClosed", dependencies: ["AssistantCore", "ShellCore"]),
         // Tilo inside a native app: Tilo's own page as the client behind a Swift interface
         // (pairing, live reads, typed actions), and the view that shows one live Tilo thing.
-        .target(name: "TiloLive", dependencies: ["ShellCore"]),
+        .target(name: "TiloLive", dependencies: [
+            "ShellCore", .target(name: "AssistantCore", condition: .when(platforms: [.macOS])),
+        ]),
         // Local macOS context collectors with privacy scrubbing and safe read-only SQLite snapshots.
         .target(name: "AssistantMacContext", dependencies: ["AssistantCore", "TiloLive"]),
         // The assistant's data interface on Tilo itself: the app as its person's device,

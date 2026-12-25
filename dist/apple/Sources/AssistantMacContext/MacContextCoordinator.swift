@@ -1133,17 +1133,16 @@ public final class MacContextCoordinator {
         }
         // A pre-feature host can only provide the ordinary check or retry.
         guard let result else { return false }
-        applyRemoteStatus(status)
         switch result {
         case .offered(let value):
+            applyRemoteStatus(status)
             guard let offer = MacLearningOffer(value, status: status) else { engine.discardFullAnalysis(); return true }
             learningOffer = offer
             publish { $0.learning = .offered(offer.displayed) }
-        case .consumed: publish { $0.learning = .consumed }
-        case .held: publish { $0.learning = .held }
-        case .spendLimitRequired: publish { $0.learning = .spendLimitRequired }
+        case .consumed: applyRemoteStatus(status, learning: .consumed)
+        case .held(let reason): applyRemoteStatus(status, learning: .held(reason))
         case .notStarted: unavailable()
-        case .learned: publish { $0.learning = .uncertain }
+        case .learned: applyRemoteStatus(status, learning: .uncertain)
         }
         return true
     }
@@ -1173,18 +1172,16 @@ public final class MacContextCoordinator {
         // must not strand the panel in its submitting state.
         defer {
             if session == scope, state.learning == .submitting {
-                unavailable()
-                publish { $0.learning = .uncertain }
+                unavailable(learning: .uncertain)
             }
         }
         let reply = try? await scope.learning(using: engine, approval: offer.value)
         guard current == scope, statusRevision == revision else { return }
-        if reply == .notStarted {
+        if case .notStarted(let reason) = reply {
             // Nothing was claimed. Check can read a new offer, but cannot
             // carry this press over to that offer or repeat a submission.
             scope.clearAttempt(in: defaults)
-            unavailable()
-            publish { $0.learning = .held }
+            unavailable(learning: .held(reason))
             return
         }
         if case .learned(let count) = reply { scope.recordReceipt(count, in: defaults) }
@@ -1224,23 +1221,21 @@ public final class MacContextCoordinator {
         }
         // A consumed invocation can have an unknown outcome. Keep checking
         // passive status only, even when a host offers another approval.
-        unavailable()
-        publish {
-            switch result {
-            case .held: $0.learning = .held
-            case .consumed: $0.learning = .consumed
-            default: $0.learning = .uncertain
-            }
+        switch result {
+        case .held(let reason): unavailable(learning: .held(reason))
+        case .consumed: unavailable(learning: .consumed)
+        default: unavailable(learning: .uncertain)
         }
     }
 
-    private func unavailable() {
+    private func unavailable(learning: MacLearning = .idle) {
         discardLearning()
         briefingRevisions = nil
         localStarted = false
         introHeld = false
         cancelScan()
         publish {
+            $0.learning = learning
             $0.contextCheck = .unavailable
             $0.hasCompletedOnboardingStep = false
             $0.reviewRetry = nil
@@ -1307,10 +1302,10 @@ public final class MacContextCoordinator {
         }
     }
 
-    private func applyRemoteStatus(_ status: DeviceContextStatusDTO, confirmed: [String: String]? = nil) {
+    private func applyRemoteStatus(_ status: DeviceContextStatusDTO, confirmed: [String: String]? = nil,
+                                   learning: MacLearning = .idle) {
         statusRevision += 1
         if learningOffer != nil { discardLearning() }
-        state.learning = .idle
         // A later poll cannot substitute for our receipt. A still-held
         // briefing remains available for another explicit Continue.
         if releaseUnconfirmed, !status.introHeld {
@@ -1334,6 +1329,7 @@ public final class MacContextCoordinator {
         let counts = Dictionary(uniqueKeysWithValues: (own?.itemCounts ?? [:]).compactMap { k, v in MacContextSource(rawValue: k).map { ($0, v) } })
         let continued = current?.continued(status, in: defaults) == true
         publish {
+            $0.learning = learning
             $0.hasCompletedOnboardingStep = continued
             $0.distillationPending = status.distillationPending; $0.distillationStage = status.distillationStage
             $0.contextCheck = check; $0.reviewRetry = offer
