@@ -6,8 +6,7 @@
 //! Compare frames with [`OffscreenRenderer::pixels_differing_beyond_aa`], never byte equality; retained
 //! paint matches a full render within the same ±1.
 
-/// How a picture is drawn with no GPU adapter: on the CPU (`offscreen/cpu.rs`, `tilo-cpu-raster`),
-/// both natively and in WebAssembly (`tilolang-web`).
+/// Drawing pictures on the CPU, both natively and in WebAssembly (`tilolang-web`).
 mod cpu;
 pub mod pixels;
 
@@ -573,9 +572,8 @@ pub fn render_picture(
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        /// The renderer the last picture was drawn with, kept for the next: making one builds every
-        /// shader the rasteriser has, which on a software adapter takes seconds, and a page draws a
-        /// picture of each part it shows as one each time it is drawn. It is kept for the process,
+        /// The GPU renderer the last picture was drawn with, kept for the next so a page's
+        /// pictures share the same compiled shaders. It is kept for the process,
         /// never in a thread's storage: wgpu reads its own thread storage as a buffer goes, which a
         /// thread's end may already have taken.
         static PICTURES: Mutex<Option<OffscreenRenderer>> = Mutex::new(None);
@@ -583,6 +581,17 @@ pub fn render_picture(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
+        // Like a window on a software adapter, draw directly on the CPU.
+        // Compiling the emulated GPU's shaders here stalls the entire page
+        // patch the first time even one row needs a picture.
+        if kept.is_none()
+            && shared_adapter_info()
+                .as_ref()
+                .is_some_and(crate::gpu::rasterizes_on_cpu)
+            && let Some(drawn) = cpu::render(scene, width, height, bg)
+        {
+            return drawn;
+        }
         let made = match kept {
             Some(mut offscreen) => {
                 offscreen.resize(width, height);

@@ -1,5 +1,4 @@
-//! Drawing a picture where no GPU adapter is: on the CPU, with `tilo-cpu-raster`. The native toolkit
-//! has it; a browser page has no CPU rasterizer and uses `no_cpu.rs` instead, which draws nothing.
+//! Drawing a picture on the CPU with `tilo-cpu-raster`, including on a software adapter.
 
 use std::sync::Mutex;
 
@@ -15,11 +14,8 @@ pub(super) fn render(
     height: u32,
     bg: Color,
 ) -> Option<Result<Vec<u8>, String>> {
-    tracing::debug!(
-        width,
-        height,
-        "no GPU adapter: drawing a picture on the CPU"
-    );
+    let _phase = tilo_actions::profiling::Phase::start("ui.picture.cpu");
+    tracing::debug!(width, height, "drawing a picture on the CPU");
     Some(render_on_cpu(scene, width, height, bg))
 }
 
@@ -272,6 +268,22 @@ mod tests {
             assert_eq!((r, g), (0, 0));
             assert!(b >= 0xfe, "straight alpha keeps the full blue, got {b}");
             assert!(a.abs_diff(0x80) <= 1, "half coverage, got {a}");
+
+            // A software adapter is available on headless hosts. A page's first
+            // picture must use the same rasterizer as a window on that adapter,
+            // without compiling GPU pipelines. Check the path, not a time limit.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(adapter) = crate::offscreen::shared_adapter_info() {
+                let (picture, scopes) = tilo_actions::profiling::observe(|| {
+                    crate::offscreen::render_picture(&scene, width, height, Color::TRANSPARENT)
+                });
+                let picture = picture.expect("the page draws the picture");
+                let software = crate::gpu::rasterizes_on_cpu(&adapter);
+                assert_eq!(scopes.iter().any(|s| s.phase == "ui.picture.cpu"), software);
+                if software {
+                    assert_eq!(picture, rgba);
+                }
+            }
         }
 
         phase the_backdrop_shows_where_nothing_is_drawn;
