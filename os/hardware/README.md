@@ -1151,7 +1151,15 @@ share an RK3588 but route displays differently. Use an HDMI **output** for
 the first boot. The Max tree enables two HDMI outputs. The Ultra tree
 enables HDMI1 only. Test both Max outputs separately. Use wired Ethernet
 during setup on either model. Wireless and Bluetooth are unverified.
-There is no Orange Pi 5B image in this set.
+
+For an **Orange Pi 5B**, look for the B on the board. Build with
+`t test os-board-sd-orangepi-5b` and use a spare microSD card. The
+[5B device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588s-orangepi-5b.dts)
+assigns `mmc0` to onboard eMMC and `mmc1` to microSD. The 5B loader
+looks for Tilo on microSD. If the board starts the system on eMMC,
+stop and check the boot order. Keep eMMC intact for recovery.
+The exported checksums cover the U-Boot sources and
+`orangepi-5b-uboot.sh`, which prepares the 5B configuration.
 
 1. Follow the [development SD image instructions](#development-sd-images)
    with the matching profile. Keep your working card for recovery.

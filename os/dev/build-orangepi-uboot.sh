@@ -77,6 +77,11 @@ out="$(cd "$out" && pwd)"
 stamp="$out/pins.sha256"
 expected="$(printf 'config %s\nu-boot %s\ntfa %s\nddr %s\nlicense %s\n' \
   "$config" "$uboot_sha256" "$tfa_sha256" "$ddr_sha256" "$license_sha256")"
+if [[ $board == orangepi-5b ]]; then
+  overlay="$(dirname "$0")/orangepi-5b-uboot.sh"
+  read -r digest _ < <(sha256sum "$overlay")
+  expected+=$'\n'"overlay $digest"
+fi
 if [ -s "$out/LICENSE.rkbin" ] && [ -s "$out/idbloader.img" ] && [ -s "$out/u-boot.itb" ] && [ -f "$stamp" ] \
     && [ "$(cat "$stamp")" = "$expected" ]; then
   check_fit "$out/u-boot.itb"
@@ -144,8 +149,19 @@ printf 'Building Rockchip firmware with %s parallel jobs\n' "$jobs"
 make -C "$work/arm-trusted-firmware-2.14.0" CROSS_COMPILE="$tfa_cross" PLAT="$plat" -j"$jobs" bl31
 export BL31="$work/arm-trusted-firmware-2.14.0/build/$plat/release/bl31/bl31.elf"
 export ROCKCHIP_TPL="$src/$ddr"
-make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" "${config}_defconfig"
-make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" -j"$jobs"
+uboot="$work/u-boot-2026.07"
+if [[ $board == orangepi-5b ]]; then
+  bash "$overlay" "$uboot"
+fi
+make -C "$uboot" CROSS_COMPILE="$uboot_cross" "${config}_defconfig"
+make -C "$uboot" CROSS_COMPILE="$uboot_cross" -j"$jobs"
+if [[ $board == orangepi-5b ]]; then
+  grep -Fxq 'CONFIG_CMD_BOOTFLOW_FULL=y' "$uboot/.config"
+  grep -Fxq 'CONFIG_BOOTCOMMAND="bootflow scan -bG mmc1"' "$uboot/.config"
+  sd=$(fdtget "$uboot/u-boot.dtb" /aliases mmc1)
+  [[ $sd == "$(fdtget "$uboot/u-boot.dtb" /chosen u-boot,spl-boot-order)" ]]
+  [[ $(fdtget "$uboot/u-boot.dtb" "$sd" compatible) == *dw-mshc* ]]
+fi
 install -m 0644 "$work/u-boot-2026.07/idbloader.img" "$out/idbloader.img"
 install -m 0644 "$work/u-boot-2026.07/u-boot.itb" "$out/u-boot.itb"
 check_fit "$out/u-boot.itb"

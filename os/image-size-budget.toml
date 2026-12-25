@@ -67,6 +67,9 @@ usr_bytes = 8_800_000_000
 [flavour.board-orangepi-5]
 usr_bytes = 8_800_000_000
 
+[flavour.board-orangepi-5b]
+usr_bytes = 8_800_000_000
+
 [flavour.board-orangepi-5-plus]
 usr_bytes = 8_800_000_000
 
