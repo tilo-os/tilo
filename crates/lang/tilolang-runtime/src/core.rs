@@ -207,6 +207,12 @@ pub type SentenceBy = dyn Fn(&str, &str) -> String;
 /// their address, and the sealed reference that opens them when they are sealed.
 pub(crate) type ReadContent = (Weak<Vec<u8>>, String, Option<String>);
 
+/// Who supplies the job's progress to this runtime's views.
+pub(crate) enum JobSource {
+    Host,
+    Step,
+}
+
 pub struct Core {
     me: Weak<Core>,
     pub engine: Engine,
@@ -270,10 +276,10 @@ pub struct Core {
     /// The newest frame of each stream the device's engines ran (`engine.stream`): what the app's
     /// window paints by the stream's address.
     pub live_frames: std::sync::Arc<crate::host_work::LiveFrames>,
-    /// The jobs a view read (`engine.job`) that the host has not been asked to follow yet
-    /// ([`crate::Runtime::take_wanted_jobs`]), and those it has.
+    /// Jobs a view read (`engine.job`) that still need following, and where this runtime
+    /// already receives each job's moves ([`crate::Runtime::take_wanted_jobs`]).
     pub jobs_wanted: RefCell<std::collections::BTreeSet<String>>,
-    pub jobs_followed: RefCell<std::collections::BTreeSet<String>>,
+    pub(crate) jobs_followed: RefCell<std::collections::BTreeMap<String, JobSource>>,
     /// Each followed job's record as the host last read it ([`crate::Runtime::set_job`]): what a
     /// run waiting on a job another device's engine runs reads, where no engine here holds it.
     pub jobs_read: RefCell<std::collections::BTreeMap<String, serde_json::Value>>,
@@ -643,7 +649,7 @@ impl Core {
             held_work: RefCell::new(None),
             live_frames: std::sync::Arc::new(crate::host_work::LiveFrames::default()),
             jobs_wanted: RefCell::new(std::collections::BTreeSet::new()),
-            jobs_followed: RefCell::new(std::collections::BTreeSet::new()),
+            jobs_followed: RefCell::default(),
             jobs_read: RefCell::new(std::collections::BTreeMap::new()),
             names: RefCell::new(None),
             shown: RefCell::new(None),

@@ -175,3 +175,86 @@ fn a_favorite_is_listed_under_favorites() {
         "the favorite is listed under Favorites: {listed:?}"
     );
 }
+
+/// A batch changes the book and its job together. The next frame must not draw the previous
+/// batch's progress over the new rows, even when the host is following the job too.
+#[test]
+fn the_window_follows_a_growing_book() {
+    use std::fmt::Write as _;
+    use tilolang_runtime::Value;
+
+    let _motion = ui::motion::testing::settled();
+    let content = tilolang_process::hosted::memory_content();
+    Session::keeping_files_in(&content);
+    let app = "so.tilo.contacts";
+    let mut session = Session::in_window(app, "ada", (1080, 740));
+    let address = format!("tl:{app}:{}", root_id(&session, app));
+    let mut cards = String::new();
+    for n in 0..320 {
+        let name = if n % 2 == 0 { "Åsa" } else { "bernard" };
+        write!(
+            cards,
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:{name} {n:04}\r\nEMAIL;TYPE=work:person{n}@example.org\r\nEND:VCARD\r\n"
+        ).unwrap();
+    }
+    let hash = content.put(cards.as_bytes()).unwrap();
+    let args = serde_json::json!({"file": {"hash": hash, "name": "Many.vcf"}});
+    let actor = ui::tilo_actions::Acting::person("ada".to_owned());
+    let invoker = ui::tilo_actions::ActionInvoker::admitted(&actor);
+    session.queue_invocation(
+        &actor.by,
+        address.clone(),
+        "import_vcard".to_owned(),
+        Some(format!("{}{args}", ui::tilo_actions::ARGUMENTS_JSON_PREFIX)),
+        Some(ui::tilo_actions::ActionContext::default().with_invoker(invoker)),
+    );
+    session.host.turn();
+    session.window.frame();
+    let host = session.instance_host();
+    let root = session
+        .instance()
+        .instance()
+        .view(tilo_render_protocol::patch::Level::Root)
+        .unwrap();
+    let mut previous = 0;
+    for _ in 0..4 {
+        let before = root.borrow().stats().root_runs;
+        session.host.turn();
+        session.window.frame();
+        let view = root.borrow();
+        let tree = view.tree();
+        let Some(Value::Int(count)) = tree
+            .first_of_kind("ui.NavShell")
+            .and_then(|n| n.props.get("overview_count"))
+        else {
+            panic!("the book shows its count")
+        };
+        assert!(*count > previous);
+        previous = *count;
+        let progress = tree
+            .first_of_kind("ui.ProgressBar")
+            .and_then(|n| n.props.get("label"));
+        assert_eq!(progress, Some(&Value::text(format!("{count} cards"))));
+        assert_eq!(
+            view.stats().root_runs - before,
+            1,
+            "each batch reaches the window once"
+        );
+    }
+
+    // The queued stop follows the batch already running. No later batch starts.
+    assert!(host.runtime().step_jobs_waiting());
+    session
+        .invoke(None, None, &address, "stop_import", &serde_json::Map::new())
+        .unwrap();
+    assert!(!host.runtime().step_jobs_waiting());
+    let view = root.borrow();
+    assert!(view.tree().first_of_kind("ui.ProgressBar").is_none());
+    let count = view
+        .tree()
+        .first_of_kind("ui.NavShell")
+        .unwrap()
+        .props
+        .get("overview_count");
+    assert!(matches!(count, Some(Value::Int(n)) if *n >= previous && *n < 320));
+}

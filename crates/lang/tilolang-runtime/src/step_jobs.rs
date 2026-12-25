@@ -49,6 +49,11 @@ impl Runtime {
             "state": "queued",
             "detail": detail,
         });
+        // Every batch tells this runtime's views directly, including the final one.
+        self.core
+            .jobs_followed
+            .borrow_mut()
+            .insert(path.to_owned(), crate::core::JobSource::Step);
         self.core.step_jobs.borrow_mut().push(StepJob {
             path: path.to_owned(),
             step,
@@ -176,7 +181,7 @@ impl Runtime {
     /// and for the device that keeps it.
     fn tell_step_job(&self, path: &str, record: &Json) {
         tilolang_engine::hear(path, record.clone());
-        self.set_job(path, record);
+        self.show_job(path, record);
         if let Some(host) = self.core.engine_work.borrow().as_ref() {
             host.moved(path, record);
         }

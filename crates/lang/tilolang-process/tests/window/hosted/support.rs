@@ -2797,6 +2797,20 @@ impl Session {
         arguments: Option<String>,
         context: Option<ui::tilo_actions::ActionContext>,
     ) -> (u64, Option<ui::tilo_actions::InvocationUpdate>) {
+        let id = self.queue_invocation(actor, resource, action, arguments, context);
+        self.settle();
+        (id, self.answer_to(id))
+    }
+
+    /// Deliver without settling so a test can observe each turn of a running job.
+    fn queue_invocation(
+        &mut self,
+        actor: &ui::tilo_actions::Actor,
+        resource: String,
+        action: String,
+        arguments: Option<String>,
+        context: Option<ui::tilo_actions::ActionContext>,
+    ) -> u64 {
         let id = self.invoked;
         self.invoked += 1;
         let invocation = ui::tilo_actions::InvocationId::new();
@@ -2815,8 +2829,7 @@ impl Session {
                 actor: actor.clone(),
                 context: context.map(Box::new),
             });
-        self.settle();
-        (id, self.answer_to(id))
+        id
     }
 
     /// What the API last said of the invocation delivered as `id`.

@@ -1781,6 +1781,17 @@ impl Runtime {
     /// `devices/<device>/jobs/<job>` reads): what a view's `engine.job(path)` shows, which runs
     /// again when it moves.
     pub fn set_job(&self, path: &str, record: &serde_json::Value) {
+        // The host can also follow a job for callbacks or a waiting action. Its last reading
+        // can predate the batch this window just ran, even the one that ended the job.
+        if !matches!(
+            self.core.jobs_followed.borrow().get(path),
+            Some(crate::core::JobSource::Step)
+        ) {
+            self.show_job(path, record);
+        }
+    }
+
+    pub(crate) fn show_job(&self, path: &str, record: &serde_json::Value) {
         self.core
             .jobs_read
             .borrow_mut()
@@ -1831,11 +1842,15 @@ impl Runtime {
     /// on, handing each move to [`Self::set_job`] until the job ends.
     pub fn take_wanted_jobs(&self) -> Vec<String> {
         let wanted = std::mem::take(&mut *self.core.jobs_wanted.borrow_mut());
-        self.core
-            .jobs_followed
-            .borrow_mut()
-            .extend(wanted.iter().cloned());
-        wanted.into_iter().collect()
+        let mut followed = self.core.jobs_followed.borrow_mut();
+        let mut paths = Vec::new();
+        for path in wanted {
+            if let std::collections::btree_map::Entry::Vacant(slot) = followed.entry(path.clone()) {
+                slot.insert(crate::core::JobSource::Host);
+                paths.push(path);
+            }
+        }
+        paths
     }
 
     /// What a job's `done:` or `progress:` runs, now that it moved: the action `handler` names

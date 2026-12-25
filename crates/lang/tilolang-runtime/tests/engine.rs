@@ -759,7 +759,12 @@ action refused(p: Page) {
                 ["10 of 40"],
                 "the window shows where it stands"
             );
+            let earlier = bench.device.3.borrow()[1].1.clone();
+            bench.rt.set_job(JOB, &earlier);
+            assert_eq!(shown(&bench), ["10 of 40"], "a late reading cannot rewind a batch");
+            assert!(bench.rt.take_wanted_jobs().is_empty());
             bench.pump();
+            bench.rt.set_job(JOB, &earlier);
             assert_eq!(shown(&bench), ["40 of 40"], "the window shows it done");
         }
 

@@ -332,7 +332,7 @@ impl Core {
     fn engine_job(&self, path: &str) -> Value {
         let key = job_key(path);
         if self.frames.borrow().view().is_some() {
-            if !self.jobs_followed.borrow().contains(path) {
+            if !self.jobs_followed.borrow().contains_key(path) {
                 self.jobs_wanted.borrow_mut().insert(path.to_owned());
             }
             let (generation, seen) = {
