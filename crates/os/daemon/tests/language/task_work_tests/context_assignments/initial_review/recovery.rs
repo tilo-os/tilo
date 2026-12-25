@@ -16,7 +16,7 @@ use tilo_actions::{
 use tilo_person_services::{
     model_answers::{
         Events, ModelProvider, ProviderCall, ProviderFuture, ProviderProtocol,
-        protocol::{Content, Role},
+        protocol::{Content, Role, ToolCall},
         scripted::Linking,
     },
     person_learned as learned,
@@ -165,9 +165,11 @@ async fn upload(
 }
 
 fn outline(script: &ScriptedProvider) {
-    for _ in 0..4 {
+    for _ in 0..3 {
         script.then(Reply::text("{}").costing(1));
     }
+    script.then(Reply::text(r#"{"people":[]}"#).costing(1));
+    script.then(Reply::text("{}").costing(1));
 }
 
 fn malformed() -> Reply {
@@ -183,8 +185,8 @@ async fn failed(
 ) {
     upload(host, mac, owner, script, parts, Some(malformed())).await;
     failed_review(host).await;
-    assert_eq!(script.asked().len(), 5);
-    assert_eq!(balance(host), (11, 0));
+    assert_eq!(script.asked().len(), 6);
+    assert_eq!(balance(host), (12, 0));
 }
 
 async fn offer(host: &Host, mac: &Mac, owner: &Member) -> Value {
@@ -194,8 +196,18 @@ async fn offer(host: &Host, mac: &Mac, owner: &Member) -> Value {
 
 fn approval(o: &Value) -> Value {
     assert_eq!(o["state"], "fullOffered", "{o}");
-    assert_eq!(o["approval"], "retryFailedProfileOnce");
-    assert_eq!(o["maxCalls"], 6);
+    assert_eq!(o["approval"], "retryFailedSavedContextOnce");
+    assert_eq!(o["maxCalls"], 7);
+    if o["enabledSources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|source| source == "notes")
+    {
+        assert_eq!(o["notesScope"], "mixedSavedExcerpts");
+    } else {
+        assert!(o.get("notesScope").is_none());
+    }
     assert_eq!(o["dayLimitMicros"], 50_000_000);
     json!({"version":3,"approval":o["approval"],"offerId":o["offerId"],"expiresAtMs":o["expiresAtMs"]})
 }
@@ -283,10 +295,29 @@ async fn refusals(
     script: &ScriptedProvider,
     decision: Value,
 ) -> learned::FactView {
-    let mut old = decision.clone();
-    old["approval"] = json!("learnFromCurrentSavedVersionOnce");
+    for legacy in [
+        Some(json!("learnFromCurrentSavedVersionOnce")),
+        Some(json!("retryFailedProfileOnce")),
+        Some(Value::Null),
+        None,
+    ] {
+        let mut invalid = decision.clone();
+        if let Some(value) = legacy {
+            invalid["approval"] = value;
+        } else {
+            invalid.as_object_mut().unwrap().remove("approval");
+        }
+        assert!(matches!(
+            mac.send(host.workspace(), owner, context::ANALYZE_ONCE, invalid)
+                .await,
+            Err(ActionCallError::InvalidRequest { .. })
+        ));
+    }
+    let mut historical = decision.clone();
+    historical["approval"] = json!("learnFromSavedContextOnce");
     assert_eq!(
-        mac.ask(host, owner, context::ANALYZE_ONCE, old).await,
+        mac.ask(host, owner, context::ANALYZE_ONCE, historical)
+            .await,
         json!({"state":"notStarted","reason":"changed"})
     );
     let other = Mac::pair(host).await;
@@ -306,8 +337,8 @@ async fn refusals(
     );
     limit(host, owner, 50_000_000).await;
     assert!(facts(owner).await.facts.is_empty());
-    assert_eq!(script.asked().len(), 5);
-    assert_eq!(balance(host), (11, 0));
+    assert_eq!(script.asked().len(), 6);
+    assert_eq!(balance(host), (12, 0));
     let stale = approval(&offer(host, mac, owner).await);
     call(
         owner,
@@ -364,13 +395,13 @@ fn fresh_small_profile() {
             balance(&host)
         );
         assert_eq!(offer(&host, &mac, &owner).await, result);
-        assert_eq!(script.asked().len(), 11);
+        assert_eq!(script.asked().len(), 13);
         assert!(
-            script.asked()[5..]
+            script.asked()[6..]
                 .iter()
                 .all(|q| q.protected && q.request.tools.is_empty())
         );
-        assert_eq!(balance(&host), (17, 0));
+        assert_eq!(balance(&host), (19, 0));
         call(
             &owner,
             person_day::target(person_day::FINISH_INTRO),
@@ -418,6 +449,51 @@ fn fresh_small_profile() {
 }
 
 #[test]
+fn a_completed_plan_with_a_malformed_optional_critique_cannot_be_retried() {
+    host::run(|host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        limit(&host, &owner, 50_000_000).await;
+        outline(&script);
+        let draft = json!({"lifeSummary":"Studio details","facts":[
+            {"text":FIRST,"source":"[src:note-001]"}]});
+        script.then(Reply::text(&draft.to_string()).costing(1));
+        script.then(malformed());
+        mac.ask(&host, &owner, context::SYNC, scan(false).remove(0))
+            .await;
+        super::reviewed(&host).await;
+        assert_eq!(offer(&host, &mac, &owner).await["state"], "held");
+        close(owner).await;
+        restart(&host, &script).await;
+        let owner = mac.connect(&host).await;
+        let status = mac.ask(&host, &owner, context::STATUS, json!({})).await;
+        assert_eq!(status["briefingReady"], true);
+        assert!(status.get("retryId").is_none());
+        assert_eq!(offer(&host, &mac, &owner).await["state"], "held");
+        assert_eq!(script.asked().len(), 7);
+        close(owner).await;
+    });
+}
+
+#[test]
+fn retry_without_notes_discloses_only_the_saved_selection() {
+    host::run(|host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        limit(&host, &owner, 50_000_000).await;
+        let batch = json!({"deviceId":"studio-mac","deviceName":"Studio","osVersion":"15.4",
+            "platform":"macos","enabledSources":["apps"],"clearDisabled":true,
+            "sections":{"apps":{"apps":[{"name":"Glaze Lab","bundleId":"test.glaze","category":"Design",
+                "minutes30d":42,"installed":true}],"activeHoursHistogram":[],"categories":["Design"]}},
+            "contentHash":"5fa597365ed82c25c4880aa4e33e9655c0e8fdc3b7143362732e884a1504945b"});
+        failed(&host, &mac, &owner, &script, vec![batch]).await;
+        let offered = offer(&host, &mac, &owner).await;
+        assert_eq!(offered["enabledSources"], json!(["apps"]));
+        approval(&offered);
+        no_dispatch(&host, &script).await;
+        close(owner).await;
+    });
+}
+
+#[test]
 fn fresh_split_profile_spent_even_when_the_approved_review_fails() {
     host::run(|host| async move {
         let (mac, owner, script) = setup(&host).await;
@@ -444,7 +520,7 @@ fn fresh_split_profile_spent_even_when_the_approved_review_fails() {
             "alreadyAttempted"
         );
         assert!(facts(&owner).await.facts.is_empty());
-        assert_eq!(script.asked().len(), 10);
+        assert_eq!(script.asked().len(), 12);
         close(owner).await;
     });
 }
@@ -470,13 +546,13 @@ fn unanswered_plan_is_held_during_the_call_and_after_a_crash() {
             )
             .await;
             tilo_test_env::within("the outstanding plan", async {
-                while script.asked().len() < 5 {
+                while script.asked().len() < 6 {
                     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                 }
             })
             .await;
             assert_eq!(offer(&host, &mac, &owner).await["state"], "held");
-            assert_eq!(script.asked().len(), 5);
+            assert_eq!(script.asked().len(), 6);
             close(owner).await;
             std::process::exit(73);
         });
@@ -507,6 +583,36 @@ fn unanswered_plan_is_held_during_the_call_and_after_a_crash() {
 }
 
 #[test]
+fn malformed_text_is_not_terminal_on_a_tool_stop() {
+    host::run(|host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        limit(&host, &owner, 50_000_000).await;
+        let reply = Reply::saying(vec![
+            Content::Text { text: "[".into() },
+            Content::ToolCall(ToolCall {
+                id: "unfinished".into(),
+                name: "unavailable".into(),
+                input: json!({}),
+                extra_content: None,
+            }),
+        ])
+        .costing(7);
+        upload(&host, &mac, &owner, &script, scan(false), Some(reply)).await;
+        failed_review(&host).await;
+        let hash = failed_version(&host, &mac, &owner).await;
+        assert_eq!(offer(&host, &mac, &owner).await["state"], "held");
+        close(owner).await;
+        restart(&host, &script).await;
+        let owner = mac.connect(&host).await;
+        assert_eq!(failed_version(&host, &mac, &owner).await, hash);
+        assert_eq!(offer(&host, &mac, &owner).await["state"], "held");
+        no_dispatch(&host, &script).await;
+        assert_eq!(balance(&host), (12, 0));
+        close(owner).await;
+    });
+}
+
+#[test]
 fn an_unverified_first_upload_cannot_be_repaired_by_a_later_receipt() {
     host::run(|host| async move {
         let (mac, owner, script) = setup(&host).await;
@@ -521,7 +627,7 @@ fn an_unverified_first_upload_cannot_be_repaired_by_a_later_receipt() {
         mac.ask(&host, &owner, context::SYNC, scan(false).remove(0))
             .await;
         assert_eq!(offer(&host, &mac, &owner).await["state"], "held");
-        assert_eq!(script.asked().len(), 5);
+        assert_eq!(script.asked().len(), 6);
         close(owner).await;
     });
 }
@@ -552,7 +658,7 @@ fn pausing_and_resuming_the_primary_retires_the_failure() {
                 "learned"
             );
         }
-        assert_eq!(script.asked().len(), 5);
+        assert_eq!(script.asked().len(), 6);
         close(owner).await;
     });
 }
@@ -581,7 +687,7 @@ fn a_staged_replacement_and_withdrawal_block_the_old_decision() {
             mac.ask(&host, &owner, context::ANALYZE_ONCE, request).await["state"],
             "learned"
         );
-        assert_eq!(script.asked().len(), 5);
+        assert_eq!(script.asked().len(), 6);
         close(owner).await;
     });
 }
@@ -614,7 +720,7 @@ fn a_signed_choice_cannot_move_to_another_private_or_shared_workspace() {
                 Err(ActionCallError::UnknownAction)
             ));
         }
-        assert_eq!(script.asked().len(), 5);
+        assert_eq!(script.asked().len(), 6);
         close(moved).await;
         close(owner).await;
     });
@@ -655,7 +761,7 @@ async fn no_dispatch(host: &Host, script: &ScriptedProvider) {
             .await
             .is_none()
     );
-    assert_eq!(script.asked().len(), 5);
+    assert_eq!(script.asked().len(), 6);
 }
 
 fn retagged(terminal: bool) {
@@ -676,6 +782,13 @@ fn retagged(terminal: bool) {
         failed_review(&host).await;
         let original = failed_version(&host, &mac, &owner).await;
         no_dispatch(&host, &script).await;
+        let first = offer(&host, &mac, &owner).await;
+        let prior = if terminal {
+            Some(approval(&first))
+        } else {
+            assert_eq!(first["state"], "held");
+            None
+        };
         let spent = balance(&host);
         for part in notes_and_reminders("marked", true, false) {
             mac.ask(&host, &owner, context::SYNC, part).await;
@@ -683,6 +796,10 @@ fn retagged(terminal: bool) {
         no_dispatch(&host, &script).await;
         let marked = failed_version(&host, &mac, &owner).await;
         assert_ne!(original, marked);
+        if let Some(request) = prior {
+            let refused = mac.ask(&host, &owner, context::ANALYZE_ONCE, request).await;
+            assert_eq!(refused["state"], "notStarted", "{refused}");
+        }
         assert_eq!(offer(&host, &mac, &owner).await["state"], "held");
         close(owner).await;
         restart(&host, &script).await;
@@ -705,7 +822,7 @@ fn retagged(terminal: bool) {
         )
         .await;
         failed_review(&host).await;
-        assert_eq!(script.asked().len(), 10);
+        assert_eq!(script.asked().len(), 12);
         approval(&offer(&host, &mac, &owner).await);
         close(owner).await;
     });
