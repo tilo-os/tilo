@@ -300,9 +300,24 @@ testing is possible. The release catalogue refuses these builds before signing.
    Rekor key. A missing signature or a failed fetch
    stops assembly. Both the raw image and USB-free bundle come from the same
    disk with that transport and a sealed copy of its expected identity.
-3. Run `t test medium/cycle-aarch64 medium/cycle-x86_64 medium/imager-aarch64 medium/imager-x86_64`.
-   Check encrypted
-   erase, prepared partitions and guided installation beside another OS.
+3. To rehearse a candidate before tagging, run these checks together in Bash.
+   They share the installer disk and the independent Chromium build for each
+   architecture. Unchanged Chromium inputs can reuse a finished build.
+
+   ```bash
+   t test medium/cycle-{aarch64,x86_64} medium/internal-cycle-{aarch64,x86_64} \
+     release-catalog/imager release/internal-rehearsal-{aarch64,x86_64}
+   ```
+
+   The internal cycles export just the USB-free bundle from each verified
+   disk through `medium/internal-bundle`. To exercise compression and check
+   the download too, add `medium/imager-{aarch64,x86_64}`. The catalogue
+   and release rehearsals use the candidate version from the Imager manifest.
+   These checks publish nothing. For a single screen, start with
+   `t test --input screens=destination imager-journey-screenshots` to see
+   the live installer's disk and review pages without building an OS image.
+
+   Check encrypted erase, prepared partitions and guided installation beside another OS.
    In the erase cycle, interrupt setup at identity backup. Unlock the disk,
    sign in and check that the backup choice resumes. Choose **Later** and,
    if offered extra media formats, **Not now**. On the welcome screen,

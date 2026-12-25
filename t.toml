@@ -7682,6 +7682,34 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# The staged guest needs just the internal bundle. Export it from the verified
+# release disk without compressing or transporting a separate USB download.
+# release/internal-cycle still consumes the full release/medium package.
+[[check]]
+name = "medium/internal-bundle-{arch}"
+run = """
+set -eu
+disk=/target/imager-disk/{arch}
+(cd "$disk" && sha256sum -c disk.qcow2.sha256)
+work=$(mktemp -d /var/tmp/internal-bundle.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+modprobe loop 2>/dev/null || true
+bash os/dev/export-internal-bundle.sh "$disk/disk.qcow2" {arch} imager-v0.0.0 "$work/export"
+mkdir -p /target/imager-bundle
+cp -R --sparse=never --reflink=never "$work/export" /target/imager-bundle/{arch}
+"""
+needs = ["medium/disk-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+requires = ["arch={arch}", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/imager-bundle/{arch}/**"]
+timeout_secs = 10800
+heavy = true
+default = false
+on = ["dispatch"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 # Both USB-free checks reuse the prepared Fedora guest. Rehearse the
 # distribution bundle as packaged, without the development proof port.
 # Keep VM disks in nested jobs' disk-backed /tmp. The /var overlay uses RAM.
@@ -7699,7 +7727,7 @@ default = false
 arch = ["x86_64", "aarch64"]
 source = [
     { source = "dev", builder = "internal-cycle-imager", producer = "internal-cycle-bundle", bundle = "internal-cycle/bundle-" },
-    { source = "medium", builder = "medium/internal-imager", producer = "medium/imager", bundle = "imager-medium/" },
+    { source = "medium", builder = "medium/internal-imager", producer = "medium/internal-bundle", bundle = "imager-bundle/" },
 ]
 
 [[check]]
@@ -7726,7 +7754,7 @@ arch = [
 
 source = [
     { source = "dev", mode = "development", cycle = "internal-install-cycle", builder = "internal-cycle-imager", producer = "internal-cycle-bundle", bundle = "internal-cycle/bundle-" },
-    { source = "medium", mode = "rehearsal", cycle = "medium/internal-cycle", builder = "medium/internal-imager", producer = "medium/imager", bundle = "imager-medium/" },
+    { source = "medium", mode = "rehearsal", cycle = "medium/internal-cycle", builder = "medium/internal-imager", producer = "medium/internal-bundle", bundle = "imager-bundle/" },
 ]
 
 # Exercise the release bundle before enabling the guided install in the Linux
