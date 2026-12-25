@@ -9,7 +9,9 @@
   `aeb292fb23856c335ee3423745ed98ae0e683760` (the same release plus the change
   below), so a build needs no git host.
 
-Local change, in `Cargo.toml` only: reqwest 0.13 instead of 0.12 and
+Local manifest changes include rquickjs 0.15 instead of 0.9 for the corrected
+bundled QuickJS engine. The player script code is unchanged.
+The manifest also uses reqwest 0.13 instead of 0.12 and
 fancy-regex 0.16 instead of 0.14, so the lock holds one reqwest (and no second
 QUIC stack) and one fancy-regex. The source compiles unchanged against both.
 reqwest 0.13 renamed its TLS features, so the TLS features map to the new

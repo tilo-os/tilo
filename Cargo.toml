@@ -828,7 +828,7 @@ gstreamer = "0.24"
 gstreamer-app = "0.24"
 gstreamer-video = "0.24"
 rustypipe = { version = "0.11", default-features = false }
-rquickjs = "0.9"
+rquickjs = "0.15"
 # The spreadsheet formula engine: Excel-compatible functions, dynamic arrays
 # and cycle detection, evaluated over a workbook kept in step with the sheets.
 ironcalc_base = "0.9.1"
@@ -1804,7 +1804,7 @@ workspace-hack = { path = "crates/workspace-hack" }
 # accesskit, accesskit_consumer and accesskit_atspi_common stay the crates.io
 # releases. rustypipe 0.11.4 used reqwest 0.12, which kept reqwest 0.12, its
 # QUIC stack (quinn) and fancy-regex 0.14 in the lock; the vendored release is
-# ported to reqwest 0.13 and fancy-regex 0.16. Each change is a manifest edit,
+# ported to reqwest 0.13, fancy-regex 0.16 and rquickjs 0.15. These manifest edits are
 # described in the crate's PROVENANCE.md and vendor/PATCHES.md. Drop an entry
 # once upstream releases its change.
 accesskit_unix = { path = "vendor/accesskit_unix" }

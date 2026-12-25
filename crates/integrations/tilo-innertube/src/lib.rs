@@ -196,6 +196,29 @@ pub fn whole_file_stream(streams: &[VideoStream], max_height: Option<u32>) -> Op
 mod tests {
     use super::*;
 
+    #[test]
+    fn player_script_preserves_unicode_and_reports_exceptions() {
+        let runtime = rquickjs::Runtime::new().expect("QuickJS runtime");
+        let context = rquickjs::Context::full(&runtime).expect("JavaScript context");
+        context.with(|ctx| {
+            let transform: rquickjs::Function = ctx
+                .eval(
+                    "(s) => {
+                        if (!s) throw new Error('empty input');
+                        return Array.from(s).reverse().join('');
+                    }",
+                )
+                .expect("compile a player function");
+            let result: String = transform.call(("a🎵bc",)).expect("transform text");
+            assert_eq!(result, "cb🎵a");
+            assert!(matches!(
+                transform.call::<_, String>(("",)),
+                Err(rquickjs::Error::Exception)
+            ));
+            assert!(ctx.catch().is_error());
+        });
+    }
+
     fn stream(itag: u32, height: u32, bitrate: u32) -> VideoStream {
         serde_json::from_value(serde_json::json!({
             "url": format!("https://media.example/{itag}"), "itag": itag,

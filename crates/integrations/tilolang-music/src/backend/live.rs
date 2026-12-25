@@ -553,23 +553,7 @@ mod bounded_transport_tests {
     use super::*;
 
     #[test]
-    fn live_transport_is_bounded_utf8_safe_and_signature_capable() {
-        #[cfg(all(windows, target_arch = "aarch64"))]
-        {
-            let runtime = rquickjs::Runtime::new().expect("native QuickJS runtime");
-            let context = rquickjs::Context::full(&runtime).expect("JavaScript context");
-            context.with(|ctx| {
-                let result: String = ctx
-                    .eval("Array.from('a🎵bc').reverse().join('')")
-                    .expect("evaluate signature-style string transform");
-                assert_eq!(result, "cb🎵a");
-                assert!(
-                    ctx.eval::<String, _>("throw new Error('invalid signature')")
-                        .is_err()
-                );
-            });
-        }
-
+    fn live_transport_is_bounded_and_utf8_safe() {
         {
             let result = block_with_deadline(
                 tilo_rt::app(),

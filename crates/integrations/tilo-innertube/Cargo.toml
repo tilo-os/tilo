@@ -27,7 +27,12 @@ time = { version = "0.3.47", features = ["formatting"] }
 # The workspace-hack's native feature set does not build for wasm32.
 workspace-hack = { version = "0.1" }
 
+# QuickJS ships no Android bindings. Generate them against the NDK for either player client.
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs-sys = { version = "0.15", features = ["bindgen"] }
+
 [dev-dependencies]
+rquickjs.workspace = true
 serde_json.workspace = true
 
 [lints]
