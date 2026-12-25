@@ -10,7 +10,7 @@
 #
 #   os-release.sh seal TARGET IMAGE OUT      check IMAGE/oci and install it as a device does.
 #                                            The install seals the UKI with its composefs digest.
-#                                            OUT holds the sealed archive and signing request.
+#                                            OUT holds the sealed OCI layout and signing request.
 #                                            For a generic image it also holds disk.qcow2 for
 #                                            os-boot-proof.sh, required before signing.
 #   os-release.sh sign-boot SEALED OUT       the EFI and PCR signatures of SEALED/boot, into
@@ -131,7 +131,10 @@ cmd_seal() {
   if [[ -n $board ]]; then check_board "$out"; fi
   install_for_boot "$out"
   echo 'ok    the image installs onto a disk, which sealed its UKI'
-  save_archive localhost/tilo:release "$out"
+  # Transfer the installed image to apply without recompressing the root filesystem.
+  local started=$SECONDS
+  python3 -IB tools/ci/os/sealed_layout.py localhost/tilo:release "$image/oci" "$scratch/export" "$out/oci" > "$out/digest"
+  echo "TILO_SEAL_TIMING phase=export seconds=$((SECONDS - started))"
   bash os/dev/sign-target-prediction.sh prepare-install localhost/tilo:release "$out/boot"
 }
 
@@ -183,7 +186,10 @@ provenance() {
 cmd_apply() {
   local sealed=$1 signed=$2 out=$3 id
   guest_tools
-  load_archive "$sealed" localhost/tilo:release
+  id=$(load_for_disk "$sealed/oci")
+  [[ $(podman image inspect --format '{{.Digest}}' "$id") == "$(cat "$sealed/digest")" ]] \
+    || die 'the loaded image does not match the sealed manifest'
+  podman tag "$id" localhost/tilo:release
   # The seal checks an image of a package set no release tag has published; a release ships none.
   [[ $(podman image inspect --format '{{index .Labels "org.tilo.rpms.trust"}}' localhost/tilo:release) != unsigned ]] \
     || die 'a release installs from a published RPM snapshot, not the unsigned set of its run'

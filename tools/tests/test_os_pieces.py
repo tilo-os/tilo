@@ -29,6 +29,7 @@ def load(name: str, path: Path):
 
 pieces = load("os_pieces_under_test", REPO / "tools/ci/os/pieces.py")
 layers = load("oci_layers_under_test", REPO / "tools/ci/os/oci_layers.py")
+sealed_layout = load("sealed_layout_under_test", REPO / "tools/ci/os/sealed_layout.py")
 
 
 def tar(*entries: tuple) -> bytes:
@@ -169,6 +170,23 @@ class OciLayersTests(unittest.TestCase):
             self.assertEqual(layers.read_blob(str(root / "fragment"), base["digest"]), b"empty")
             composed = layers.compose(str(root / "image"), [str(root / "base"), str(root / "fragment")], "0")
             self.assertTrue(composed["digest"].startswith("sha256:"))
+
+    def test_seal_restores_the_installed_image_from_a_sparse_export(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, built, out = root / "base", root / "built", root / "sealed"
+            self.layout(base, [b"system"])
+            self.layout(built, [b"system", MINE, b"system"])
+            Path(layers.blob_path(built, layers.sha256_bytes(b"system"))).write_bytes(b"")
+            installed, _ = layers.image_of_layout(built)
+            sealed_layout.restore(base, built, out)
+            sealed, _ = layers.image_of_layout(out)
+            self.assertEqual(sealed["config"], installed["config"])
+            blobs = [layers.read_blob(out, layer["digest"]) for layer in sealed["layers"]]
+            self.assertEqual([blobs[0], gzip.decompress(blobs[1]), blobs[2]], [b"system", MINE, b"system"])
+            self.layout(root / "other", [b"unrelated"])
+            with self.assertRaises(SystemExit):
+                sealed_layout.restore(root / "other", built, root / "wrong")
 
     def test_a_view_links_and_a_composition_copies(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
