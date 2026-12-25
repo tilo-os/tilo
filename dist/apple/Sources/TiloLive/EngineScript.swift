@@ -598,7 +598,11 @@ public enum EngineScript {
               const value = answer?.output?.value;
               if (device !== sender || !sameSession(owner) || sender.analysisFullVersion !== 3 ||
                   answer?.invocation !== strict.invocation || answer.state !== 'succeeded' || answer.error != null ||
-                  !value || (learning && value.state === 'fullOffered' && (action !== 'analysis-offer' || value.version !== 3 ||
+                  !value ||
+                  // Older v3 peers can pass a learning decision through as status.
+                  // Reject its top-level keys before the extensible status decoder drops them.
+                  (briefing && ['state', 'reason', 'facts', 'offerId', 'approval'].some(key => Object.hasOwn(value, key))) ||
+                  (learning && value.state === 'fullOffered' && (action !== 'analysis-offer' || value.version !== 3 ||
                     value.maxCalls !== 6 || !Number.isSafeInteger(value.recordedAtMs) ||
                     !Number.isSafeInteger(value.expiresAtMs) || !Number.isSafeInteger(value.parts) ||
                     !Number.isSafeInteger(value.dayLimitMicros))) ||

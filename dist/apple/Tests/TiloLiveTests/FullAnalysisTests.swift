@@ -154,6 +154,31 @@ final class FullAnalysisTests: XCTestCase {
         XCTAssertEqual(calls, "status,analysis-offer,status,analyze-once,status,status,status")
     }
 
+    func testStrictBriefingRejectsDecisionsWithoutClosingOrdinaryStatusToExtensions() async throws {
+        let review = try await offer()
+        try await run("value = {state:'consumed'}")
+        _ = try await submit(review)
+        try await run("""
+            window.ready = {devices:[{deviceId:'studio',presentSources:['notes'],contentHash:'v4',distilledHash:'v4',
+              distillationPending:false,distilledFactsCount:5}],hasContext:true,lifeSummary:'Print exhibition',
+              distillationPending:false,briefingReady:true,introHeld:false,details:{state:'ready',facts:5}};
+            window.override = {output:{value:ready}}
+            """)
+        let current = try await engine.deviceContextStatus(person: owner, workspace: "studio")
+        XCTAssertTrue(current.briefingReady)
+        for decision in ["state:'notStarted',reason:'changed'", "state:'notStarted'", "state:null",
+                         "state:'learned',facts:5", "state:'held',reason:'paused'", "state:'consumed'",
+                         "reason:'changed'", "facts:5", "offerId:offer.offerId", "approval:null"] {
+            try await run("window.override = {output:{value:{...ready," + decision + "}}}")
+            await rejected { try await self.engine.deviceContextStatus(person: self.owner, workspace: "studio") }
+        }
+        try await run("window.override = {}; value = offer")
+        await rejected { try await self.read() }
+        try await run("device.invoke = async () => ({state:'succeeded',output:{value:{...ready,state:'ready'}}})")
+        let ordinary = try await engine.deviceContextStatus()
+        XCTAssertEqual(ordinary, current)
+    }
+
     func testStrictReceiptAndReplyVariants() async throws {
         for invalid in [
             "{...offer,version:2}", "{...offer,state:'currentOffered'}", "{...offer,parts:0}",

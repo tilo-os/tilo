@@ -323,7 +323,7 @@ final class MacOnboardingTests: XCTestCase {
     }
 
     func testLearningNeedsMatchingReadbackAndCurrentReviewOnRelaunch() async throws {
-        for failure in ["lost", "different", "uncertain", "changedAfter", "wrongCount"] {
+        for failure in ["lost", "different", "uncertain", "changedAfter", "wrongCount", "mixedStatus"] {
             snapshot.forget()
             UserDefaults.standard.removePersistentDomain(forName: suite)
             let visit = try open("{held:false,stopped:true,full:3,\(failure):true}")
@@ -384,7 +384,7 @@ final class MacOnboardingTests: XCTestCase {
     }
 
     func testFinishObservesCorrectionDuringIntroductionAndNeverUsesTheCachedBriefing() async throws {
-        for change in ["corrected", "wrongCount", "replaced", "correctDuringFinish"] {
+        for change in ["corrected", "wrongCount", "replaced", "correctDuringFinish", "mixedStatus"] {
             snapshot.forget()
             UserDefaults.standard.removePersistentDomain(forName: suite)
             let visit = try open("{held:false,stopped:true,full:3}")
@@ -449,7 +449,7 @@ final class MacOnboardingTests: XCTestCase {
 
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.set([String(repeating: "7d", count: 32) + ":press"], forKey: "TiloMacContextOnboardedWorkspaces")
-        for changed in ["held:true", "stopped:true,attempt:false", "stale:true"] {
+        for changed in ["held:true", "stopped:true,attempt:false", "stale:true", "mixedStatus:true"] {
             let restored = try open("({...\(saved),\(changed)})")
             defer { restored.close() }
             await restored.drive.until("verified review still required") {
@@ -508,7 +508,7 @@ final class MacOnboardingTests: XCTestCase {
     func testExplicitNoteTransferRequiresCurrentSignedHostSupport() async throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         for scenario in ["full:2", "full:3,oldHost:true", "full:3,expired:true", "full:3,refused:true",
-                         "full:3,moveAfterProbe:true", "full:3"] {
+                         "full:3,moveAfterProbe:true", "full:3,mixAfterProbe:true", "full:3"] {
             snapshot.forget()
             defaults.removePersistentDomain(forName: suite)
             let visit = try open("{held:false,\(scenario)}")
@@ -549,12 +549,12 @@ final class MacOnboardingTests: XCTestCase {
                 enabledSources: enabled, clearDisabled: true, sections: sections)
             do { _ = try await visit.engine.syncDeviceContext(payload); XCTFail("Unbound provenance") } catch {}
             try await visit.assertWrites(["create-agent", "set-assignments"])
-            try await visit.run("records.move = records.moveAfterProbe")
+            try await visit.run("records.move = records.moveAfterProbe; records.mixedStatus = records.mixAfterProbe")
             do {
                 _ = try await visit.engine.syncDeviceContext(payload, noteOriginSupport: support)
                 XCTAssertEqual(scenario, "full:3")
             } catch { XCTAssertNotEqual(scenario, "full:3") }
-            if scenario == "full:3,moveAfterProbe:true" {
+            if scenario == "full:3,moveAfterProbe:true" || scenario == "full:3,mixAfterProbe:true" {
                 try await visit.assertWrites(["create-agent", "set-assignments"])
                 continue
             }
@@ -740,6 +740,7 @@ final class MacOnboardingTests: XCTestCase {
             if (records.noStage) delete status.distillationStage;
             Object.assign(status.devices[0], {distillationPending:true,distilledHash:'v3'});
           }
+          if (records.mixedStatus && status.briefingReady) Object.assign(status, {state:'notStarted',reason:'changed'});
           if (args != null) return unknown();
           return done(status);
         }
