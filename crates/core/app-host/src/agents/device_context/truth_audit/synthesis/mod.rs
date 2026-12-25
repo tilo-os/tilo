@@ -2,10 +2,10 @@
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
-use super::super::{MAX_DISTILL_INPUT_BYTES, prompts::format_stage2_sort_block, sources};
+use super::super::{handoff::Input, sources};
 use super::DeterministicAudit;
 use tilo_actions::remote::person_device_context::{
-    AnalysisHold, DeviceContextSections, Stage2SortSummaryRecord, truncate_utf8,
+    AnalysisHold, DeviceContextSections, Stage2SortSummaryRecord,
 };
 use tilo_person_services::person_device_context::open_loops::scan_src_tokens;
 use tilo_person_services::person_knowledge::synthesis::ProfileKnowledge;
@@ -80,20 +80,22 @@ impl<'a> ProfileGraph<'a> {
         snapshot.graph.baseline()
     }
 
-    pub(in crate::agents::device_context) fn input(&self, evidence: &str) -> String {
-        let master = self.baseline(evidence);
-        truncate_utf8(
-            &format!("{evidence}{master}{}", format_stage2_sort_block(self.sort)),
-            MAX_DISTILL_INPUT_BYTES + 160 * 1024,
-        )
+    fn handoff(&self, evidence: &str, master: &str) -> Input {
+        let mut input = Input::from(format!("{evidence}{master}"));
+        input.append_sort(self.sort);
+        input
+    }
+
+    pub(in crate::agents::device_context) fn input(&self, evidence: &str) -> Input {
+        self.handoff(evidence, &self.baseline(evidence))
     }
 
     pub(in crate::agents::device_context) fn planning_input(
-        self,
+        mut self,
         evidence: &str,
         reply: Tier1GraphSynthesisOutput,
-    ) -> Result<String, AnalysisHold> {
-        let snapshot = self.snapshot.into_inner().ok_or(AnalysisHold::Incomplete)?;
+    ) -> Result<Input, AnalysisHold> {
+        let snapshot = self.snapshot.take().ok_or(AnalysisHold::Incomplete)?;
         if snapshot.hash != blake3::hash(evidence.as_bytes()) {
             return Err(AnalysisHold::Changed);
         }
@@ -152,11 +154,7 @@ impl<'a> ProfileGraph<'a> {
         {
             return Err(AnalysisHold::Incomplete);
         }
-        let input = format!("{evidence}{master}{}", format_stage2_sort_block(self.sort));
-        if input.len() > MAX_DISTILL_INPUT_BYTES + 96 * 1024 {
-            return Err(AnalysisHold::Incomplete);
-        }
-        Ok(input)
+        Ok(self.handoff(evidence, &master))
     }
 }
 

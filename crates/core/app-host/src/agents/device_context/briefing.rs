@@ -1,6 +1,6 @@
 //! A single explicitly approved reading of one already verified upload.
 //! No discovery of other devices, live sources, turns or follow-up work.
-use super::evidence;
+use super::{evidence, handoff};
 
 use std::time::Duration;
 use tilo_actions::remote::{
@@ -76,12 +76,12 @@ impl Prepared {
             ..Default::default()
         };
         let graph = ProfileGraph::new(&self.evidence, &sort, &self.audit);
-        let graph_bytes = graph.input(&self.base).len();
-        let plan_bytes = graph_bytes.saturating_add(
-            prompts::format_stage3_company_block(&CompanyBlueprintRecord::default()).len(),
-        );
-        let critique_bytes = plan_bytes
-            .saturating_add(prompts::format_stage4_ceo_block(&DistillOutput::default()).len());
+        let mut handoff = graph.input(&self.base);
+        let graph_bytes = handoff.len();
+        handoff.append_company(&CompanyBlueprintRecord::default());
+        let plan_bytes = handoff.len();
+        handoff.append_ceo(&DistillOutput::default());
+        let critique_bytes = handoff.len();
         let prompts: [(&str, usize); ANALYSIS_MAX_CALLS as usize] = [
             (
                 prompts::STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT,
@@ -102,7 +102,11 @@ impl Prepared {
         ];
         prompts
             .into_iter()
-            .map(|(prompt, size)| {
+            .zip(1..=ANALYSIS_MAX_CALLS)
+            .map(|((prompt, size), stage)| {
+                if size > handoff::stage_limit(stage) {
+                    return Err(AnalysisHold::Incomplete);
+                }
                 let (output, _, bytes) =
                     limits(model, size.saturating_add(prompt.len()), i64::MAX)?;
                 Ok((bytes, output))
@@ -152,6 +156,15 @@ fn check(scope: &AnalysisScope, current: &SnapshotOptions, limit: u64) -> Result
     Ok(())
 }
 
+fn saved_output(model: &ModelDescriptor) -> u32 {
+    model.output_tokens().min(16_384).min(
+        model
+            .request_limits
+            .as_ref()
+            .map_or(u32::MAX, |l| l.max_output_tokens),
+    )
+}
+
 // Include the exact protected system suffix and leave room for framing.
 // Use the answerer's text estimate, both before approval and at each stage.
 fn limits(
@@ -160,22 +173,12 @@ fn limits(
     remaining_ms: i64,
 ) -> Result<(u32, Duration, u64), AnalysisHold> {
     let limits = model.request_limits.as_ref();
-    let window = limits
-        .and_then(|l| l.runtime_context_tokens)
-        .or(model.context_window)
-        // Profiles with no advertised window use the ordinary conversation
-        // allowance. Undo its three-character expansion and keep the headroom.
-        .map_or_else(|| model.context_chars() / 3, |tokens| tokens as usize);
-    let output = model
-        .output_tokens()
-        .min(16_384)
-        .min(limits.map_or(u32::MAX, |l| l.max_output_tokens));
+    let output = saved_output(model);
     let bytes = u64::try_from(bytes)
         .ok()
         .and_then(|b| b.checked_add(SAVED.len() as u64)?.checked_add(2))
         .ok_or(AnalysisHold::Incomplete)?;
-    let tokens = estimated_text_tokens(bytes).saturating_add(512);
-    if output < 128 || tokens > window.saturating_sub(output as usize) as u64 {
+    if output < 128 || estimated_text_tokens(bytes) > handoff::input_tokens(model, output) as u64 {
         return Err(AnalysisHold::Incomplete);
     }
     let timeout = limits.and_then(|l| l.plan_timeout_ms).unwrap_or(60_000);
@@ -206,7 +209,7 @@ impl Review<'_> {
         &self,
         stage: u8,
         instructions: &str,
-        body: String,
+        body: handoff::Input,
     ) -> Result<String, AnalysisHold> {
         let input = self.input;
         let scope = &input.scope;
@@ -219,6 +222,15 @@ impl Review<'_> {
         )
         .await?;
         check(scope, &selected.options, selected.limit)?;
+        let system = format!("{instructions}\n\n{SAVED}");
+        let body = body.fit(
+            stage,
+            handoff::capacity(
+                &selected.descriptor,
+                saved_output(&selected.descriptor),
+                system.len(),
+            ),
+        )?;
         let (output, timeout, _) = limits(
             &selected.descriptor,
             body.len().saturating_add(instructions.len()),
@@ -229,7 +241,7 @@ impl Review<'_> {
                 self.workspaces,
                 input,
                 stage,
-                format!("{instructions}\n\n{SAVED}"),
+                system,
                 body,
                 (output, timeout),
             )

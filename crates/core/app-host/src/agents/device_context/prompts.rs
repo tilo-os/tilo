@@ -381,26 +381,16 @@ pub(super) fn build_stage2_shard_inputs(
     }
 }
 
-#[must_use]
-pub(super) fn format_stage2_sort_block(sort: &Stage2SortSummaryRecord) -> String {
-    let json = serde_json::to_string_pretty(sort).unwrap_or_else(|_| "{}".to_owned());
-    format!(
-        "\n\n=== STAGE 2 OUTPUT: AUDITED SORTED & LABELED UNIVERSE (NOTE: ITEMS TAGGED provenance=inferred HAVE NO VERIFIED RAW SOURCE AND MUST BE VERIFIED OR DROPPED) ===\n{json}\n"
-    )
-}
+impl super::handoff::Input {
+    pub(super) fn append_sort(&mut self, sort: &Stage2SortSummaryRecord) {
+        self.stage("\n\n=== STAGE 2 OUTPUT: AUDITED SORTED & LABELED UNIVERSE (NOTE: ITEMS TAGGED provenance=inferred HAVE NO VERIFIED RAW SOURCE AND MUST BE VERIFIED OR DROPPED) ===\n", sort);
+    }
 
-#[must_use]
-pub(super) fn format_stage3_company_block(company: &CompanyBlueprintRecord) -> String {
-    let json = serde_json::to_string_pretty(company).unwrap_or_else(|_| "{}".to_owned());
-    format!(
-        "\n\n=== STAGE 3 OUTPUT (AUDITED): COMPANY DIAGRAM, ALL EXTRACTED GOALS, ORG DIRECTORY, TYPED RELATIONS & PROPOSED TILO AGENTS (NOTE: items with provenance=\"inferred\" are unverified hypotheses — cite raw [src:...] directly!) ===\n{json}\n"
-    )
-}
+    pub(super) fn append_company(&mut self, company: &CompanyBlueprintRecord) {
+        self.stage("\n\n=== STAGE 3 OUTPUT (AUDITED): COMPANY DIAGRAM, ALL EXTRACTED GOALS, ORG DIRECTORY, TYPED RELATIONS & PROPOSED TILO AGENTS (NOTE: items with provenance=\"inferred\" are unverified hypotheses — cite raw [src:...] directly!) ===\n", company);
+    }
 
-#[must_use]
-pub(super) fn format_stage4_ceo_block(ceo: &DistillOutput) -> String {
-    let json = serde_json::to_string_pretty(ceo).unwrap_or_else(|_| "{}".to_owned());
-    format!(
-        "\n\n=== STAGE 4 OUTPUT (AUDITED): CEO / CHIEF OF STAFF OPERATIONAL PLAN (FOR CHAIRMAN TO DEBATE & RED-TEAM — verify any item with provenance=\"inferred\" directly against raw [src:...] evidence!) ===\n{json}\n"
-    )
+    pub(super) fn append_ceo(&mut self, ceo: &DistillOutput) {
+        self.stage("\n\n=== STAGE 4 OUTPUT (AUDITED): CEO / CHIEF OF STAFF OPERATIONAL PLAN (FOR CHAIRMAN TO DEBATE & RED-TEAM — verify any item with provenance=\"inferred\" directly against raw [src:...] evidence!) ===\n", ceo);
+    }
 }

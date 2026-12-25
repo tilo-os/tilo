@@ -5,6 +5,7 @@
 mod bench;
 pub(super) mod briefing;
 mod evidence;
+mod handoff;
 mod mcp_sweep;
 mod profile;
 mod prompts;
@@ -52,7 +53,6 @@ use self::prompts::{
     CRITICAL_REVIEW_SYSTEM_PROMPT, DISTILL_SYSTEM_PROMPT, STAGE2_SHARD_GOALS_COMMS_PROMPT,
     STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT, STAGE2_SHARD_PROJECTS_CODE_PROMPT,
     STAGE3_COMPANY_DIAGRAM_PROMPT, STAGE4_CEO_DIRECTIVE, build_stage2_shard_inputs,
-    format_stage3_company_block, format_stage4_ceo_block,
 };
 use super::discovery::primary_assistants;
 use super::turn_context::{AgentCaches, owns_workspace};
@@ -1386,6 +1386,7 @@ pub(super) struct DistillRunner<'a> {
 
 pub(super) enum Prompt<'a> {
     Json(&'a str),
+    Profile(&'a str, u8),
     Text(&'a str),
 }
 
@@ -1404,12 +1405,12 @@ impl DistillRunner<'_> {
         services.is_current_device_distillation(&self.keeper, self.pending)
     }
 
-    pub(super) async fn ask_and_charge(
+    async fn ask_and_charge(
         &self,
         preferred_model: Option<String>,
         primary_kind: Interaction,
         prompt: Prompt<'_>,
-        input: String,
+        input: impl Into<handoff::Input>,
         max_output_tokens: u32,
     ) -> Option<String> {
         if !self.is_current().await {
@@ -1418,10 +1419,12 @@ impl DistillRunner<'_> {
         let (spender, prior) = super::spending_day(self.workspace, self.assistant, self.day);
         let (workspaces, workspace_id, keeper) =
             (self.host.workspaces.clone(), self.workspace_id, self.keeper);
-        let (sys_owned, json_object) = match prompt {
-            Prompt::Json(text) => (text.to_owned(), true),
-            Prompt::Text(text) => (text.to_owned(), false),
+        let (sys_owned, json_object, profile_stage) = match prompt {
+            Prompt::Json(text) => (text.to_owned(), true, None),
+            Prompt::Profile(text, stage) => (text.to_owned(), true, Some(stage)),
+            Prompt::Text(text) => (text.to_owned(), false, None),
         };
+        let input = input.into();
         let dispatch = self.pending.dispatch.clone();
         let joined = tokio::task::spawn_blocking(move || {
             let services = PersonServices::of(&workspaces);
@@ -1449,14 +1452,14 @@ impl DistillRunner<'_> {
                         .spending_after(spender.clone(), prior),
                 ];
                 for theirs in candidates {
-                    match theirs.linked() {
-                        Ok(linked) => {
-                            let is_anthropic = format!("{:?}", linked.protocol) == "Anthropic";
-                            let model_cap = linked
-                                .model
-                                .max_output_tokens
-                                .unwrap_or(if is_anthropic { 64_000 } else { 128_000 });
-                            let effective_tokens = max_output_tokens.min(model_cap).max(1);
+                    match theirs.linked_for_upload() {
+                        Ok(route) => {
+                            let (input, effective_tokens) = input.ordinary(
+                                profile_stage,
+                                &route,
+                                max_output_tokens,
+                                sys_owned.len(),
+                            )?;
                             return Some(theirs.json_object(json_object).say_blocking(
                                 (&sys_owned, &input),
                                 effective_tokens,
@@ -3293,7 +3296,7 @@ mod tests {
                     None,
                     Interaction::Task,
                     Prompt::Json("Review"),
-                    "Workshop".into(),
+                    "Workshop".to_owned(),
                     3072,
                 )
                 .await;

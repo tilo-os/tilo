@@ -2,16 +2,16 @@
 //! permission to act on the result are separate from interpreting evidence.
 use super::{
     CRITICAL_REVIEW_SYSTEM_PROMPT, CompanyBlueprintRecord, DISTILL_OUTPUT_TOKENS,
-    DISTILL_SYSTEM_PROMPT, DistillOutput, DistillRunner, Interaction, MAX_DISTILL_INPUT_BYTES,
-    PersonServices, Prompt, STAGE2_SHARD_GOALS_COMMS_PROMPT, STAGE2_SHARD_OUTPUT_TOKENS,
+    DISTILL_SYSTEM_PROMPT, DistillOutput, DistillRunner, Interaction, PersonServices, Prompt,
+    STAGE2_SHARD_GOALS_COMMS_PROMPT, STAGE2_SHARD_OUTPUT_TOKENS,
     STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT, STAGE2_SHARD_PROJECTS_CODE_PROMPT,
     STAGE3_COMPANY_DIAGRAM_PROMPT, STAGE4_CEO_DIRECTIVE, Stage2GoalsShardOutput,
     Stage2PeopleShardOutput, Stage2ProjectsShardOutput, Stage2SortSummaryRecord, briefing,
-    evidence, format_stage3_company_block, format_stage4_ceo_block,
+    evidence,
+    handoff::Input,
     mcp_sweep::Sweep,
     parse_json_lenient,
     prompts::Stage2ShardInputs,
-    truncate_utf8,
     truth_audit::{
         DeterministicAudit,
         synthesis::{ProfileGraph, TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT, Tier1GraphSynthesisOutput},
@@ -69,7 +69,7 @@ impl Profile<'_> {
         &self,
         ordinal: u8,
         prompt: &str,
-        body: String,
+        body: Input,
     ) -> Result<Option<T>, AnalysisHold> {
         match self {
             Self::Ordinary {
@@ -84,7 +84,13 @@ impl Profile<'_> {
                     (larger_model, Interaction::Task, DISTILL_OUTPUT_TOKENS)
                 };
                 let answer = runner
-                    .ask_and_charge(model.clone(), kind, Prompt::Json(prompt), body, tokens)
+                    .ask_and_charge(
+                        model.clone(),
+                        kind,
+                        Prompt::Profile(prompt, ordinal),
+                        body,
+                        tokens,
+                    )
                     .await;
                 let parsed = answer.as_deref().and_then(parse_json_lenient);
                 // Only required stages stop the profile on malformed JSON.
@@ -121,17 +127,17 @@ impl Profile<'_> {
         let people = self.ask::<Stage2PeopleShardOutput>(
             1,
             STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT,
-            shards.people_input,
+            shards.people_input.into(),
         );
         let projects = self.ask::<Stage2ProjectsShardOutput>(
             2,
             STAGE2_SHARD_PROJECTS_CODE_PROMPT,
-            shards.projects_input,
+            shards.projects_input.into(),
         );
         let goals = self.ask::<Stage2GoalsShardOutput>(
             3,
             STAGE2_SHARD_GOALS_COMMS_PROMPT,
-            shards.goals_input,
+            shards.goals_input.into(),
         );
         // The signed allowance has ordered handoffs. A failure must stop
         // before any further request. Ordinary analysis keeps its parallelism.
@@ -154,7 +160,7 @@ impl Profile<'_> {
     pub(super) async fn run(
         &mut self,
         shards: Stage2ShardInputs,
-        mut evidence: String,
+        evidence: String,
         sections: &DeviceContextSections,
         audit: &mut DeterministicAudit,
         now: i64,
@@ -179,7 +185,7 @@ impl Profile<'_> {
             )
             .await?
             .ok_or(AnalysisHold::Incomplete)?;
-        evidence = graph.planning_input(&evidence, reply)?;
+        let mut evidence = graph.planning_input(&evidence, reply)?;
         self.progress("company", "Checking how your projects fit together…")
             .await?;
         let mut company = self
@@ -188,11 +194,10 @@ impl Profile<'_> {
         if let Some(co) = &mut company {
             audit.audit_stage3_company(co);
             co.updated_at_ms = now;
-            evidence.push_str(&format_stage3_company_block(co));
+            evidence.append_company(co);
         }
         self.progress("profile", "Looking for work I can do…")
             .await?;
-        evidence = truncate_utf8(&evidence, MAX_DISTILL_INPUT_BYTES + 160 * 1024);
         let mut draft = self
             .ask::<DistillOutput>(PLAN, &plan_prompt(instructions), evidence.clone())
             .await?
@@ -211,17 +216,17 @@ impl Profile<'_> {
             }
             evidence::ground_profile(fields, Some(runner.pending), None, &mut draft)?;
             let verified = sweep.verify(runner, fast_model.clone(), &draft).await;
-            evidence.push_str(&verified);
+            evidence.verified(&verified);
             audit.include_reads(sweep);
         }
         self.progress("review", "Checking the evidence…").await?;
-        evidence.push_str(&format_stage4_ceo_block(&draft));
+        evidence.append_ceo(&draft);
         let saved = matches!(self, Self::Saved(_));
         let review = self
             .ask::<DistillOutput>(
                 7,
                 &format!("{CRITICAL_REVIEW_SYSTEM_PROMPT}{instructions}"),
-                truncate_utf8(&evidence, MAX_DISTILL_INPUT_BYTES + 220 * 1024),
+                evidence,
             )
             .await?
             .filter(|r| {

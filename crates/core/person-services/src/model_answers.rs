@@ -1207,6 +1207,17 @@ impl ModelAnswerer {
         self.resolve().map(|resolved| resolved.linked())
     }
 
+    /// The selection and the same upload-specific ceiling applied at dispatch.
+    /// A profile needs both to budget its generated handoffs before sending.
+    ///
+    /// # Errors
+    /// As for [`Self::linked`].
+    pub fn linked_for_upload(&self) -> Result<(Linked, Option<u32>), ModelRefusal> {
+        let resolved = self.resolve()?;
+        let limit = resolved.upload_limit(self.scheduled.as_ref());
+        Ok((resolved.linked(), limit))
+    }
+
     /// Ask the person's model `request`, handing what streams to `events` as
     /// it arrives, until `deadline`. Dropping the answer on its way stops
     /// the call.
@@ -2393,6 +2404,20 @@ impl Resolved {
         dispatch: Option<&crate::person_device_context::ReviewDispatch>,
         request: &ModelRequest,
     ) -> Option<ModelRequest> {
+        let cap = self.upload_limit(dispatch)?;
+        if request.max_output_tokens <= cap {
+            return None;
+        }
+        Some(ModelRequest {
+            max_output_tokens: cap,
+            ..request.clone()
+        })
+    }
+
+    fn upload_limit(
+        &self,
+        dispatch: Option<&crate::person_device_context::ReviewDispatch>,
+    ) -> Option<u32> {
         if dispatch?.scheduled()
             || self.model.max_output_tokens.is_some()
             || self.model.request_limits.is_some()
@@ -2407,13 +2432,7 @@ impl Resolved {
             return None;
         }
         let cap = self.model.output_tokens();
-        if cap == 0 || request.max_output_tokens <= cap {
-            return None;
-        }
-        Some(ModelRequest {
-            max_output_tokens: cap,
-            ..request.clone()
-        })
+        (cap != 0).then_some(cap)
     }
 
     /// Whether the model takes everything `request` carries.

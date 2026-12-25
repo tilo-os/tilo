@@ -143,12 +143,14 @@ fn only_enabled_profile_evidence_reaches_the_audit_and_critique() {
     let audit = DeterministicAudit::analyze(&prepared.evidence);
     let mut draft = DistillOutput::default();
     audit.audit_distill_output(&mut draft);
+    let mut plan = handoff::Input::from(String::new());
+    plan.append_ceo(&draft);
     for input in [
-        &prepared.base,
+        prepared.base.as_str(),
         &prepared.shards.projects_input,
         &prepared.shards.people_input,
         &prepared.shards.goals_input,
-        &prompts::format_stage4_ceo_block(&draft),
+        &plan,
     ] {
         assert!(!input.contains(OMIT));
     }
