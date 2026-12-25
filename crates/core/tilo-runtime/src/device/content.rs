@@ -195,6 +195,27 @@ impl ContentShelf for ProfileShelf {
     }
 }
 
+/// A window may have been handed the filesystem daemon's document media while the
+/// workspace keeps its puts on the profile. Read with the same app capability the
+/// launcher gave that window, scoped to the app and workspace the broker attested.
+#[cfg(target_os = "linux")]
+pub(super) fn puts_from_apps(
+    shelf: Arc<dyn ContentShelf>,
+    socket: std::path::PathBuf,
+) -> Arc<dyn tilo_broker_core::services::ContentStoreServices> {
+    tilo_workspace_service::content::shelf_puts_from(shelf, move |scope, hash| {
+        let stream = crate::host::connect_blobs(&socket, &scope.app, &scope.workspace)
+            .ok_or("the app's document media service is unavailable")?;
+        let outcome = BlobClient::from_app_stream(stream)
+            .and_then(|client| client.read_all(hash))
+            .map_err(|error| error.to_string())?;
+        match outcome {
+            ReadOutcome::Ready { bytes, .. } => Ok(Some(bytes)),
+            ReadOutcome::Pending | ReadOutcome::Unavailable => Ok(None),
+        }
+    })
+}
+
 /// The profile's record-content service: its content store, served on
 /// `blob_socket`, the stores of the files daemons in `files`, and the workspaces the workspace
 /// service holds.
@@ -219,4 +240,44 @@ pub(super) fn record_content_on(
     // when a holder or a link moves, and a piece asked for on a live link is
     // answered.
     served.content
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[allow(
+    clippy::unwrap_used,
+    reason = "a failed connection or transfer fails the test"
+)]
+fn a_window_can_answer_a_file_from_separate_document_media() {
+    use crate::profile::MediaHost;
+    use tilo_broker_core::services::CONTENT_PUT_SCOPE;
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let profile = dir.join("profile.sock");
+    let media = dir.join("media.sock");
+    let _profile = MediaHost::start(&dir.join("profile"), &profile).unwrap();
+    let _media = MediaHost::start(&dir.join("media"), &media).unwrap();
+    let shelf = Arc::new(ProfileShelf::new(&profile, Arc::new(Daemons::default())));
+    let put = ContentScope {
+        workspace: "studio".into(),
+        app: CONTENT_PUT_SCOPE.into(),
+    };
+    let app = "so.tilo.notes";
+    let stream = crate::host::connect_blobs(&media, app, &put.workspace).unwrap();
+    let window = BlobClient::from_app_stream(stream).unwrap();
+    let bytes = b"# Trip\n\nPack lunch";
+    let hash = window.put(bytes, "text/markdown").unwrap().hash;
+    let store = puts_from_apps(shelf.clone(), media);
+    assert!(!store.holds(&put.workspace, &hash));
+    assert!(!store.hand_over("elsewhere", app, &hash).unwrap());
+    assert!(store.hand_over(&put.workspace, app, &hash).unwrap());
+    assert_eq!(shelf.read(&put, &hash).unwrap(), bytes);
+
+    let offline = puts_from_apps(shelf, dir.join("offline.sock"));
+    assert!(offline.hand_over(&put.workspace, app, &hash).unwrap());
+    let fresh = window.put(b"Another file", "text/plain").unwrap().hash;
+    let error = offline.hand_over(&put.workspace, app, &fresh).unwrap_err();
+    assert_eq!(error, "the app's document media service is unavailable");
+    assert!(!offline.holds(&put.workspace, &fresh));
 }

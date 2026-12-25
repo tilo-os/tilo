@@ -5197,10 +5197,16 @@ fn record_services(
     );
     services.journal_root = Some(parts.root.join(INVOCATION_JOURNAL));
     // What a caller puts into a workspace here is kept on the shelf its records' content is.
-    services.content_store = parts
-        .workspaces
-        .content_shelf()
-        .map(tilo_workspace_service::content::shelf_puts);
+    services.content_store = parts.workspaces.content_shelf().map(|shelf| {
+        #[cfg(target_os = "linux")]
+        {
+            let socket = parts.sockets.content();
+            if socket != parts.sockets.blobs {
+                return super::content::puts_from_apps(shelf, socket);
+            }
+        }
+        tilo_workspace_service::content::shelf_puts(shelf)
+    });
     // A `files#open` given content puts the files into the workspace's own folder, where this
     // device holds its tree.
     services.files_open = parts.workspaces.content_shelf().map(|shelf| {

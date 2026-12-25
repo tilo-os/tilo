@@ -23,12 +23,30 @@ fn put_scope(workspace: &str) -> ContentScope {
 /// The content put API's store over `shelf`.
 #[must_use]
 pub fn shelf_puts(shelf: Arc<dyn ContentShelf>) -> Arc<dyn ContentStoreServices> {
-    Arc::new(ShelfPuts(shelf))
+    shelf_puts_from(Arc::clone(&shelf), move |scope, hash| {
+        Ok(shelf.read(scope, hash))
+    })
 }
 
-struct ShelfPuts(Arc<dyn ContentShelf>);
+/// As [`shelf_puts`], when apps keep their files on another service. Only the answering
+/// app's scope is read there. Puts and the workspace's copy always stay on `shelf`.
+#[must_use]
+pub fn shelf_puts_from(
+    shelf: Arc<dyn ContentShelf>,
+    read_app: impl Fn(&ContentScope, &str) -> Result<Option<Vec<u8>>, String> + Send + Sync + 'static,
+) -> Arc<dyn ContentStoreServices> {
+    Arc::new(ShelfPuts { shelf, read_app })
+}
 
-impl ContentStoreServices for ShelfPuts {
+struct ShelfPuts<F> {
+    shelf: Arc<dyn ContentShelf>,
+    read_app: F,
+}
+
+impl<F> ContentStoreServices for ShelfPuts<F>
+where
+    F: Fn(&ContentScope, &str) -> Result<Option<Vec<u8>>, String> + Send + Sync,
+{
     fn max_bytes(&self) -> u64 {
         MAX_CONTENT_BYTES
     }
@@ -39,14 +57,14 @@ impl ContentStoreServices for ShelfPuts {
             return Err("this workspace name keeps no content".into());
         }
         Ok(Box::new(Upload {
-            shelf: Arc::clone(&self.0),
+            shelf: Arc::clone(&self.shelf),
             scope,
             bytes: Vec::new(),
         }))
     }
 
     fn holds(&self, workspace: &str, hash: &str) -> bool {
-        self.0.has(&put_scope(workspace), hash)
+        self.shelf.has(&put_scope(workspace), hash)
     }
 
     /// Copied from the app's own scope, never another's: only what the app keeps reaches the
@@ -60,16 +78,16 @@ impl ContentStoreServices for ShelfPuts {
         if !put.names_a_store() || !own.names_a_store() {
             return Err(format!("{app} keeps no content in this workspace"));
         }
-        if self.0.has(&put, hash) {
+        if self.shelf.has(&put, hash) {
             return Ok(true);
         }
-        let Some(bytes) = self.0.read(&own, hash) else {
+        let Some(bytes) = (self.read_app)(&own, hash)? else {
             return Ok(false);
         };
         if bytes.len() as u64 > MAX_CONTENT_BYTES {
             return Err("content is larger than a record may reference".into());
         }
-        self.0.keep(&put, hash, &bytes)?;
+        self.shelf.keep(&put, hash, &bytes)?;
         Ok(true)
     }
 }
