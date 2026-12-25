@@ -206,6 +206,18 @@ impl DeviceContextStore {
                             && !d.distilled_hash.is_empty()
                             && d.content_hash == d.distilled_hash)
                             || old.attempt(d).is_some_and(|a| a.removed_source));
+                    // A mixed summary was invalidated even on an unchanged
+                    // independent device. Keep proof of that exact ordinary
+                    // input for graph attribution only. No dispatch or timer.
+                    if next.removed_source
+                        && same
+                        && !d.distillation_pending
+                        && !old.isolated(d)
+                        && old.attempt(d).is_some_and(|a| !a.legacy)
+                        && d.enabled_sources == device.enabled_sources
+                    {
+                        next.reviewed = Some((d.content_hash.clone(), d.present_sources.clone()));
+                    }
                     // Withdrawal alone never authorizes a new initial pass.
                     next.workspace = None;
                     next.legacy = true;
@@ -276,6 +288,22 @@ impl PersonServices {
         for device in state.devices.values().filter(|d| state.isolated(d)) {
             if device.present_sources.is_empty() {
                 return Some(Vec::new());
+            }
+            // Only a different device lost a source. The raw read and
+            // review gates stay closed, and retired sections stay blocked.
+            if !state.publication.isolated_seeds.is_empty()
+                && !state.single_review()
+                && !state.reviewed_version(device)
+                && state.attempt(device).is_some_and(|a| {
+                    a.removed_source
+                        && a.legacy
+                        && a.state == State::Paused
+                        && a.reviewed.as_ref().is_some_and(|(hash, sources)| {
+                            hash == &device.content_hash && sources == &device.present_sources
+                        })
+                })
+            {
+                continue;
             }
             blocked.extend(device.present_sources.iter().copied());
         }
