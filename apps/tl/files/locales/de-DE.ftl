@@ -163,6 +163,8 @@ d-rb1nrssu-filter-grid = Raster
 
 d-rb1nrssu-filter-cutting = Ausschneiden
 
+d-rb1nrssu-filter-opener_request = Anfrage zum Öffnen
+
 d-rbuvwnu3 = Dateien
     .doc = Die Dateien des Arbeitsbereichs: ein Fenster je Person, die Orte, die sie markiert hat, und was sie geöffnet hat.
     .noun = { $count ->
@@ -400,10 +402,18 @@ d-uswipaet = Wird geöffnet
 
 d-v4v6h4ut = Öffnende Apps
 
+d-g5o6ibkh = Anfrage zum Öffnen
+    .doc = Eine neue Anfrage zeigt die Auswahl in jeder Ansicht erneut an, auch für dieselbe Datei.
+
 d-4j3db57u = Öffnende Apps finden
     .doc = Findet die Apps, die den Eintrag unter `path` öffnen, damit die Person eine wählt.
 
 d-4j3db57u-path = Pfad
+
+d-t4vov2fy = Apps zum Öffnen anbieten
+    .doc = Sucht passende Apps und hält die Auswahl in der eigenen Sitzung fest.
+
+d-t4vov2fy-path = Pfad
 
 d-al4xcvb7 = Öffnen mit
     .doc = Öffnet den Eintrag, den die Person öffnen will, in `chosen`, einer der angebotenen Apps.
@@ -412,6 +422,9 @@ d-al4xcvb7-chosen = Gewählt
 
 d-msrzddf6 = Öffnende Apps schließen
     .doc = Nimmt die angebotenen Apps für den Eintrag wieder weg.
+
+d-m5qmxd5j = App-Auswahl schließen
+    .doc = Schließt die Auswahl in allen Ansichten dieser Sitzung.
 
 d-hdabwwa2 = Terminal öffnen
     .doc = Öffnet ein Terminal im Ordner unter `folder`.

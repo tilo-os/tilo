@@ -237,9 +237,32 @@
       "budget_ms": 60000
     },
     {
+      "id": "cancel-open-with",
+      "said": "Cancel Open with on the PDF without a permission sheet",
+      "requires": ["open"],
+      "ops": [
+        {
+          "files_row": {"path": "walk.pdf", "menu": true}
+        },
+        {
+          "press": {"menuitem": "Open with…"}
+        },
+        {
+          "must": {"see": ["Open “walk.pdf” with", "Cancel"], "within": 10}
+        },
+        {
+          "press": {"in_window": "Cancel"}
+        },
+        {
+          "must_not": {"see": ["Open “walk.pdf” with", "Cancel", "Close openers", "Allow once"], "within": 3}
+        }
+      ],
+      "budget_ms": 30000
+    },
+    {
       "id": "writer",
       "said": "Open the RTF in Writer and bring its first paragraph into view",
-      "requires": ["open"],
+      "requires": ["cancel-open-with"],
       "ops": [
         {
           "files_row": {"path": "walk.rtf", "opens": "so.tilo.word-processor"}

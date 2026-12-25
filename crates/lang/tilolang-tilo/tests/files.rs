@@ -3733,6 +3733,80 @@ fn files_view(app: &Files, name: &str) -> ViewInstance {
         .unwrap()
 }
 
+#[test]
+fn cancelling_open_with_only_dismisses_the_current_offer_in_this_view() {
+    use tilo_action_policy::Level;
+    use tilo_actions::shown::{ActionVerdict, Refusal};
+
+    let app = Files::new();
+    publish_root_files(&app.host, &["planning.ics"]);
+    app.call("arrive", vec![app.root_value()]);
+    let mut window = app.window();
+    let mut canvas = files_view(&app, "folder_contents");
+    let runtime = app.host.runtime();
+    let button = |view: &ViewInstance, label: &str| {
+        view.tree()
+            .of_kind("ui.Button")
+            .into_iter()
+            .find(|b| b.props.get("label") == Some(&Value::text(label)))
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .key
+            .clone()
+    };
+    app.call(
+        "find_openers",
+        vec![app.root_value(), Files::text("planning.ics")],
+    );
+    let Value::List(sessions) = runtime.read(&app.root, "sessions").unwrap() else {
+        panic!("missing sessions")
+    };
+    let session = crate::fixtures::target(&sessions[0]);
+    let before = runtime.versions(&session).unwrap().len();
+    for view in [&mut window, &mut canvas] {
+        view.poll_patches().unwrap();
+        assert!(has(view, "Open “planning.ics” with"), "{:?}", shown(view));
+        let result = view.fire(&button(view, "Cancel"), "press").unwrap();
+        assert!(matches!(result, InvokeOutcome::Done(_)), "{result:?}");
+        view.poll_patches().unwrap();
+        assert!(!has(view, "Open “planning.ics” with"));
+        assert!(!has(view, "Word Processor"));
+        assert!(!has(view, "Cancel"));
+        assert_eq!(runtime.versions(&session).unwrap().len(), before);
+        assert!(runtime.take_view_writes().is_empty());
+    }
+
+    // Asking again from the file's own menu reopens even the same file.
+    let menu = nodes_of(&mut window, "ui.MenuItem")
+        .into_iter()
+        .find(|item| item.props.get("label") == Some(&Value::text("Open with…")))
+        .unwrap();
+    window.fire(&menu.key, "choose").unwrap();
+    window.poll_patches().unwrap();
+    assert!(has(&mut window, "Open “planning.ics” with"));
+
+    // A new offer still needs the person's current permission to open the file.
+    publish_root_files(&app.host, &["planning.ics", "next.rtf"]);
+    app.call(
+        "find_openers",
+        vec![app.root_value(), Files::text("next.rtf")],
+    );
+    window.poll_patches().unwrap();
+    assert!(has(&mut window, "Open “next.rtf” with"));
+    let open = window
+        .event_action_now(&button(&window, "Word Processor"), "press")
+        .unwrap();
+    app.host.as_window(Rc::new(|node, _| {
+        Some(match node.id_at(Level::Action) {
+            Some("open_with") => ActionVerdict::Refused(Refusal::unnamed("Opening denied")),
+            _ => ActionVerdict::Allowed,
+        })
+    }));
+    let result = runtime.invoke_action(&me(), open).unwrap();
+    assert!(matches!(result, InvokeOutcome::Denied), "{result:?}");
+    window.poll_patches().unwrap();
+    assert!(has(&mut window, "Open “next.rtf” with"));
+}
+
 fn assert_unavailable_folder(list: &mut ViewInstance, detail: &str) {
     let failed = !detail.is_empty();
     let (title, action) = if failed {

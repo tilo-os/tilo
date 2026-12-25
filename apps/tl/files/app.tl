@@ -401,6 +401,8 @@ type Session (readers: author) {
     /// The path of the entry the person asked to open with, and the apps that open it.
     opening: Text = ""
     openers: List<host.DocumentApp>
+    /// Asking again, even for the same file, makes a new offer in each view.
+    opener_request: Int merge counter = 0
     /// The file a shortcut is offered for, and the shortcuts offered for it.
     running: Text = ""
     runners: Collection<Runner>
@@ -1713,10 +1715,16 @@ action open_entry(f: Files, path: Text) uses files, time {
 /// Finds the apps that open the entry at `path`, for the person to choose one.
 action find_openers(f: Files, path: Text) uses files {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    offer_openers(s, path)
+}
+
+/// Looks up the apps and records the offer on the reader's own session.
+action offer_openers(s: Session, path: Text) uses files {
     match tool.document_apps(path) {
         .ok(apps) => {
             s.openers = apps
             s.opening = path
+            s.opener_request += 1
         }
         .err(why) => {
             s.notice = "Couldn’t see which apps open “{name_of(path)}”: {why}"
@@ -1734,10 +1742,7 @@ action open_with(f: Files, chosen: Text) uses files {
         return
     }
     match tool.open_with(s.opening, chosen) {
-        .ok => {
-            s.opening = ""
-            s.openers = []
-        }
+        .ok => { clear_openers(s) }
         .err(why) => {
             s.notice = "Couldn’t open it: {why}"
         }
@@ -1746,7 +1751,11 @@ action open_with(f: Files, chosen: Text) uses files {
 
 /// Puts away the apps offered for the entry the person asked to open with.
 action close_openers(f: Files) {
-    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if let s = f.sessions.first() { clear_openers(s) }
+}
+
+/// Withdraws the offer from all views of this session.
+action clear_openers(s: Session) {
     s.opening = ""
     s.openers = []
 }
@@ -3349,6 +3358,7 @@ view folder_status(f: Files, s: Session, folder: Option<workspace.Folder>, compa
 view folder_contents(f: Files) {
     state naming: Text = ""
     state name: Text = ""
+    state dismissed_openers: Int = -1 kept
     if let s = f.sessions.first() {
         let entries = visible_entries(s)
         let tree = workspace_place(s.here)
@@ -3379,15 +3389,14 @@ view folder_contents(f: Files) {
                     or naming == "new"
                     or naming == "new-file"
                     or entries.any(e -> e.path == naming))
-            let opening = s.opening != ""
-                and (not workspace_place(s.opening) or entries.any(e -> e.path == s.opening))
+            let opening = showing_openers(s, entries, dismissed_openers)
             if not unavailable and (editing or opening) {
                 stack(gap: .related, padding: .section) {
                     if editing {
                         naming_row(f, s, naming, name)
                     }
                     if opening {
-                        openers_row(f, s)
+                        openers_row(f, s, set(dismissed_openers, s.opener_request))
                     }
                 }
             }
@@ -3553,11 +3562,13 @@ view files(f: Files) {
     // The name being asked for: a path renamed, or `new` for a folder being made; empty for none.
     state naming: Text = ""
     state name: Text = ""
+    state dismissed_openers: Int = -1 kept
     if let s = f.sessions.first() {
         let tree = workspace_place(s.here)
         let folder = if tree { workspace_folder(s.here) } else { .none }
         let unavailable = if let current = folder { current.error != "" } else { tree }
         let visible = visible_entries(s)
+        let opening = showing_openers(s, visible, dismissed_openers)
         let chosen = selected_rows(s, visible)
         let picked: Option<Entry> = if chosen.len() == 1 { chosen.first() } else { .none }
         // The previews of the pictures in the folder shown fill in while the window shows it.
@@ -3734,9 +3745,8 @@ view files(f: Files) {
                             or visible.any(e -> e.path == naming)) {
                         naming_row(f, s, naming, name)
                     }
-                    if s.opening != ""
-                        and (not workspace_place(s.opening) or visible.any(e -> e.path == s.opening)) {
-                        openers_row(f, s)
+                    if opening {
+                        openers_row(f, s, set(dismissed_openers, s.opener_request))
                     }
                     if s.running != ""
                         and (not workspace_place(s.running) or visible.any(e -> e.path == s.running)) {
@@ -3781,7 +3791,7 @@ view files(f: Files) {
                             and not s.columns {
                             let editing = typing
                                 or naming != ""
-                                or s.opening != ""
+                                or opening
                                 or s.running != ""
                                 or s.sharing != ""
                                 or not s.carrying.is_empty()
@@ -4333,8 +4343,14 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
     }
 }
 
+fn showing_openers(s: Session, entries: List<Entry>, dismissed: Int) -> Bool {
+    s.opening != ""
+        and s.opener_request != dismissed
+        and (not workspace_place(s.opening) or entries.any(e -> e.path == s.opening))
+}
+
 /// The apps that open the entry the person asked to open with, one press away each.
-view openers_row(f: Files, s: Session) {
+view openers_row(f: Files, s: Session, dismiss: Action) {
     row(gap: .tight, align: .center) {
         text("Open “{name_of(s.opening)}” with", role: .caption, secondary: true)
         for opener in s.openers {
@@ -4343,7 +4359,7 @@ view openers_row(f: Files, s: Session) {
             }
         }
         ui.Button("Cancel", role: .plain) {
-            on press: close_openers(f)
+            on press: dismiss
         }
     }
 }
