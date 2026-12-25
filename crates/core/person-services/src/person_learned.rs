@@ -531,6 +531,18 @@ impl crate::PersonServices {
             let before = state(resource)?;
             let mut ids = Vec::new();
             for (text, source, observation) in facts {
+                // A source label can outlive a correction. Don't add a
+                // parallel model claim for a citation the owner has edited,
+                // even if the model supplied no dated replacement key.
+                let cites = crate::person_device_context::open_loops::scan_src_tokens;
+                let refs = cites(source);
+                if before.facts.iter().any(|(_, f)| {
+                    f.is_about(&owner)
+                        && effective_fact_authority(f) == FactAuthority::Person
+                        && cites(&f.source).iter().any(|r| refs.contains(r))
+                }) {
+                    return Err("The owner has edited a fact from this source.".into());
+                }
                 let id = apply_observation(
                     resource,
                     &owner,
