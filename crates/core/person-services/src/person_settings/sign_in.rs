@@ -1660,10 +1660,19 @@ async fn keep_oauth_mail(
         OAuthIssuer::Google => {
             let store = grant.store.clone();
             let tokens = grant.tokens.clone();
-            tokio::task::spawn_blocking(move || store.gmail_identity(&tokens))
+            let approved = tokio::task::spawn_blocking(move || store.gmail_identity(&tokens))
                 .await
                 .map_err(|_| "the mailbox was not read to the end".to_owned())?
-                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())?;
+            // A browser with several signed-in accounts can ignore the login hint.
+            // Check consent before storing the grant, including on reconnect.
+            if !typed.is_empty() && !approved.eq_ignore_ascii_case(typed) {
+                return Err(
+                    "You chose a different Google account. Sign in again with the email address you entered."
+                        .into(),
+                );
+            }
+            approved
         }
         OAuthIssuer::Microsoft => {
             if typed.is_empty() {
