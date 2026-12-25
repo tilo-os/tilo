@@ -274,7 +274,7 @@ fn the_compiler_commands_run_from_the_one_tool() {
 }
 
 /// `tilolang shot` of a package wherever it is: each scenario's window at each size asked for, in
-/// the light and the dark theme, and a size the layout check does not lay windows out at refused.
+/// light and dark, including a window outside the audit sizes.
 #[test]
 fn a_package_anywhere_is_pictured_in_light_and_dark_at_each_size() {
     let package = package_dir();
@@ -292,6 +292,8 @@ fn a_package_anywhere_is_pictured_in_light_and_dark_at_each_size() {
         "390x844",
         "--viewport",
         "1280x800",
+        "--viewport",
+        "480x800",
         "-o",
         out.to_str().expect("a UTF-8 path"),
     ]);
@@ -300,7 +302,7 @@ fn a_package_anywhere_is_pictured_in_light_and_dark_at_each_size() {
         "shot: {}",
         String::from_utf8_lossy(&shot.stderr)
     );
-    for size in ["390x844", "1280x800"] {
+    for size in ["390x844", "1280x800", "480x800"] {
         let taken: Vec<String> = std::fs::read_dir(out.join(size))
             .expect("the size's pictures")
             .flatten()
@@ -321,11 +323,11 @@ fn a_package_anywhere_is_pictured_in_light_and_dark_at_each_size() {
         "it names what it wrote: {printed}"
     );
 
-    let refused = tilolang(&["shot", &path, "--viewport", "100x100"]);
+    let refused = tilolang(&["shot", &path, "--viewport", "8193x800"]);
     assert!(!refused.status.success());
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("1280x800"),
-        "a size it cannot take names those it can: {}",
+        String::from_utf8_lossy(&refused.stderr).contains("8192"),
+        "an oversized preview explains the limit: {}",
         String::from_utf8_lossy(&refused.stderr)
     );
 }

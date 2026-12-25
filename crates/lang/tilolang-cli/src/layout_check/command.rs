@@ -226,7 +226,11 @@ fn parse(args: &[String]) -> Result<(Options, bool, bool), String> {
     Ok((options, json, strict))
 }
 
-fn preview_layout(options: &Options) -> Result<Layout, String> {
+/// Resolve a single screenshot with the same bounds and input mode as interactive previews.
+///
+/// # Errors
+/// Returns an error for missing or multiple viewports, invalid dimensions or invalid scales.
+pub fn preview_layout(options: &Options) -> Result<Layout, String> {
     let [dump] = options.dumps.as_slice() else {
         return Err("--preview needs exactly one --dump or --dump-findings size".into());
     };

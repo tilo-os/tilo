@@ -73,9 +73,9 @@ const USAGE: &[(&str, &str)] = &[
   tilolang shot [DIR] [--search DIR]... [--viewport WxH]... [--scenario NAME] [--theme NAME]...
                 [-o|--output DIR]
       picture the package in DIR (default: .) as a person sees it: each of its scenarios' windows
-      at each --viewport (default 390x844 and 1280x800; one of the sizes the layout check lays
-      windows out at), in the light and the dark variant of each --theme (default: the stock
-      theme), written as PNGs to OUTPUT/<W>x<H>/ (default OUTPUT: DIR/target/shots). --scenario
+      at each --viewport (default 390x844 and 1280x800), in light and dark for each --theme
+      (default: stock). Custom sizes preview the staged scenario at 1 to 8192 pixels per side.
+      Pictures are written as PNGs to OUTPUT/<W>x<H>/ (default OUTPUT: DIR/target/shots). --scenario
       pictures that scenario alone. A package anywhere is pictured the same way, its Rust (`rust:`)
       built first as a build builds it.",
     ),
@@ -570,21 +570,8 @@ fn shot_command(args: &[String]) -> Result<(), String> {
                 let parsed = size
                     .split_once(['x', 'X'])
                     .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
-                let Some(size) = parsed.filter(|(w, h)| {
-                    SIZES
-                        .iter()
-                        .any(|known| known.width == *w && known.height == *h)
-                }) else {
-                    let known: Vec<String> = SIZES
-                        .iter()
-                        .map(|known| format!("{}x{}", known.width, known.height))
-                        .collect();
-                    return Err(format!(
-                        "--viewport {size}: a package is pictured at a size the layout check lays \
-                         its windows out at: {}",
-                        known.join(", ")
-                    ));
-                };
+                let size =
+                    parsed.ok_or_else(|| format!("--viewport {size}: expected WIDTHxHEIGHT"))?;
                 sizes.push(size);
             }
             flag if flag.starts_with('-') => return Err(format!("shot: no flag {flag}")),
@@ -599,13 +586,37 @@ fn shot_command(args: &[String]) -> Result<(), String> {
         .iter()
         .map(|(w, h)| output.join(format!("{w}x{h}")))
         .collect();
+    options.dirs = vec![dir];
+    // The audit exercises transitions across the standard sizes in one pass.
+    // Other windows use the same single-frame path as an interactive preview.
+    let mut audit = options.clone();
+    let mut runs = Vec::new();
+    for ((width, height), shot) in sizes.into_iter().zip(&shots) {
+        let dump = Dump::Findings((width, height));
+        if SIZES.iter().any(|s| (s.width, s.height) == (width, height)) {
+            audit.dumps.push(dump);
+            audit.shots.push(shot.clone());
+        } else {
+            let mut preview = options.clone();
+            preview.dumps.push(dump);
+            preview.shots.push(shot.clone());
+            preview.preview = Some(layout_check::command::preview_layout(&preview)?);
+            preview.no_opens = true;
+            runs.push(preview);
+        }
+    }
+    if !audit.dumps.is_empty() {
+        runs.push(audit);
+    }
     for shot in &shots {
         std::fs::create_dir_all(shot).map_err(|e| format!("{}: {e}", shot.display()))?;
     }
-    options.dirs = vec![dir];
-    options.dumps = sizes.into_iter().map(Dump::Findings).collect();
-    options.shots.clone_from(&shots);
-    let report = layout_check::check(&options)?;
+    for run in runs {
+        let report = layout_check::check(&run)?;
+        if !report.findings.is_empty() {
+            eprint!("{}", layout_check::render(&report));
+        }
+    }
     for shot in &shots {
         let mut taken: Vec<PathBuf> = std::fs::read_dir(shot)
             .map_err(|e| format!("{}: {e}", shot.display()))?
@@ -617,9 +628,6 @@ fn shot_command(args: &[String]) -> Result<(), String> {
         for path in taken {
             println!("{}", path.display());
         }
-    }
-    if !report.findings.is_empty() {
-        eprint!("{}", layout_check::render(&report));
     }
     Ok(())
 }
