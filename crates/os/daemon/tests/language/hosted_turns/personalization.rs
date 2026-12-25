@@ -22,11 +22,16 @@ const FIRST: &str = "Which tag belongs to my greenhouse?";
 const SECOND: &str = "Which label belongs to my pottery kiln?";
 const SOURCE: &str = "Notes, [src:note-001]";
 
+const ROOM: &str = "Which studio did I book?";
+const WINGS: &str = "Studio: North Wing. Studio: South Wing.";
+const SIDES: &str = "Studio: North. Studio: South.";
+
 #[derive(Clone, Copy)]
 enum Shape {
     Grouped,
     Split,
     Regroup,
+    Booking { grouped: bool },
 }
 
 fn words(request: &ModelRequest, role: Role) -> String {
@@ -60,7 +65,46 @@ fn labels(system: &str) -> String {
     .join(" ")
 }
 
+fn booking(user: &str, grouped: bool) -> String {
+    // When the source disagrees with itself, select just the first claim
+    // or quote both together without providing any value hint.
+    let mut facts = vec![];
+    if grouped && user.contains(WINGS) {
+        facts.push(json!({"text":WINGS,"source":"[src:note-001]"}));
+    } else if let Some(value) = ["West Wing", "North Wing", "West", "North"]
+        .into_iter()
+        .find(|value| user.contains(&format!("Studio: {value}.")))
+    {
+        let mut fact = json!({"text":format!("Studio: {value}."),"source":"[src:note-001]"});
+        if !grouped {
+            fact["value"] = json!(value);
+        }
+        facts.push(fact);
+    }
+    json!({"lifeSummary":"A note about a room.","facts":facts,"callsToAction":[], "resolvedLoopIds":[]}).to_string()
+}
+
+fn rooms(system: &str) -> String {
+    [
+        "West Wing",
+        "North Wing",
+        "South Wing",
+        "West",
+        "North",
+        "South",
+    ]
+    .into_iter()
+    .filter(|value| system.contains(&format!("Studio: {value}.")))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
 fn reply_to(user: &str, system: &str) -> String {
+    if user.contains(ROOM) {
+        let room = rooms(system);
+        let room = if room.is_empty() { "UNKNOWN" } else { &room };
+        return format!("Studio answer from memory is {room}.");
+    }
     let prefix = if user.rfind(FIRST) > user.rfind(SECOND) {
         "LARK-"
     } else {
@@ -77,7 +121,11 @@ impl ModelProvider for Labels {
     fn answer<'a>(&'a self, call: ProviderCall<'a>, events: Events<'a>) -> ProviderFuture<'a> {
         let system = words(call.request, Role::System);
         let user = words(call.request, Role::User);
-        let reply = if call.json_object {
+        let reply = if !call.json_object {
+            reply_to(&user, &system)
+        } else if let Shape::Booking { grouped } = self.1 {
+            booking(&user, grouped)
+        } else {
             let mut answer = json!({"callsToAction":[], "resolvedLoopIds":[]});
             if user.contains(CONFLICT) && user.contains(REMINDER) {
                 // Pick one of two incompatible claims and try to reinstate a
@@ -88,11 +136,8 @@ impl ModelProvider for Labels {
                 ]);
             } else if let Some(evidence) = [OLD, NEW].into_iter().find(|line| user.contains(line)) {
                 answer["lifeSummary"] = json!(evidence);
-                let split = match self.1 {
-                    Shape::Grouped => false,
-                    Shape::Split => true,
-                    Shape::Regroup => evidence == NEW,
-                };
+                let split = matches!(self.1, Shape::Split)
+                    || matches!(self.1, Shape::Regroup) && evidence == NEW;
                 answer["facts"] = if split {
                     json!(
                         evidence
@@ -116,8 +161,6 @@ impl ModelProvider for Labels {
                 };
             }
             answer.to_string()
-        } else {
-            reply_to(&user, &system)
         };
         self.0.then(Reply::text(&reply));
         self.0.answer(call, events)
@@ -134,23 +177,13 @@ async fn action(client: &Member, target: RemoteActionTarget, args: Value) -> Val
     output.value.unwrap_or_default()
 }
 
-async fn upload(host: &Host, owner: &Member, text: &str, at: &str) -> Value {
-    let mut upload = json!({
-        "deviceId":"fictionalmac","deviceName":"Fictional Mac","platform":"macos","osVersion":"26.4",
-        "enabledSources":["apps","browsing","calendar","contacts","files","mail","messages","notes","profile","reminders"],
-        "clearDisabled":text == OLD,
-        "sections":{"notes":[{"title":"Studio inventory","folder":"Field notes","excerpt":text,"modifiedIso":at}]}
-    });
-    if text == OLD {
-        upload["sections"]["profile"] = json!({"fullName":"Robin Fiction","timezone":"UTC","locale":"en_US","computerName":"Fictional Mac"});
-    } else {
+async fn sync_note(host: &Host, owner: &Member, upload: &mut Value) -> Value {
+    let initial = upload["clearDisabled"] == true;
+    if !initial {
         let base = action(owner, context::target(context::STATUS), json!({})).await;
         upload["baseHash"] = base["devices"][0]["contentHash"].clone();
     }
-    if text == CONFLICT {
-        upload["sections"]["reminders"] =
-            json!([{"title":REMINDER,"dueIso":"2027-01-03T08:30:00Z"}]);
-    }
+    let text = &upload["sections"]["notes"][0]["excerpt"];
     let status = action(owner, context::target(context::SYNC), upload.clone()).await;
     let mut changes = PersonServices::of(host.daemon().workspaces()).device_context_changes();
     let ready = tilo_test_env::within("review completion", async {
@@ -179,11 +212,29 @@ async fn upload(host: &Host, owner: &Member, text: &str, at: &str) -> Value {
         json!({"section":"notes"}),
     )
     .await;
-    assert_eq!(read["devices"][0]["sections"]["notes"][0]["excerpt"], text);
-    if text != OLD {
+    assert_eq!(read["devices"][0]["sections"]["notes"][0]["excerpt"], *text);
+    if !initial {
         assert_eq!(ready["distillationStage"], "ready");
         assert_eq!(ready["briefingReady"], true);
     }
+    ready
+}
+
+async fn upload(host: &Host, owner: &Member, text: &str, at: &str) -> Value {
+    let mut upload = json!({
+        "deviceId":"fictionalmac","deviceName":"Fictional Mac","platform":"macos","osVersion":"26.4",
+        "enabledSources":["apps","browsing","calendar","contacts","files","mail","messages","notes","profile","reminders"],
+        "clearDisabled":text == OLD,
+        "sections":{"notes":[{"title":"Studio inventory","folder":"Field notes","excerpt":text,"modifiedIso":at}]}
+    });
+    if text == OLD {
+        upload["sections"]["profile"] = json!({"fullName":"Robin Fiction","timezone":"UTC","locale":"en_US","computerName":"Fictional Mac"});
+    }
+    if text == CONFLICT {
+        upload["sections"]["reminders"] =
+            json!([{"title":REMINDER,"dueIso":"2027-01-03T08:30:00Z"}]);
+    }
+    let ready = sync_note(host, owner, &mut upload).await;
     if text == NEW {
         // This delta is based on the superseded revision. Neither the
         // edited bytes nor the completed review may be replaced by it.
@@ -216,8 +267,8 @@ async fn chat(host: &Host, client: &Member, model: &Labels, question: &str) -> S
     asked(&model.0, n + 1).await;
     let request = &model.0.asked()[n].request;
     assert!(words(request, Role::User).contains(question));
-    let seen = labels(&words(request, Role::System));
-    let answer = reply_to(question, &seen);
+    let system = words(request, Role::System);
+    let answer = reply_to(question, &system);
     assert!(!answer.is_empty());
     tilo_test_env::within("the assistant's answer in the Chat record", async {
         while crate::language::chat::chat_stands_with(host, &answer)
@@ -229,7 +280,11 @@ async fn chat(host: &Host, client: &Member, model: &Labels, question: &str) -> S
         }
     })
     .await;
-    seen
+    if question == ROOM {
+        rooms(&system)
+    } else {
+        labels(&system)
+    }
 }
 
 async fn restart(host: &Host, owner: Member, model: &Arc<Labels>) {
@@ -238,6 +293,32 @@ async fn restart(host: &Host, owner: Member, model: &Arc<Labels>) {
     host.daemon().workspaces().stop();
     host.restart().await;
     PersonServices::of(host.daemon().workspaces()).answer_models_with(model.clone());
+}
+
+async fn start(host: &Host, owner: &Member, shape: Shape) -> Arc<Labels> {
+    action(
+        owner,
+        RemoteActionTarget::workspace_governance(host.workspace(), WORKSPACE_AGENT_CREATE),
+        json!({"name":"Scout","id":"scout"}),
+    )
+    .await;
+    let prefs = action(
+        owner,
+        initiative::target(initiative::PROPOSALS, initiative::LIST),
+        json!({}),
+    )
+    .await;
+    assert_eq!(prefs["contextSuggestions"], false);
+    let held = action(
+        owner,
+        context::target(context::DISTILL),
+        json!({"holdIntro":true}),
+    )
+    .await;
+    assert_eq!(held["introHeld"], true);
+    let model = Arc::new(Labels(host.scripted_models([]), shape));
+    PersonServices::of(host.daemon().workspaces()).answer_models_with(model.clone());
+    model
 }
 
 #[test]
@@ -266,28 +347,7 @@ fn edited_note(shape: Shape) {
             .unwrap();
         let connect = || host.dial(key.clone(), Some(cert.clone()), host.workspace());
         let owner = connect().await;
-        action(
-            &owner,
-            RemoteActionTarget::workspace_governance(host.workspace(), WORKSPACE_AGENT_CREATE),
-            json!({"name":"Scout","id":"scout"}),
-        )
-        .await;
-        let prefs = action(
-            &owner,
-            initiative::target(initiative::PROPOSALS, initiative::LIST),
-            json!({}),
-        )
-        .await;
-        assert_eq!(prefs["contextSuggestions"], false);
-        let held = action(
-            &owner,
-            context::target(context::DISTILL),
-            json!({"holdIntro":true}),
-        )
-        .await;
-        assert_eq!(held["introHeld"], true);
-        let model = Arc::new(Labels(host.scripted_models([]), shape));
-        PersonServices::of(host.daemon().workspaces()).answer_models_with(model.clone());
+        let model = start(host, &owner, shape).await;
         let before = upload(host, &owner, OLD, "2026-12-22T09:00:00Z").await;
         assert_eq!(before["facts"].as_array().unwrap().len(), 2);
         assert_eq!(model.0.asked().len(), 6);
@@ -338,5 +398,87 @@ fn edited_note(shape: Shape) {
         } else {
             owner.endpoint().close().await;
         }
+    });
+}
+
+#[test]
+fn conflicting_room_names_cannot_choose_a_winner_on_first_review() {
+    review_booking(None, WINGS, false, "");
+}
+
+#[test]
+fn conflicting_room_names_retire_an_earlier_booking() {
+    review_booking(Some("Studio: West Wing."), WINGS, false, "");
+}
+
+#[test]
+fn conflicting_one_word_values_still_retire_the_old_booking() {
+    review_booking(Some("Studio: West."), SIDES, false, "");
+}
+
+#[test]
+fn a_grouped_conflict_without_a_value_cannot_be_kept_as_a_general_fact() {
+    review_booking(None, WINGS, true, "");
+}
+
+#[test]
+fn a_grouped_conflict_without_a_value_retires_the_old_booking() {
+    review_booking(Some("Studio: West Wing."), WINGS, true, "");
+}
+
+#[test]
+fn a_single_multiword_correction_reaches_private_chat() {
+    review_booking(
+        Some("Studio: West Wing."),
+        "Studio: North Wing.",
+        false,
+        "North Wing",
+    );
+}
+
+fn review_booking(
+    prior: Option<&'static str>,
+    latest: &'static str,
+    grouped: bool,
+    expected: &'static str,
+) {
+    host::run(move |host| async move {
+        let host = host.as_ref();
+        let owner = host.member("Notebook", host.workspace()).await;
+        let model = start(host, &owner, Shape::Booking { grouped }).await;
+        let note = |text, initial| {
+            json!({
+                "deviceId":"fictionalmac","deviceName":"Fictional Mac","platform":"macos","osVersion":"26.4",
+                "enabledSources":["notes"],"clearDisabled":initial,
+                "sections":{"notes":[{"title":"Studio booking","folder":"Field notes","excerpt":text,
+                    "modifiedIso":if initial { "2026-12-22T09:00:00Z" } else { "2026-12-23T12:00:00Z" }}]}
+            })
+        };
+        if let Some(old) = prior {
+            sync_note(host, &owner, &mut note(old, true)).await;
+            let facts = action(&owner, learned::target(learned::LIST), json!({})).await;
+            assert_eq!(facts["facts"][0]["text"], old);
+            assert_eq!(model.0.asked().len(), 6);
+        }
+        let ready = sync_note(host, &owner, &mut note(latest, prior.is_none())).await;
+        let calls = model.0.asked();
+        assert_eq!(calls.len(), if prior.is_some() { 7 } else { 6 });
+        let review = calls.last().unwrap();
+        assert!(review.protected && review.request.tools.is_empty());
+        assert!(words(&review.request, Role::User).contains(latest));
+        if prior.is_some() {
+            assert_eq!(review.request.max_output_tokens, 3072);
+        }
+        let saved = action(&owner, learned::target(learned::LIST), json!({})).await;
+        restart(host, owner, &model).await;
+        let owner = host.member("Returning owner", host.workspace()).await;
+        let cold = action(&owner, learned::target(learned::LIST), json!({})).await;
+        assert_eq!(cold, saved);
+        let seen = chat(host, &owner, &model, ROOM).await;
+        owner.endpoint().close().await;
+        assert_eq!(seen, expected, "Learned after restart: {}", cold["facts"]);
+        let count = usize::from(!expected.is_empty());
+        assert_eq!(cold["facts"].as_array().unwrap().len(), count);
+        assert_eq!(ready["devices"][0]["distilledFactsCount"], count);
     });
 }
