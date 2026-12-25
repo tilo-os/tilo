@@ -23,7 +23,7 @@
 mod stand_in;
 
 use std::convert::Infallible;
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead, BufReader, Read as _, Write as _};
 use std::net::TcpListener;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -96,7 +96,9 @@ fn answered(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>) {
         return;
     };
     let mut stream = rustls::StreamOwned::new(connection, tcp);
-    let Some(head) = request_head(&mut stream) else {
+    // The first TLS read can contain both the headers and the start of the upload.
+    let mut request = BufReader::new(&mut stream);
+    let Some(head) = request_head(&mut request) else {
         return;
     };
     let mut line = head.lines().next().unwrap_or_default().split_whitespace();
@@ -120,7 +122,7 @@ fn answered(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>) {
         let mut buffer = vec![0_u8; (left.min(64 * 1024)) as usize];
         while left > 0 {
             let read = usize::try_from(left.min(buffer.len() as u64)).unwrap_or(0);
-            match stream.read(buffer.get_mut(..read).unwrap_or_default()) {
+            match request.read(buffer.get_mut(..read).unwrap_or_default()) {
                 Ok(0) | Err(_) => return,
                 Ok(read) => left = left.saturating_sub(read as u64),
             }
@@ -154,18 +156,12 @@ fn answered(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>) {
 }
 
 /// The request's head up to its empty line, read whole or not at all.
-fn request_head(
-    stream: &mut rustls::StreamOwned<rustls::ServerConnection, std::net::TcpStream>,
-) -> Option<String> {
-    let mut request = Vec::new();
-    let mut buffer = [0_u8; 1024];
-    while request.len() < 16 * 1024 {
-        match stream.read(&mut buffer) {
-            Ok(0) | Err(_) => return None,
-            Ok(read) => request.extend_from_slice(buffer.get(..read).unwrap_or_default()),
-        }
-        if request.windows(4).any(|window| window == b"\r\n\r\n") {
-            return Some(String::from_utf8_lossy(&request).into_owned());
+fn request_head(request: &mut impl BufRead) -> Option<String> {
+    let mut head = Vec::new();
+    let mut limited = request.take(16 * 1024);
+    while limited.read_until(b'\n', &mut head).ok()? != 0 {
+        if head.ends_with(b"\r\n\r\n") {
+            return Some(String::from_utf8_lossy(&head).into_owned());
         }
     }
     None
@@ -200,4 +196,14 @@ cf-meta-colo: {COLO}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
         left = left.saturating_sub(write as u64);
     }
     let _ = stream.flush();
+}
+
+#[test]
+fn upload_bytes_arriving_with_the_headers_are_still_readable() {
+    let bytes = b"POST /__up HTTP/1.1\r\nContent-Length: 4\r\n\r\n\x00\xff\r\n";
+    let mut request = BufReader::new(bytes.as_slice());
+    assert!(request_head(&mut request).is_some());
+    let mut body = [0; 4];
+    request.read_exact(&mut body).unwrap();
+    assert_eq!(&body, b"\x00\xff\r\n");
 }
