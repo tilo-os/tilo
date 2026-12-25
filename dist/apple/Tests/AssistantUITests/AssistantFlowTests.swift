@@ -172,7 +172,16 @@ final class AssistantFlowTests: XCTestCase {
         analyzing.supervision.connections = [.init(id: "a", name: "Linear", added: Drawing.now, commands: 3), .init(id: "b", name: "Affinity", added: Drawing.now, commands: 1, needsSignIn: true)]
         run = try await start(analyzing); d = run.drive
         await d.until("profile") { d.shows(AssistantWords.macStageProfile.said) }
-        XCTAssertTrue(d.shows("Reading 214 contacts") && d.has(AssistantWords.setupSkipForNow.said, role: "AXButton") && !d.has(AssistantWords.setupMacContinue.said, role: "AXButton") && d.shows(AssistantWords.liveCountOne.said) && d.shows(AssistantWords.needYouOne.said))
+        XCTAssertTrue(d.shows("Reading 214 contacts"))
+        XCTAssertFalse(d.has(AssistantWords.setupSkipForNow.said, role: "AXButton"))
+        XCTAssertFalse(d.has(AssistantWords.setupMacContinue.said, role: "AXButton"))
+        XCTAssertFalse(d.tree().contains { $0.isButton && $0.label.hasPrefix(AssistantWords.macApps.said) })
+        run.end()
+
+        var services = mac()
+        services.supervision.connections = analyzing.supervision.connections
+        run = try await start(services); d = run.drive
+        await d.until("available services") { d.shows(AssistantWords.liveCountOne.said) && d.shows(AssistantWords.needYouOne.said) }
         d.press(d.tree().first { $0.isButton && $0.label.hasPrefix(AssistantWords.macApps.said) }); await d.until("apps") { d.shows("Linear") && d.shows("Affinity") && d.shows(AssistantWords.signInNeeded.said) }; run.end()
 
         run = try await start(mac { $0.lastSyncedAt = Drawing.now; $0.itemCounts = [.contacts: 214]; $0.distillationStage = "ready"; $0.briefingReady = true; $0.lifeSummary = "## Who you are\nYou work late." }); d = run.drive
