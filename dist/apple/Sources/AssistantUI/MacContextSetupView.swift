@@ -25,7 +25,12 @@ struct MacContextPanel: View {
                 MacBringSection(open: $open)
             }
             if mode == .supervision, model.macContext.isBriefingReady { MacUnderstandsSection() }
-        }.onAppear { model.refreshMacContextPermissions(); model.refreshMacContextStatus() }.pollMacAnalysis(model)
+        }.onAppear { model.refreshMacContextStatus() }
+            .task(id: model.macContext.allowsLocalContext) {
+                if model.macContext.allowsLocalContext && (mode == .supervision || !model.macContext.isBriefingReady) {
+                    model.refreshMacContextPermissions()
+                }
+            }.pollMacAnalysis(model)
     }
 }
 

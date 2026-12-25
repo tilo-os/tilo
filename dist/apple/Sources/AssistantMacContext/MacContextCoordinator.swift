@@ -65,11 +65,13 @@ struct MacContextScope: Equatable {
         }
         if status.devices.isEmpty && !status.hasContext && status.lifeSummary.isEmpty && !status.briefingReady &&
             status.distillationStage == nil && status.distillationDetail == nil { return status.introHeld ? .held : nil }
-        guard status.hasContext, status.briefingReady,
-              status.distillationStage == nil || status.distillationStage == "ready",
+        guard status.hasContext,
               !status.lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               status.devices.allSatisfy({ $0.presentSources.isEmpty || (!$0.contentHash.isEmpty && $0.contentHash != "uploading" && $0.distilledHash == $0.contentHash) })
         else { return .unavailable }
+        // The review watermark can advance before the introduction finishes.
+        if status.distillationStage == "briefing", !status.briefingReady { return nil }
+        guard status.briefingReady, status.distillationStage == nil || status.distillationStage == "ready" else { return .unavailable }
         return status.introHeld ? .held : nil
     }
 
@@ -191,8 +193,9 @@ public final class MacContextCoordinator {
     private var backgroundAllowed = false
     private var allowStartupScan = false
     private var readingStatus = false
+    private var continuing = false
     private var introHeld = false
-    private var heldRevisions: [String: String]?
+    private var briefingRevisions: [String: String]?
     private var releaseUnconfirmed = false
     private var current: MacContextScope? {
         guard !Task.isCancelled, let session, session.matches(engine.state) else { return nil }
@@ -353,16 +356,11 @@ public final class MacContextCoordinator {
     }
 
     private func beginLocalWork() {
-        guard let scope = current, state.allowsLocalContext else { return }
+        guard current != nil, state.allowsLocalContext else { return }
         if backgroundAllowed { installSystemObservers() }
         publish { $0.vaultImport.bwCLIAvailable = MacMigration.findBitwardenCLI() != nil }
-        refreshPermissions()
+        // Restore approved watchers without starting a scan on launch.
         updateSourceWatchers()
-        guard backgroundScope == scope else { return }
-        Task { [weak self] in
-            guard let self, self.backgroundScope == scope else { return }
-            await self.autoScanIfDue(forceIfEmpty: self.state.lastSyncedAt == nil)
-        }
     }
 
     private func stopLocalWork() {
@@ -373,8 +371,8 @@ public final class MacContextCoordinator {
     }
 
     public func suspend() {
-        session = nil; retryingReview = nil; readingStatus = false; introHeld = false
-        heldRevisions = nil
+        session = nil; retryingReview = nil; readingStatus = false; continuing = false; introHeld = false
+        briefingRevisions = nil
         releaseUnconfirmed = false
         verifyPrimary = { false }
         statusRevision += 1
@@ -430,23 +428,29 @@ public final class MacContextCoordinator {
     public func openSettings(_ kind: MacContextPermissionKind) { MacContextPermissionsManager.openSettings(for: kind) }
 
     public func completeOnboardingStep() async {
-        guard let scope = current, !state.isScanning, !readingStatus else { return }
+        guard let scope = current, !state.isScanning, !continuing, retryingReview == nil,
+              state.allowsLocalContext || state.canReleaseIntroduction else { return }
+        let wasHeld = state.canReleaseIntroduction
+        let displayed = briefingRevisions
+        // Continue can overlap the panel's passive refresh. Supersede that read
+        // and confirm the exact briefing (or empty setup) shown on this press.
+        continuing = true
+        defer { if session == scope { continuing = false } }
+        statusRevision += 1
+        let revision = statusRevision
+        guard let latest = try? await scope.status(using: engine), current == scope, statusRevision == revision,
+              await verifyPrimary(), current == scope, statusRevision == revision else {
+            if current == scope, statusRevision == revision { unavailable() }
+            return
+        }
+        applyRemoteStatus(latest)
+        guard briefingRevisions == displayed, state.canReleaseIntroduction == wasHeld else { return }
         if state.allowsLocalContext {
             finishOnboarding()
             return
         }
-        guard state.canReleaseIntroduction, let displayed = heldRevisions else { return }
-        // Only Continue on a verified briefing can release a hold. Never repeat
-        // a lost or refused write. Reconcile against a fresh signed read.
-        readingStatus = true
-        defer { if session == scope { readingStatus = false } }
-        guard let latest = try? await scope.status(using: engine), current == scope,
-              await verifyPrimary(), current == scope else {
-            if current == scope { unavailable() }
-            return
-        }
-        applyRemoteStatus(latest)
-        guard state.canReleaseIntroduction, heldRevisions == displayed else { return }
+        guard wasHeld, let displayed else { return }
+        // Never repeat a lost or refused write. Reconcile with a signed read.
         releaseUnconfirmed = true
         let receipt = try? await scope.hold(false, using: engine)
         guard current == scope else { return }
@@ -507,7 +511,7 @@ public final class MacContextCoordinator {
 
     private func scan(explicit: Bool, forceUpload: Bool) async throws {
         guard let scope = current, localStarted, state.allowsLocalContext, !state.isScanning,
-              !readingStatus, !state.enabledSources.isEmpty,
+              !readingStatus, !continuing, !state.enabledSources.isEmpty,
               explicit || backgroundScope == scope else { return }
         let id = UUID()
         scanID = id
@@ -1117,6 +1121,7 @@ public final class MacContextCoordinator {
     // MARK: Remote status, polling & live observers
 
     private func unavailable() {
+        briefingRevisions = nil
         stopLocalWork()
         introHeld = false
         cancelScan()
@@ -1131,7 +1136,7 @@ public final class MacContextCoordinator {
     }
 
     public func refreshRemoteStatus() async {
-        guard let scope = current, !readingStatus, retryingReview == nil, !state.isScanning else { return }
+        guard let scope = current, !readingStatus, !continuing, retryingReview == nil, !state.isScanning else { return }
         readingStatus = true
         defer { if session == scope { readingStatus = false } }
         await reconcileStatus(in: scope)
@@ -1159,7 +1164,7 @@ public final class MacContextCoordinator {
     }
 
     public func retryReview(_ attempt: MacReviewRetry) async throws {
-        guard let scope = current, !state.isScanning, !readingStatus, state.analysisFailed, state.distillationPending,
+        guard let scope = current, !state.isScanning, !readingStatus, !continuing, state.analysisFailed, state.distillationPending,
               state.reviewRetry == attempt, retryingReview == nil else { return }
         retryingReview = attempt
         statusRevision += 1
@@ -1205,7 +1210,7 @@ public final class MacContextCoordinator {
         let check = MacContextScope.check(status)
         guard check != .unavailable else { unavailable(); return }
         let offer = check == nil ? current?.retryOffer(for: status).flatMap { submittedOffers.contains($0.id) ? nil : $0 } : nil
-        heldRevisions = check == .held ? MacContextScope.revisions(status) : nil
+        briefingRevisions = status.briefingReady && !status.distillationPending ? MacContextScope.revisions(status) : nil
         introHeld = status.introHeld
         let own = status.devices.first { $0.deviceId == deviceId }
         if let scope = current, !status.distillationPending, check == nil,
@@ -1262,9 +1267,9 @@ public final class MacContextCoordinator {
                 if me.current == scope, me.state.isBriefingReady { await me.onDistillationCompleted?() }
             }
         }
-        observe(.default, .EKEventStoreChanged) { await $0.autoScanIfDue(forceIfEmpty: false) }
-        observe(.default, .CNContactStoreDidChange) { await $0.autoScanIfDue(forceIfEmpty: false) }
-        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { await $0.autoScanIfDue(forceIfEmpty: false) }
+        observe(.default, .EKEventStoreChanged) { await $0.autoScanIfDue() }
+        observe(.default, .CNContactStoreDidChange) { await $0.autoScanIfDue() }
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { await $0.autoScanIfDue() }
     }
 
     private func installLiveDatabaseWatchers() {
@@ -1290,7 +1295,7 @@ public final class MacContextCoordinator {
         walDebounceTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard let self, self.backgroundScope == scope else { return }
-            self.walDebounceTask = nil; await self.autoScanIfDue(forceIfEmpty: false)
+            self.walDebounceTask = nil; await self.autoScanIfDue()
         }
     }
 
@@ -1300,14 +1305,14 @@ public final class MacContextCoordinator {
             while !Task.isCancelled {
                 try? await Task.sleep(for: self?.periodicInterval ?? .seconds(1800))
                 guard let self, self.backgroundScope == scope else { return }
-                await self.autoScanIfDue(forceIfEmpty: false)
+                await self.autoScanIfDue()
             }
         }
     }
 
-    private func autoScanIfDue(forceIfEmpty: Bool) async {
+    private func autoScanIfDue() async {
         guard backgroundScope != nil else { return }
-        if !forceIfEmpty, let last = lastAutoScanAt, Date().timeIntervalSince(last) < minAutoScanGap { return }
+        if let last = lastAutoScanAt, Date().timeIntervalSince(last) < minAutoScanGap { return }
         try? await scan(explicit: false, forceUpload: false)
     }
 }
