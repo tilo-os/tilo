@@ -129,6 +129,130 @@ fn shell() -> ShellDesktop {
     desktop
 }
 
+/// The room is absent on this device. Exercise the real shell queue and the session pass
+/// while the wait is still in force, so even an attempted start cannot run a program.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_host_launch_closed_before_its_workspace_arrives_leaves_the_queue() {
+    use tilo_session_core::desktop::navigation::{ChromeEffect, LayoutEffect};
+
+    let _home = tilo_test_env::TestHome::new().unwrap();
+    let apps = apps();
+    let desktop = shell();
+    apps.attach(desktop.clone());
+    let workspace = desktop.with_policy(|policy| policy.handle().read(|tree| tree.active));
+    apps.follow_awaited_workspace(Some(workspace));
+    let open = || {
+        let launch = Launch::Host {
+            desktop_id: "org.example.Kept".into(),
+            open: None,
+        };
+        desktop
+            .with_policy(|policy| {
+                policy.handle().dispatch(ChromeEffect::OpenApp {
+                    app: launch.id(),
+                    beside: None,
+                    background: None,
+                    float: None,
+                })
+            })
+            .unwrap();
+        desktop.pass();
+        apps.start_asked();
+        let state = apps.state.borrow();
+        assert_eq!(state.deferred.len(), 1);
+        state.deferred[0].asked.tab.expect("the shell holds a tab")
+    };
+    let close = |tab: u64| {
+        desktop
+            .with_policy(|policy| {
+                policy.handle().dispatch(LayoutEffect::CloseTab {
+                    tab: tab.to_string(),
+                })
+            })
+            .unwrap();
+        desktop.pass();
+        apps.start_asked();
+        assert!(apps.state.borrow().deferred.is_empty());
+    };
+    let cancelled = open();
+    close(cancelled);
+    let next = open();
+    assert_ne!(next, cancelled);
+    close(next);
+    apps.follow_awaited_workspace(None);
+    apps.start_asked();
+    assert!(apps.state.borrow().launched.is_empty());
+    assert!(apps.state.borrow().deciding.is_empty());
+}
+
+/// The second ask is ready first. Refuse it at the session's normal admission boundary
+/// to observe the destination without starting anything, then cancel the first tab.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_host_launch_owns_its_plan_while_another_workspace_starts_the_same_app() {
+    use tilo_session_core::desktop::navigation::LayoutEffect;
+
+    let _home = tilo_test_env::TestHome::new().unwrap();
+    let apps = apps();
+    let desktop = shell();
+    apps.attach(desktop.clone());
+    let waiting = desktop.with_policy(|policy| policy.handle().read(|tree| tree.active));
+    let ready = apps.workspace_named(WORKSPACE);
+    let attempts = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&attempts);
+    apps.lend_admission(Rc::new(move |workspace| {
+        seen.borrow_mut().push(workspace.to_owned());
+        Some("Unavailable in this workspace".into())
+    }));
+    let launch = Launch::Host {
+        desktop_id: "org.example.Kept".into(),
+        open: None,
+    };
+    let open = |workspace: &Workspace, item: &str| {
+        assert!(
+            apps.ask_shell(&launch, workspace, false, Some(item), None)
+                .unwrap()
+        );
+        desktop.pass();
+        apps.start_asked();
+    };
+    apps.follow_awaited_workspace(Some(waiting));
+    open(&apps.active_workspace(), "first");
+    let tab = apps.state.borrow().deferred[0].asked.tab.unwrap();
+    open(&ready, "second");
+    assert_eq!(*attempts.borrow(), [WORKSPACE]);
+    {
+        let state = apps.state.borrow();
+        let [pending] = state.deferred.as_slice() else {
+            panic!("only the first tab waits");
+        };
+        assert_eq!(pending.asked.tab, Some(tab));
+        assert_eq!(
+            pending.plan.as_ref().unwrap().reveal.as_deref(),
+            Some("first")
+        );
+    }
+    desktop
+        .with_policy(|policy| {
+            policy.handle().dispatch(LayoutEffect::CloseTab {
+                tab: tab.to_string(),
+            })
+        })
+        .unwrap();
+    desktop.pass();
+    apps.follow_awaited_workspace(None);
+    apps.start_asked();
+    assert!(apps.state.borrow().deferred.is_empty());
+    assert_eq!(
+        *attempts.borrow(),
+        [WORKSPACE],
+        "nothing inherited the cancelled start"
+    );
+    open(&apps.active_workspace(), "third");
+    assert_eq!(*attempts.borrow(), [WORKSPACE, &waiting.to_string()]);
+}
+
 /// Record that this session started launch `id` of `app` as process `pid`, `lived` ago, and
 /// how far it got: what [`Apps::spawn`] writes when it starts an app, without a process here.
 fn note_launch(

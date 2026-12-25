@@ -27,7 +27,9 @@ use tilo_session::{AppActions, Options, Session};
 use tilo_test_env::SpawnUnderEnvLock as _;
 
 use tilo_session_core::desktop::state::window_menu::move_to_workspace_id;
+use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
 
+use crate::common::helpers::invoke;
 use crate::common::window::{Client, KEY_A, WINDOW_BYTES};
 use crate::layout::{Device, tabs, tile_of, until, workspace_of};
 
@@ -242,6 +244,10 @@ impl Rig {
     /// A run of the desktop, taking up what the keepers hold as the session's `main` does:
     /// `following` an in-place restart, or a start of its own.
     fn desktop(&self, following: bool) -> Pass {
+        self.desktop_with_socket(following, tilo_session::AppSocket::Off)
+    }
+
+    fn desktop_with_socket(&self, following: bool, app_socket: tilo_session::AppSocket) -> Pass {
         let mut environment = tilo_app_launch::SessionEnvironment::from_process();
         environment.wayland_socket = Some(self.home.runtime().join("wayland-7"));
         let apps = Rc::new(Apps::with_launcher(
@@ -255,6 +261,7 @@ impl Rig {
             // A laptop that boots with no peer network: what this desktop shows is its own
             // store's, and what it waits for is never a relay.
             collab: false,
+            app_socket,
             apps: Some(Rc::clone(&apps) as Rc<dyn AppActions>),
             launch: Some(Rc::clone(&apps)),
             state: Some(self.device.state.clone()),
@@ -418,6 +425,77 @@ fn shown_and_told(rig: &Rig, pass: &mut Pass, titles: &[&str]) -> Vec<(String, T
         },
     );
     placed
+}
+
+/// Close the window by its desktop action, leaving the app to answer the request.
+fn close_window(session: &mut Session, tab: TabId) {
+    let (_, group) = tabs(session)
+        .into_iter()
+        .find(|(id, _)| *id == tab)
+        .expect("the window has a group");
+    invoke(
+        session,
+        CHROME_RESOURCE,
+        "close-window",
+        serde_json::json!({"group": group.to_string()}),
+    );
+    until(session, "the window leaves the layout", |session| {
+        tile_of(session, tab).is_none()
+    });
+}
+
+#[test]
+fn a_kept_program_only_starts_for_the_tab_left_open_while_the_daemon_decides() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rig = Rig::new(&["Only"]);
+    // Serving the app socket links this session's launch decisions to its device's daemon.
+    let mut pass = rig.desktop_with_socket(
+        false,
+        tilo_session::AppSocket::At(rig.home.runtime().join("app_wire.sock")),
+    );
+    let launches = || {
+        testing::launcher_starts(&rig.home.home().join("tilo-launcher"))
+            .iter()
+            .filter(|args| args.windows(2).any(|pair| pair == ["--desktop-id", APP]))
+            .count()
+    };
+    let held = rig
+        .device
+        .computer()
+        .daemon
+        .hold_launch_decisions(tilo_test_env::hang_bound())
+        .expect("the daemon holds its launch decisions");
+    let open = |session: &mut Session| {
+        let launch = tilo_app_launch::Launch::Host {
+            desktop_id: APP.to_owned(),
+            open: None,
+        };
+        invoke(
+            session,
+            CHROME_RESOURCE,
+            "open-app",
+            serde_json::json!({"app": launch.id()}),
+        );
+        let tab = crate::common::wait_for(session, "a tab waits for the program", |session| {
+            tabs(session).first().map(|(tab, _)| *tab)
+        });
+        session.step(Duration::from_millis(1)).expect("step");
+        tab
+    };
+    let cancelled = open(&mut pass.session);
+    close_window(&mut pass.session, cancelled);
+    let wanted = open(&mut pass.session);
+    assert_ne!(wanted, cancelled);
+    assert_eq!(launches(), 0, "the launcher has not been asked to start it");
+    assert!(rig.starts().is_empty());
+    drop(held);
+    let shown = shown_and_told(&rig, &mut pass, &["Only"]);
+    assert_eq!(shown[0].1, wanted);
+    let (_, pid, _) = rig.kept();
+    assert_eq!(launches(), 1);
+    assert_eq!(rig.starts(), [pid], "only the surviving open started");
+    assert_eq!(tabs(&pass.session).len(), 1);
+    pass.end(Teardown::Logout);
 }
 
 /// Send the window in `tab` to the workspace `to`, as its window menu does, and wait until it

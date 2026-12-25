@@ -215,7 +215,7 @@ struct State {
     awaited_workspace: Option<tilo_desktop_model::WorkspaceId>,
     /// The launches held while their workspace has no copy here yet, in the order they were asked:
     /// each starts, in the tab the shell held for it, once a device holds the workspace.
-    deferred: Vec<tilo_desktop_policy::LaunchAsk>,
+    deferred: Vec<PendingWindow>,
     /// This session, while the links are lent: a window that must start a process of its own starts
     /// it here.
     me: Weak<Apps>,
@@ -327,6 +327,13 @@ struct WindowAsk {
     /// The sign-in page this window shows, when the session opened it for one
     /// ([`Apps::show_sign_in`]).
     sign_in: Option<u64>,
+}
+
+/// The shell has assigned this request a tab. From here on, changing the order in which
+/// workspaces become ready must never change which plan that tab owns.
+struct PendingWindow {
+    asked: tilo_desktop_policy::LaunchAsk,
+    plan: Option<WindowAsk>,
 }
 
 /// A launch the device's daemon is deciding: what makes it again once it answers, and the tab
@@ -1445,11 +1452,28 @@ impl Apps {
         }
     }
 
+    /// A pending window belongs to its own tab, even after the person switches workspaces.
+    /// An open with no tab (a service's, for example) has nothing to cancel here.
+    fn launch_tab_gone(&self, tab: u64) -> bool {
+        self.desktop.borrow().as_ref().is_some_and(|desktop| {
+            desktop.with_policy(|policy| policy.handle().read(|tree| tree.tab(tab).is_none()))
+        })
+    }
+
     /// Make again each launch the device's daemon decided since the last pass, by the order it
     /// decided. An order no launch took is forgotten by the daemon.
     fn start_decided(&self, launches: &crate::Launches) {
         for (id, answer) in launches.take_decided() {
             let deciding = self.state.borrow_mut().deciding.remove(&id);
+            let deciding = deciding.and_then(|deciding| {
+                if !deciding.tab.is_some_and(|tab| self.launch_tab_gone(tab)) {
+                    return Some(deciding);
+                }
+                if let Some(asker) = deciding.asker {
+                    asker.answer(Err("the window was closed before the launch started".into()));
+                }
+                None
+            });
             let Some(deciding) = deciding else {
                 if let Ok(order) = answer {
                     launches.let_go(
@@ -1564,35 +1588,53 @@ impl Apps {
         let Some(desktop) = self.desktop.borrow().clone() else {
             return;
         };
-        let mut asked = desktop.take_launches();
+        let asked = desktop.take_launches();
         if !asked.is_empty() {
             tilo_startup_metrics::launch_present_phase("launches taken");
         }
-        let held = std::mem::take(&mut self.state.borrow_mut().deferred);
-        asked.extend(held);
-        if asked.is_empty() {
-            return;
-        }
-        for asked in asked {
+        // The shell assigns held tabs in ask order. Pair each new tab with its own plan
+        // at that handoff, before a wait, cancellation or start can reorder the requests.
+        let mut pending = std::mem::take(&mut self.state.borrow_mut().deferred);
+        pending.extend(asked.into_iter().map(|asked| {
+            let plan = asked
+                .app
+                .strip_prefix(tilo_desktop_policy::HELD_PREFIX)
+                .and_then(|app| self.take_plan(app));
+            PendingWindow { asked, plan }
+        }));
+        for PendingWindow { asked, plan } in pending {
+            if let Some(tab) = asked.tab
+                && self.launch_tab_gone(tab)
+            {
+                desktop.with_policy(|policy| policy.set_launch_aside(tab, false));
+                continue;
+            }
             // A launch into the person's own workspace before its copy arrived here: no device
             // holds it yet. The open waits in the tab the shell held for it rather than starting
             // the app in a workspace that refuses it.
             let awaited_workspace = self.state.borrow().awaited_workspace;
             let aside = awaited_workspace.is_some_and(|awaited_workspace| {
-                self.workspace_of(asked.tab).id == awaited_workspace.to_string()
+                let destination = plan.as_ref().and_then(|plan| plan.workspace.as_deref());
+                destination.map_or_else(
+                    || self.workspace_of(asked.tab).id == awaited_workspace.to_string(),
+                    |workspace| workspace == awaited_workspace.to_string(),
+                )
             });
             if let Some(tab) = asked.tab {
                 desktop.with_policy(|policy| policy.set_launch_aside(tab, aside));
             }
             if aside {
-                self.state.borrow_mut().deferred.push(asked);
+                self.state
+                    .borrow_mut()
+                    .deferred
+                    .push(PendingWindow { asked, plan });
                 continue;
             }
             // A tab the shell holds for a window an app asked its session for: the session planned
             // that window, and starts it in the tab, whether it is a hosted app's window or one of
             // the machine's own.
             if let Some(app) = asked.app.strip_prefix(tilo_desktop_policy::HELD_PREFIX) {
-                self.start_planned(app, asked.tab, asked.source);
+                self.start_planned(app, asked.tab, asked.source, plan);
                 continue;
             }
             // Restart pressed on an app still running from before the update.
@@ -1640,18 +1682,16 @@ impl Apps {
         }
     }
 
+    fn take_plan(&self, app: &str) -> Option<WindowAsk> {
+        self.state.borrow_mut().planned.get_mut(app)?.pop_front()
+    }
+
     /// Start the launch queued for `app` into `tab`, a saved window's tab that nothing has asked
     /// for again: a launch asked for before the restore read the layout starts the app into the
     /// tab its window was left in, and the place the shell holds for a tab of its own goes, so no
     /// second tab is made beside it. Whether a launch was waiting for the shell to make its tab.
     pub(crate) fn start_into_tab(&self, app: &str, tab: u64) -> bool {
-        let ask = self
-            .state
-            .borrow_mut()
-            .planned
-            .get_mut(app)
-            .and_then(VecDeque::pop_front);
-        let Some(ask) = ask else {
+        let Some(ask) = self.take_plan(app) else {
             return false;
         };
         let Some(desktop) = self.desktop.borrow().clone() else {
@@ -1688,12 +1728,14 @@ impl Apps {
     /// Start the window an app asked this session for in the tab the shell holds for it: a window of
     /// its own, beside the app's own, showing the item the app named when it named one. The tab is
     /// the window's instance ([`Self::start_window`]).
-    fn start_planned(&self, app: &str, tab: Option<u64>, source: Option<u64>) {
-        let planned = {
-            let mut state = self.state.borrow_mut();
-            state.planned.get_mut(app).and_then(VecDeque::pop_front)
-        };
-        let Some(planned) = planned else {
+    fn start_planned(
+        &self,
+        app: &str,
+        tab: Option<u64>,
+        source: Option<u64>,
+        plan: Option<WindowAsk>,
+    ) {
+        let Some(planned) = plan else {
             // The tab is held, the window it was asked for is gone: the place goes with it.
             tracing::info!(%app, "a tab was held for a window nothing asked for");
             self.release_tab(tab);
@@ -2105,11 +2147,25 @@ impl Apps {
             return false;
         };
         let front = self.active_workspace().id;
-        let on_its_way = self.state.borrow().planned.get(app).is_some_and(|asks| {
-            asks.iter().any(|ask| {
-                ask.launch == *launch && ask.workspace.as_deref().unwrap_or(&front) == workspace.id
+        let on_its_way = {
+            let state = self.state.borrow();
+            state.planned.get(app).is_some_and(|asks| {
+                asks.iter().any(|ask| {
+                    ask.launch == *launch
+                        && ask.workspace.as_deref().unwrap_or(&front) == workspace.id
+                })
+            }) || state.deferred.iter().any(|pending| {
+                let tab = pending.asked.tab;
+                pending.plan.as_ref().is_some_and(|ask| {
+                    ask.launch == *launch
+                        && !tab.is_some_and(|tab| self.launch_tab_gone(tab))
+                        && ask.workspace.as_deref().map_or_else(
+                            || self.workspace_of(tab).id == workspace.id,
+                            |destination| destination == workspace.id,
+                        )
+                })
             })
-        });
+        };
         if on_its_way {
             tracing::info!(%app, "the file is already opening; its window is on its way");
             return true;
