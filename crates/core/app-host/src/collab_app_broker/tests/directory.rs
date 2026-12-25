@@ -555,29 +555,34 @@ async fn a_continuation_read_before_a_change_is_refused_and_one_never_issued_is_
         .await;
 }
 
+fn directory_request(fixture: &LocalDirectoryFixture) -> tilo_actions::remote::InvokeRequest {
+    use tilo_actions::remote::{InvokeArgument, InvokeRequest, RemoteActionTarget};
+    InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId::new(),
+        target: RemoteActionTarget {
+            provider: fixture.peer_id.to_string(),
+            address: tilo_actions::ActionAddress::new("workspace:atlas", "open"),
+        },
+        argument: InvokeArgument::None,
+        context: None,
+        confirmation: None,
+        revision: Some("directory-r1".into()),
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn directory_fixture_preserves_scoped_uuid_through_actual_completion() {
-    use tilo_actions::remote::{InvokeArgument, InvokeRequest, RemoteActionTarget};
+    use tilo_actions::remote::InvokeRequest;
     tokio::task::LocalSet::new()
         .run_until(async {
             let mut fixture = local_directory_fixture();
             let (caller, _) = fixture_caller(&fixture);
-            let request = InvokeRequest {
-                asks: false,
-                invocation: tilo_actions::InvocationId::new(),
-                target: RemoteActionTarget {
-                    provider: fixture.peer_id.to_string(),
-                    address: tilo_actions::ActionAddress::new("workspace:atlas", "open"),
-                },
-                argument: InvokeArgument::None,
-                context: None,
-                confirmation: None,
-                revision: Some("directory-r1".into()),
-                on_behalf_of: None,
-                wait_ms: None,
-                appearance: None,
-                signed: None,
-            };
+            let request = directory_request(&fixture);
             let exact =
                 tilo_actions::remote::CatalogueQuery::resolve(&request.target, "directory-r1");
             let found = fixture
@@ -626,6 +631,149 @@ async fn directory_fixture_preserves_scoped_uuid_through_actual_completion() {
             ));
             assert!(fixture.take_invocation_identity().is_none());
             assert!(fixture.take_invocation_identity().is_none());
+        })
+        .await;
+}
+
+/// What the caller sees once the app has reported success over its own invocation channel.
+async fn answered(
+    fixture: &mut LocalDirectoryFixture,
+    channel: &runtime_collab::RecordHandle,
+    value: serde_json::Value,
+) -> Result<(), tilo_actions::ActionFailure> {
+    use tilo_actions::{ActionOutput, InvocationUpdate};
+    fixture.directory_state.borrow_mut().result = tilo_actions::ResultSpec::Json {
+        schema: serde_json::json!({"type": "object"}),
+    };
+    let (caller, _) = fixture_caller(fixture);
+    let request = directory_request(fixture);
+    let pending = fixture.state.action_invoke(&caller, None, None, &request);
+    fixture.drive(pending).await.unwrap();
+    let (job, invocation) = fixture.take_invocation_identity().unwrap();
+    assert_eq!(invocation, request.invocation);
+    let update = InvocationUpdate::Succeeded {
+        invocation,
+        output: ActionOutput {
+            value: Some(value),
+            resources: vec![],
+        },
+    };
+    channel
+        .update_invocation(job, &serde_json::to_string(&update).unwrap())
+        .await
+        .unwrap();
+    let result = fixture.state.invocation_status(job).unwrap();
+    assert_eq!(result.invocation(), request.invocation);
+    if let InvocationUpdate::Failed { error, .. } = result {
+        assert_eq!(error.code, "action_failed");
+        assert!(!error.retryable);
+        return Err(error);
+    }
+    assert_eq!(result, update);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_file_answer_needs_every_file_in_the_callers_workspace() {
+    use serde_json::json;
+    use tilo_workspace_service::content::{
+        ContentScope, ContentShelf, fixtures::Shelf, shelf_puts_from,
+    };
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let membership = directory_workspace_membership();
+            let workspace = Arc::new(Shelf::default());
+            let apps = Arc::new(Shelf::default());
+            let source = Arc::clone(&apps);
+            let refused = tilo_content::hash_bytes(b"refused");
+            let denied = refused.clone();
+            let services = ProcessServices {
+                content_store: Some(shelf_puts_from(workspace.clone(), move |scope, hash| {
+                    if hash == denied {
+                        return Err("read refused".into());
+                    }
+                    Ok(source.read(scope, hash))
+                })),
+                ..membership.services()
+            };
+            let mut fixture = local_directory_fixture_with_authority(
+                membership.authority(),
+                services,
+                None,
+                None,
+            );
+            // Closing the peer's channel retires its directory and any work still on it.
+            let channel = fixture.invocation_channel();
+            let app = ContentScope::of(&fixture.route);
+            let put = ContentScope {
+                workspace: fixture.cluster_id.clone(),
+                app: crate::services::CONTENT_PUT_SCOPE.into(),
+            };
+            let bytes = b"# Picnic\n\nPack lunch";
+            let hash = tilo_content::hash_bytes(bytes);
+            let file = json!({"content": format!("tilo.content:{hash}"), "name": "Picnic.md"});
+            apps.keep(&app, &hash, bytes).unwrap();
+            assert!(!workspace.has(&put, &hash));
+            answered(&mut fixture, &channel, file.clone())
+                .await
+                .unwrap();
+            assert_eq!(workspace.read(&put, &hash).unwrap(), bytes);
+
+            let other = b"Only in another scope";
+            let missing = tilo_content::hash_bytes(other);
+            for scope in [
+                ContentScope {
+                    app: "so.tilo.other".into(),
+                    ..app.clone()
+                },
+                ContentScope {
+                    workspace: "elsewhere".into(),
+                    ..app
+                },
+            ] {
+                apps.keep(&scope, &missing, other).unwrap();
+            }
+            let files = json!({"files": [file, {"content": format!("tilo.content:{missing}")}]});
+            let error = answered(&mut fixture, &channel, files).await.unwrap_err();
+            assert!(
+                error
+                    .message
+                    .ends_with("neither the app nor the workspace holds the file")
+            );
+            assert!(!workspace.has(&put, &missing));
+
+            let refused_file = json!({"content": format!("tilo.content:{refused}")});
+            let error = answered(&mut fixture, &channel, refused_file.clone())
+                .await
+                .unwrap_err();
+            assert!(error.message.ends_with("read refused"));
+            assert!(!workspace.has(&put, &refused));
+
+            // If the workspace already holds it, the app need not supply it again.
+            workspace.keep(&put, &refused, b"refused").unwrap();
+            answered(&mut fixture, &channel, refused_file)
+                .await
+                .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_file_answer_without_a_content_store_fails_but_plain_results_still_arrive() {
+    use serde_json::json;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = local_directory_fixture();
+            let channel = fixture.invocation_channel();
+            let hash = tilo_content::hash_bytes(b"unavailable");
+            let file = json!({"content": format!("tilo.content:{hash}")});
+            let error = answered(&mut fixture, &channel, file).await.unwrap_err();
+            assert!(error.message.ends_with("the content store is unavailable"));
+            answered(&mut fixture, &channel, json!({"content": "ordinary text"}))
+                .await
+                .unwrap();
         })
         .await;
 }

@@ -133,20 +133,20 @@ impl AppBrokerState {
         if let Some(value) = &output.value {
             answered_content(value, &mut hashes);
         }
-        let Some(store) = self
-            .services
-            .content_store
-            .clone()
-            .filter(|_| !hashes.is_empty())
-        else {
+        if hashes.is_empty() {
             return update;
-        };
+        }
+        let store = self.services.content_store.clone();
         let (app, workspace) = (app.to_owned(), workspace.to_owned());
         // The store reads and writes the disk: off the broker's loop.
         let handed = tokio::task::spawn_blocking(move || {
-            hashes
-                .iter()
-                .try_for_each(|hash| store.hand_over(&workspace, &app, hash).map(drop))
+            let store = store.ok_or("the content store is unavailable")?;
+            for hash in hashes {
+                if !store.hand_over(&workspace, &app, &hash)? {
+                    return Err("neither the app nor the workspace holds the file".to_owned());
+                }
+            }
+            Ok(())
         })
         .await
         .unwrap_or_else(|error| Err(error.to_string()));
