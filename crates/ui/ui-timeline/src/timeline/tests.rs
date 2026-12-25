@@ -30,6 +30,26 @@ fn gesture(timeline: &mut Timeline, from: Point, to: Point) {
     send(timeline, mouse_release());
 }
 
+fn drag_arguments(event: &Fired) -> (&Value, &Value) {
+    let Some(Value::List(args)) = &event.value else {
+        panic!("a drag has two arguments");
+    };
+    let [first, second] = args.as_slice() else {
+        panic!("unexpected drag arguments: {args:?}");
+    };
+    (first, second)
+}
+
+fn local_time(value: &Value) -> jiff::civil::DateTime {
+    let Value::Text(text) = value else {
+        panic!("expected a moment: {value:?}");
+    };
+    let instant = text
+        .parse::<jiff::Timestamp>()
+        .expect("a drag carries an instant");
+    tilo_ui_base::clock::at(instant).datetime()
+}
+
 fn press(timeline: &mut Timeline, at: Point) {
     send(timeline, cursor_moved(at.x, at.y));
     send(timeline, mouse_press());
@@ -123,13 +143,9 @@ tilo_test_env::scenario! {
         let fired = queue.take();
         assert_eq!(fired.len(), 1);
         assert_eq!(fired[0].event, "created");
-        assert_eq!(
-            fired[0].value,
-            Some(Value::List(vec![
-                Value::Text(format!("{target}T09:00:00")),
-                Value::Text(format!("{target}T11:00:00")),
-            ]))
-        );
+        let (start, end) = drag_arguments(&fired[0]);
+        assert_eq!(local_time(start), target.at(9, 0, 0, 0));
+        assert_eq!(local_time(end), target.at(11, 0, 0, 0));
     }
 
     phase dragging_an_event_moves_it_to_the_day_and_time_it_lands_on;
@@ -148,13 +164,9 @@ tilo_test_env::scenario! {
         let fired = queue.take();
         assert_eq!(fired.len(), 1);
         assert_eq!(fired[0].event, "moved");
-        assert_eq!(
-            fired[0].value,
-            Some(Value::List(vec![
-                Value::Resource("resource-0".into()),
-                Value::Text(format!("{to_day}T14:00:00")),
-            ]))
-        );
+        let (resource, start) = drag_arguments(&fired[0]);
+        assert_eq!(resource, &Value::Resource("resource-0".into()));
+        assert_eq!(local_time(start), to_day.at(14, 0, 0, 0));
     }
 
     phase dragging_an_events_bottom_edge_resizes_only_its_end;
@@ -172,13 +184,9 @@ tilo_test_env::scenario! {
         let fired = queue.take();
         assert_eq!(fired.len(), 1);
         assert_eq!(fired[0].event, "resized");
-        assert_eq!(
-            fired[0].value,
-            Some(Value::List(vec![
-                Value::Resource("resource-0".into()),
-                Value::Text(format!("{day}T11:45:00")),
-            ]))
-        );
+        let (resource, end) = drag_arguments(&fired[0]);
+        assert_eq!(resource, &Value::Resource("resource-0".into()));
+        assert_eq!(local_time(end), day.at(11, 45, 0, 0));
     }
 
     phase pressing_an_event_reports_it_and_pressing_empty_hours_opens_the_day;

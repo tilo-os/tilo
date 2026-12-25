@@ -652,12 +652,11 @@ impl Timeline {
                 start_min,
                 end_min,
             } => {
-                let start = datetime_iso(day, start_min);
-                let end = datetime_iso(day, end_min);
-                self.created.fire(Some(Value::List(vec![
-                    Value::Text(start),
-                    Value::Text(end),
-                ])));
+                if let Some(start) = drag_moment(day, start_min)
+                    && let Some(end) = drag_moment(day, end_min)
+                {
+                    self.created.fire(Some(Value::List(vec![start, end])));
+                }
             }
             Effect::Move {
                 index,
@@ -666,22 +665,22 @@ impl Timeline {
             } => {
                 if let Some(resource) = self.items[index].resource.clone()
                     && let Some(events) = self.item_events.get(index)
+                    && let Some(start) = drag_moment(day, start_min)
                 {
-                    events.moved.fire(Some(Value::List(vec![
-                        Value::Resource(resource),
-                        Value::Text(datetime_iso(day, start_min)),
-                    ])));
+                    events
+                        .moved
+                        .fire(Some(Value::List(vec![Value::Resource(resource), start])));
                 }
             }
             Effect::Resize { index, end_min } => {
                 let item = &self.items[index];
                 if let Some(resource) = item.resource.clone()
                     && let Some(events) = self.item_events.get(index)
+                    && let Some(end) = drag_moment(item.day, end_min)
                 {
-                    events.resized.fire(Some(Value::List(vec![
-                        Value::Resource(resource),
-                        Value::Text(datetime_iso(item.day, end_min)),
-                    ])));
+                    events
+                        .resized
+                        .fire(Some(Value::List(vec![Value::Resource(resource), end])));
                 }
             }
         }
@@ -805,8 +804,8 @@ impl Timeline {
             (item.day.to_string(), item.end_day.to_string())
         } else {
             (
-                datetime_iso(item.day, item.start_min),
-                datetime_iso(item.day, item.clock_end_min.min(MINUTES_PER_DAY)),
+                grid_time(item.day, item.start_min).to_string(),
+                grid_time(item.day, item.clock_end_min.min(MINUTES_PER_DAY)).to_string(),
             )
         };
         tilo_ui_base::format::machine!(
@@ -910,7 +909,14 @@ impl Timeline {
     }
 }
 
-fn datetime_iso(day: Date, minute: i64) -> String {
+/// Drag handlers take moments. Resolve each endpoint in the zone used to draw
+/// the grid, skipping a gesture whose time the clocks skipped.
+fn drag_moment(day: Date, minute: i64) -> Option<Value> {
+    let at = tilo_ui_base::clock::instant_of(grid_time(day, minute))?;
+    Some(Value::Text(at.to_string()))
+}
+
+fn grid_time(day: Date, minute: i64) -> DateTime {
     let (day, minute) = if minute >= MINUTES_PER_DAY {
         (day + jiff::Span::new().days(1), 0)
     } else {
@@ -918,8 +924,7 @@ fn datetime_iso(day: Date, minute: i64) -> String {
     };
     #[allow(clippy::cast_possible_truncation, reason = "a minute of a day fits i8")]
     let (hour, min) = ((minute / 60) as i8, (minute % 60) as i8);
-    DateTime::new(day.year(), day.month(), day.day(), hour, min, 0, 0)
-        .map_or_else(|_| day.to_string(), |at| at.to_string())
+    day.at(hour, min, 0, 0)
 }
 
 impl Widget for Timeline {
