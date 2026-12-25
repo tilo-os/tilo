@@ -723,10 +723,7 @@ pub fn apply_setup_handoff(
     Ok(())
 }
 
-/// Give the image a ticket to join the person's devices with at its first boot, written where a
-/// staged machine finds it (`/etc/tilo/ticket`, owner-only): a one-use ticket the person's own
-/// device issues, which the image redeems itself. Nothing of the person's identity is written
-/// onto the image: no root, no certificate.
+/// Authorize the new device without copying the person's root or certificate.
 #[cfg(unix)]
 fn stage_identity_ticket(root: &Path, profile: &InstallProfile, label: &str) -> Result<(), String> {
     if profile.user.username.trim().is_empty() {
@@ -744,13 +741,22 @@ fn stage_identity_ticket(root: &Path, profile: &InstallProfile, label: &str) -> 
     let ticket = answer
         .get("ticket")
         .and_then(serde_json::Value::as_str)
-        .ok_or("The ticket the image joins with was not answered")?
-        .to_owned();
-    let directory = root.join("etc/tilo");
-    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-    let path = directory.join("ticket");
-    tilo_files::native::atomic::write_with_mode(&path, ticket.as_bytes(), 0o600)
-        .map_err(|error| error.to_string())
+        .filter(|text| !text.is_empty())
+        .ok_or("The ticket the image joins with was not answered")?;
+    write_identity_ticket(root, ticket).map_err(|error| error.to_string())
+}
+
+// tilo-runtime.service imports this credential before sign-in. The planned
+// server installer consumes its own, separate /etc/tilo/ticket on the live OS.
+#[cfg(unix)]
+fn write_identity_ticket(root: &Path, ticket: &str) -> io::Result<()> {
+    let directory = root.join("etc/credstore");
+    fs::create_dir_all(&directory)?;
+    tilo_files::native::atomic::write_with_mode(
+        &directory.join("tilo.ticket"),
+        ticket.as_bytes(),
+        0o600,
+    )
 }
 
 /// See the Unix `stage_identity_ticket`: the image's accounts own their files, so only a Unix
@@ -1758,13 +1764,33 @@ mod tests {
             wifi_ssid: "Home".into(),
             ..InstallProfile::default()
         };
-        assert!(
-            apply_setup_handoff(&root, &profile, "hunter2").is_err()
-                || !root.join("etc/tilo/ticket").exists()
+        apply_setup_handoff(&root, &profile, "hunter22").unwrap();
+        assert!(!root.join("etc/credstore/tilo.ticket").exists());
+        assert!(!root.join("etc/tilo/ticket").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn both_install_routes_deliver_the_daemon_credential() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let stage = tempfile::tempdir().unwrap();
+        write_identity_ticket(stage.path(), "one-use").unwrap();
+        assert_eq!(
+            pack_setup_handoff(stage.path()).unwrap(),
+            b"etc/credstore/tilo.ticket\n7\none-use"
         );
-        assert!(
-            !root.join("etc/tilo/ticket").exists(),
-            "the image carries no ticket unless the person asks for one"
+
+        let disk = tempfile::tempdir().unwrap();
+        let etc = disk.path().join("state/deploy/first/etc");
+        fs::create_dir_all(&etc).unwrap();
+        fs::create_dir_all(disk.path().join("state/os/first/var")).unwrap();
+        install_staged_onto_mounted_root(disk.path(), stage.path()).unwrap();
+        let credential = etc.join("credstore/tilo.ticket");
+        assert_eq!(fs::read(&credential).unwrap(), b"one-use");
+        assert_eq!(
+            fs::metadata(credential).unwrap().permissions().mode() & 0o777,
+            0o600
         );
     }
 
@@ -1772,7 +1798,7 @@ mod tests {
     /// a root: with no daemon to issue one here, it is told so and the image carries nothing.
     #[cfg(unix)]
     #[test]
-    fn an_image_that_joins_carries_a_ticket_and_no_identity() {
+    fn refused_join_leaves_no_ticket_or_identity() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("image");
         fs::create_dir(&root).unwrap();
@@ -1788,6 +1814,7 @@ mod tests {
         // No daemon serves this test: nothing is written, and the person is told why.
         let refused = apply_setup_handoff(&root, &profile, "").unwrap_err();
         assert!(refused.contains("ticket"), "{refused}");
+        assert!(!root.join("etc/credstore/tilo.ticket").exists());
         assert!(!root.join("etc/tilo/ticket").exists());
         assert!(
             !root.join("var/lib/tilo").exists(),

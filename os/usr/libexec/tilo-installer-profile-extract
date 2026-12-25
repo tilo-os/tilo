@@ -163,8 +163,10 @@ for disk in "${candidates[@]}"; do
   [ "$actual" = "$digest" ] || continue
   unpack="$tmp_dir/handoff-unpack"
   rm -rf "$unpack"
-  mkdir -p "$unpack"
-  "$staging_handoff" unpack-setup-handoff "$payload" "$unpack" || continue
+  # Any setup file may be private. Keep the entire tree owner-only from
+  # creation through the copy into /run, including new credential types.
+  install -d -m 0700 "$unpack" || continue
+  (umask 077 && "$staging_handoff" unpack-setup-handoff "$payload" "$unpack") || continue
   # The human root secret never leaves the setup machine: it lives in the
   # person's identity store, whose file provider keeps it in secrets/. A
   # payload that carries one is refused whole, not filtered.
@@ -183,12 +185,6 @@ for disk in "${candidates[@]}"; do
   rm -rf "$handoff_dir"
   install -d -m 0700 "$handoff_dir"
   cp -a "$unpack/." "$handoff_dir/"
-  find "$handoff_dir" -type d -exec chmod 0700 {} +
-  key="$handoff_dir/var/lib/tilo/device-private/keypair.bin"
-  if [ -f "$key" ]; then
-    chmod 0600 "$key"
-  fi
-  find "$handoff_dir" -type f -name '*.nmconnection' -exec chmod 0600 {} +
   # Folders the person brought from their old computer lie on this same medium, before the
   # handoff, which says where. The installer reads them from here straight onto the disk it
   # installs, so they never pass through memory.
