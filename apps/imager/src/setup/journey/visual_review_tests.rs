@@ -311,11 +311,18 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
         let root = app.harness().root_widget_mut();
         assert!(super::harness::control(root, "installer.target.media-unavailable").is_some());
         assert!(super::harness::control(root, "installer.next").is_none());
-        super::harness::assert_model_guide(root, "os-snapdragon");
+        super::harness::assert_model_guide(root, "?mode=os&family=os-snapdragon");
         // Replacing the report must replace the link too.
-        for (vendor, model, variant, family) in [
-            ("Apple", "Mac16,10", "Apple M4", "os-mac"),
-            ("Raspberry Pi", "5", "Rev 1.0", "os-sbc"),
+        for (vendor, model, variant, link) in [
+            ("Apple", "Mac16,10", "Apple M4", "#disk=apple-j773g"),
+            (
+                "Apple",
+                "Mac16,10",
+                "Apple M4 Pro",
+                "?mode=os&family=os-mac",
+            ),
+            ("Raspberry Pi", "5", "Rev 1.0", "?mode=os&family=os-sbc"),
+            ("Lenovo", "21N1", "OLED", "#disk=lenovo-21n1-oled"),
         ] {
             report.identity.manufacturer = Some(vendor.into());
             report.identity.model = Some(model.into());
@@ -323,7 +330,10 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
             let replacement = report.to_json().unwrap();
             app.edit(|preview| preview.target.import_bytes(None, &replacement).unwrap());
             app.settle();
-            super::harness::assert_model_guide(app.harness().root_widget_mut(), family);
+            super::harness::assert_model_guide(app.harness().root_widget_mut(), link);
+            if variant == "Apple M4" {
+                evidence(app.harness(), &format!("target-mac-{name}"));
+            }
         }
         app.click("installer.target.use-model");
         assert!(app.view(|preview| preview.target.report().is_none()));

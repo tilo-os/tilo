@@ -18,8 +18,12 @@ On the computer writing the disk, open that link and check the archive.
 Save the startup and recovery instructions before taking the test device offline.
 
 If Imager shows a QR code after reading your report, scan it with your
-phone. The code links to the Mac, Snapdragon or single-board computer
-section. It contains no hardware report or serial number. You can also
+phone. For a recognized Mac, Snapdragon laptop or single-board computer,
+the link can open the test guide for that model. Check the model, panel
+and revision before using it. If the guide opens a list, choose the
+matching model there. A Pi 5 report without an explicit D0 revision
+cannot pick a disk for you. The QR code contains only a public guide
+link. Your report and serial number stay on the computer. You can also
 open [the guide](https://tilo.so/docs/install/?mode=os) and select
 **Open Imager report**. Your browser reads the file locally.
 Check the exact model and revision before choosing any disk.

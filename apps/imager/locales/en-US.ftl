@@ -399,6 +399,7 @@ installer-hardware-summary = { $supported } supported, { $limited } limited, { $
 
 installer-hardware-summary-blocking = { $supported } supported, { $limited } limited, { $unsupported } unsupported and { $unverified } not verified. A component needed for the desktop is unsupported, so installation cannot continue until it is resolved.
 
+installer-hardware-summary-empty = No component details were reported.
 installer-hardware-summary-declared = A model name does not show whether Tilo runs on that computer. Name a manufacturer, model and variant or board, or import the hardware report produced on it.
 
 installer-hardware-summary-imported-check = The installer on that computer checks startup, disk changes and protection again before acting.

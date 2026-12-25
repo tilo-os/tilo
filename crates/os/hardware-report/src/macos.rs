@@ -65,6 +65,10 @@ mod tests {
         assert_eq!(imported.identity.source, ReportSource::Imported);
         assert_eq!(imported.identity.label(), "Apple MacBookAir10,1 (Apple M1)");
         assert_eq!(imported.architecture.as_deref(), Some("aarch64"));
+        assert_eq!(
+            imported.identity.development_guide().as_deref(),
+            Some("apple-j313")
+        );
         assert!(imported.blocks_install());
         assert_eq!(imported.summary().unsupported, 1);
         assert_eq!(

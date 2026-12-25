@@ -19,16 +19,16 @@ use super::{Commands, InstallerPreviewEffect};
 use crate::layout;
 use crate::release::{T14S_LCD, T14S_OLED, XPS_9345, YOGA_7X};
 use crate::setup::strings::{t, t_args};
-use crate::setup::support_report_view::model_label;
+use crate::setup::support_report_view::{mac_heading, model_label};
 
 pub(super) const DEDICATED_MEDIA: &str = "installer-preview-target-dedicated-media";
 pub(super) const CHECK_PANEL: &str = "installer-preview-check-thinkpad-panel";
 pub(super) const PANEL_NEEDED: &str = "installer-preview-target-thinkpad-panel";
 const NO_IMAGE: &str = "installer-preview-target-payload-missing";
 
-// Only a public family link crosses devices. Never encode firmware
-// strings or treat a development disk as a verified install target.
-pub(super) fn model_guide(reason: &str) -> Option<Column> {
+// Only catalogue keys can enter the QR code. This is an informational
+// handoff, independent of the signed media checks that enable installation.
+pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column> {
     let family = match reason {
         "installer-preview-target-apple-silicon" => "os-mac",
         "installer-preview-target-sd-board" => "os-sbc",
@@ -37,7 +37,22 @@ pub(super) fn model_guide(reason: &str) -> Option<Column> {
         }
         _ => return None,
     };
-    let url = format!("https://tilo.so/docs/install/?mode=os&family={family}");
+    let board = match reason {
+        NO_IMAGE | DEDICATED_MEDIA => match report_profile(report) {
+            Ok(profile @ (YOGA_7X | XPS_9345 | T14S_LCD | T14S_OLED)) => Some(profile.to_owned()),
+            _ => None,
+        },
+        "installer-preview-target-apple-silicon" | "installer-preview-target-sd-board"
+            if report.architecture.as_deref() == Some("aarch64") =>
+        {
+            report.identity.development_guide()
+        }
+        _ => None,
+    };
+    let url = match board {
+        Some(key) => format!("https://tilo.so/docs/install/#disk={key}"),
+        None => format!("https://tilo.so/docs/install/?mode=os&family={family}"),
+    };
     let code = QrWidget::new(url.as_bytes())
         .with_id("installer.target.guide-code")
         .with_width_at_most(156)
@@ -666,7 +681,7 @@ impl Target {
     pub(super) fn report_heading(&self) -> String {
         if let Some(report) = &self.report
             && self.media_destination().is_err()
-            && let Some(name) = model_label(report)
+            && let Some(name) = mac_heading(report).or_else(|| model_label(report))
         {
             return name;
         }
@@ -682,8 +697,8 @@ impl Target {
                     .with_id("installer.target.media-unavailable")
                     .with_live(tilo_ui_base::a11y::Politeness::Polite),
             ));
-            if self.report().is_some()
-                && let Some(guide) = model_guide(reason)
+            if let Some(report) = self.report()
+                && let Some(guide) = model_guide(reason, report)
             {
                 body = body.push(Box::new(guide));
             }
