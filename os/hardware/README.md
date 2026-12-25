@@ -1443,6 +1443,7 @@ embedded in the unified kernel image (UKI).
 | [Compute Module 4 Lite on the official IO Board](https://tilo.so/docs/install/#disk=raspberry-pi-cm4-io) | `raspberry-pi-cm4-io` | `bcm2711-rpi-cm4-io.dtb` |
 | [Raspberry Pi 5 Model B, original BCM2712](https://tilo.so/docs/install/#disk=raspberry-pi-5) | `raspberry-pi-5` | `bcm2712-rpi-5-b.dtb` |
 | [Raspberry Pi 5 Model B, BCM2712 D0](https://tilo.so/docs/install/#disk=raspberry-pi-5-d0) | `raspberry-pi-5-d0` | `bcm2712-d-rpi-5-b.dtb` |
+| [Raspberry Pi 500](https://tilo.so/docs/install/#disk=raspberry-pi-500) | `raspberry-pi-500` | `bcm2712-rpi-500.dtb` |
 
 The 4B, 400 and CM4 share a BCM2711 and use the same
 [U-Boot build](https://docs.u-boot.org/en/latest/board/broadcom/raspberrypi.html).
@@ -1471,7 +1472,7 @@ matching firmware tree alongside its board-specific UKI. On each stepping
 verify cold boot, SD access, USB keyboard, HDMI, networking and recovery from
 a second card before relying on the disk. Neither profile covers Pi 500 or CM5.
 
-For a **Pi 500**, build the separate `raspberry-pi-500` development disk.
+For a **Pi 500**, use the dedicated development image on a spare microSD card.
 The firmware loads Raspberry Pi’s `bcm2712-rpi-500.dtb`. Linux uses its
 own D0 tree with the [Pi 500 changes](https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/arch/arm64/boot/dts/broadcom/bcm2712-rpi-500.dts)
 for board identity, power key debounce and GPIO names. Physical qualification
