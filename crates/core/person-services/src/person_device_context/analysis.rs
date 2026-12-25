@@ -170,13 +170,20 @@ impl PersonServices {
         lease: Option<ExecutionLease>,
         signer: &[u8; 32],
     ) -> Result<AnalysisStatus, AnalysisHold> {
-        if request.expires_at_ms <= tilo_clock::unix_now_ms_i64() {
-            return Err(AnalysisHold::Expired);
-        }
         let host = self.analysis_host()?;
-        let input = self
+        let input = match self
             .claim_analysis_once(person, workspace, request, lease.clone(), signer)
-            .await?;
+            .await
+        {
+            Ok(input) => input,
+            Err(reason) => {
+                // A failed claim can also be a replay or an indeterminate
+                // storage failure. Only certify an intact, unspent slot.
+                return self
+                    .pre_claim_refusal(person, workspace, signer, reason)
+                    .await;
+            }
+        };
         // A claim is an irreversible decision, including interruption before the
         // first call. From this point the only successes are a proved result or spent.
         if lease.as_ref().is_some_and(|lease| !lease.is_live())

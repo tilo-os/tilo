@@ -133,7 +133,7 @@ impl Verified {
             return Err(AnalysisHold::Unavailable);
         }
         if scope.day_limit_micros == 0 {
-            return Err(AnalysisHold::Budget);
+            return Err(AnalysisHold::SpendLimitRequired);
         }
         fingerprint((&self.revision, scope))
     }
@@ -506,6 +506,30 @@ impl PersonServices {
         Ok(status)
     }
 
+    pub(super) async fn pre_claim_refusal(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        signer: &[u8; 32],
+        reason: AnalysisHold,
+    ) -> Result<AnalysisStatus, AnalysisHold> {
+        if matches!(
+            reason,
+            AnalysisHold::AlreadyAttempted | AnalysisHold::Unavailable
+        ) {
+            return Err(reason);
+        }
+        let _guard = DeviceContextWrite::acquire(person).await;
+        self.check_analysis_signer(person, workspace, signer)?;
+        let state = self
+            .load_device_context_store(person)
+            .map_err(|_| AnalysisHold::Unavailable)?;
+        if state.publication.analysis_once.is_some() {
+            return Err(AnalysisHold::AlreadyAttempted);
+        }
+        Ok(AnalysisStatus::NotStarted { reason })
+    }
+
     pub(crate) async fn claim_analysis_once(
         &self,
         person: &[u8; 32],
@@ -666,6 +690,18 @@ impl PersonServices {
                 input.learned_before,
                 &updates,
                 |facts| {
+                    // This callback runs in the blocking worker under the
+                    // Learned writer. The roster or permission may have changed
+                    // while we waited. Reuse the full current authorization
+                    // before publishing either the receipt or the document.
+                    let current = tokio::runtime::Handle::current().block_on(this.analysis_scope(
+                        &input.person,
+                        &input.workspace,
+                        AnalysisCheck::Current,
+                    ));
+                    if current.as_ref() != Ok(&input.scope) {
+                        return Err("The review is no longer authorized.".to_owned());
+                    }
                     this.inner
                         .device_context
                         .mutate_strict_quiet(

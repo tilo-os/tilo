@@ -179,7 +179,7 @@ pub(in crate::agents) async fn briefing_model(
         .spender
         .limit_micros
         .filter(|cap| *cap > 0)
-        .ok_or(AnalysisHold::Budget)?;
+        .ok_or(AnalysisHold::SpendLimitRequired)?;
     if check_budget {
         if tilo_model_gateway::pricing::listed_price_of(&selected.descriptor.id).is_none() {
             return Err(AnalysisHold::Budget);

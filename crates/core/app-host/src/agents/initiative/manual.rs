@@ -278,7 +278,7 @@ impl Initiative {
 /// is the initial activation only when the identity fields were made with
 /// the row and its history has never written state. A deletion is not a
 /// return to that initial activation.
-fn activation(doc: &automerge::Automerge, agent: &str) -> Option<String> {
+fn activation(doc: &automerge::Automerge, agent: &str, bind_limit: bool) -> Option<String> {
     use automerge::ReadDoc as _;
 
     if doc.queued_changes().next().is_some() {
@@ -330,12 +330,27 @@ fn activation(doc: &automerge::Automerge, agent: &str) -> Option<String> {
         _ => return None,
     };
     // Display is counter@actor and omits the transient actor-table index.
-    let identity = format!("{}:{op}", doc.hash_for_opid(op)?);
+    let mut identity = format!("{}:{op}", doc.hash_for_opid(op)?);
+    if bind_limit {
+        // Restoring a former amount after a stop is a new authorization.
+        // Do not bind the changing daily spend counter or unrelated edits.
+        let limits = doc.get_all(&row, "spend_limit_micros").ok()?;
+        match limits.as_slice() {
+            [(_, limit)] => identity.push_str(&format!(":{}:{limit}", doc.hash_for_opid(limit)?)),
+            [] => {}
+            _ => return None,
+        }
+    }
     Some(blake3::hash(identity.as_bytes()).to_hex().to_string())
 }
 
 impl Initiative {
-    async fn review_primary(&self, workspace: &str, person: &[u8; 32]) -> Option<(Agent, String)> {
+    async fn review_primary(
+        &self,
+        workspace: &str,
+        person: &[u8; 32],
+        bind_limit: bool,
+    ) -> Option<(Agent, String)> {
         use tilo_resource::Resource as _;
         use tilo_workspace_agent::WorkspaceAgents;
 
@@ -364,7 +379,7 @@ impl Initiative {
             .map(|agent| (agent.id.0.clone(), agent))
             .collect();
         let primary = discovery::primary_assistants(&roster).remove(person)?;
-        let state = activation(doc.document(), &primary.id.0)?;
+        let state = activation(doc.document(), &primary.id.0, bind_limit)?;
         Some((primary, state))
     }
 }
@@ -378,7 +393,7 @@ impl tilo_person_services::person_device_context::ReviewConsent for Initiative {
     ) -> AnalysisFuture<'a, AnalysisScope> {
         Box::pin(async move {
             let (primary, activation) = self
-                .review_primary(workspace, person)
+                .review_primary(workspace, person, true)
                 .await
                 .ok_or(AnalysisHold::Unavailable)?;
             let workspaces = &self.inner.workspaces;
@@ -402,6 +417,9 @@ impl tilo_person_services::person_device_context::ReviewConsent for Initiative {
             ) {
                 return Err(AnalysisHold::Paused);
             }
+            if primary.spend_limit_micros.unwrap_or_default() == 0 {
+                return Err(AnalysisHold::SpendLimitRequired);
+            }
             let (options, day_limit_micros) =
                 crate::agents::device_context::briefing::analysis_route(
                     workspaces,
@@ -415,7 +433,7 @@ impl tilo_person_services::person_device_context::ReviewConsent for Initiative {
                 return Err(AnalysisHold::Budget);
             }
             let (current, now) = self
-                .review_primary(workspace, person)
+                .review_primary(workspace, person, true)
                 .await
                 .ok_or(AnalysisHold::Changed)?;
             if now != activation
@@ -451,7 +469,7 @@ impl tilo_person_services::person_device_context::ReviewConsent for Initiative {
     ) -> std::pin::Pin<Box<dyn Future<Output = Option<ReviewEligibility>> + Send + 'a>> {
         Box::pin(async move {
             let (grant, seconds) = self.context_grant(workspace, person).await?;
-            let (primary, state) = self.review_primary(workspace, person).await?;
+            let (primary, state) = self.review_primary(workspace, person, false).await?;
             if primary.member() != grant.assistant || primary.created_at != grant.created_at {
                 return None;
             }

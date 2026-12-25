@@ -194,7 +194,10 @@ use std::sync::Arc;
 
 // The real projection belongs to the App Host. Here an explicit refusal
 // verifies what happens on either side of a previously valid offer.
+#[derive(Default)]
 struct TestRoute {
+    checked: tokio::sync::Notify,
+    paused: std::sync::atomic::AtomicBool,
     refuse: Option<(DeviceContextSections, i64)>,
 }
 impl ReviewConsent for TestRoute {
@@ -225,6 +228,10 @@ impl ReviewConsent for TestRoute {
                 assert_eq!(observed_at_ms, *at);
                 return Err(AnalysisHold::Incomplete);
             }
+            self.checked.notify_one();
+            if self.paused.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(AnalysisHold::Paused);
+            }
             Ok(AnalysisScope {
                 assistant: "guide".into(),
                 activation: "first".into(),
@@ -238,7 +245,7 @@ impl ReviewConsent for TestRoute {
 }
 
 fn bind(services: &PersonServices) -> Arc<dyn ReviewConsent> {
-    let route: Arc<dyn ReviewConsent> = Arc::new(TestRoute { refuse: None });
+    let route: Arc<dyn ReviewConsent> = Arc::new(TestRoute::default());
     services.bind_review_consent(Arc::downgrade(&route));
     route
 }
@@ -265,6 +272,7 @@ async fn evidence_hold_leaves_the_receipt_and_one_use_decision_untouched() {
     let sections = services.committed_sections(person, &state, "desk").unwrap();
     let refused: Arc<dyn ReviewConsent> = Arc::new(TestRoute {
         refuse: Some((sections, state.devices["desk"].updated_at_ms)),
+        ..TestRoute::default()
     });
     services.bind_review_consent(Arc::downgrade(&refused));
     assert!(matches!(
@@ -889,4 +897,70 @@ async fn an_existing_owner_correction_cannot_be_bypassed_by_an_unkeyed_fact() {
         .is_err()
     );
     assert_eq!(before, s.learned_version(&ws).unwrap());
+}
+
+#[tokio::test]
+async fn approval_is_checked_after_waiting_for_the_learned_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = crate::fixtures::hosting_device();
+    let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+    let s = PersonServices::of(host.workspaces());
+    let _route = bind(&s);
+    let who = owner.user_public_key;
+    let signer = &owner.device_public_key;
+    let ws = crate::fixtures::hosted(host.workspaces()).await.0;
+    let state = saved_upload(&s, &who, &ws, "writer");
+    save(&s, &who, &state);
+    let req = accept(current(&s, &who, &ws, signer).await.unwrap(), &state);
+    let input = s
+        .claim_analysis_once(&who, &ws, &req, None, signer)
+        .await
+        .unwrap();
+    for step in 1..=ANALYSIS_MAX_CALLS {
+        s.begin_learning_stage(&input, step).await.unwrap();
+    }
+    let route = Arc::new(TestRoute::default());
+    let current_route: Arc<dyn ReviewConsent> = route.clone();
+    s.bind_review_consent(Arc::downgrade(&current_route));
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let (release, locked) = std::sync::mpsc::channel();
+    let services = s.clone();
+    let workspace = ws.clone();
+    let writer = tokio::task::spawn_blocking(move || {
+        services
+            .change_learned(&who, &workspace, None, |_| {
+                entered.send(()).unwrap();
+                locked
+                    .recv_timeout(std::time::Duration::from_secs(20))
+                    .unwrap();
+                // The other writer leaves the version unchanged.
+                Err::<(), _>("no edits".to_owned())
+            })
+            .unwrap_err()
+    });
+    waiting.await.unwrap();
+    let publish = s.complete_learning(
+        &input,
+        "A reviewed claim",
+        vec![("A reviewed claim".into(), "[src:note-001]".into(), None)],
+    );
+    let pause = async {
+        route.checked.notified().await;
+        route
+            .paused
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        release.send(()).unwrap();
+    };
+    let (result, ()) = tokio::join!(publish, pause);
+    assert_eq!(writer.await.unwrap(), "no edits");
+    assert!(result.is_err());
+    assert!(s.learned_about(&ws).is_none());
+    assert!(matches!(
+        current(&s, &who, &ws, signer).await,
+        Ok(AnalysisStatus::Consumed)
+    ));
+    assert!(
+        !s.person_device_context_status(&who, Some(&ws))
+            .briefing_ready
+    );
 }
