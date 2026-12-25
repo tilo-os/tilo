@@ -3,8 +3,10 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
+import runpy
 import shutil
 import stat
 import struct
@@ -165,6 +167,43 @@ class HardwareProfileTest(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "unexpected Driver Store location"),
         ):
             stage_board_firmware.installed_packages(self.root, self.work)
+
+    def test_surface_collector_checks_the_laptop_before_reading_drivers(self):
+        profile = "x1e80100-microsoft-romulus15"
+        collector = stage_board_firmware.make_collector(profile, self.work)
+        export = ["--source", str(self.firmware)]
+        for name in stage_board_firmware.required_files(profile):
+            (self.firmware / name).write_bytes(b"fixture")
+
+        def run(sku, args):
+            result = subprocess.CompletedProcess([], 0, sku)
+            with (
+                patch.object(sys, "platform", "win32"),
+                patch.dict(os.environ, SystemRoot=str(self.root)),
+                patch.object(sys, "argv", [str(collector), *args]),
+                patch.object(subprocess, "run", return_value=result),
+            ):
+                runpy.run_path(str(collector), run_name="__main__")
+
+        for sku, args, hint in [
+            (b"Surface_Laptop_7th_Edition_2036", [], "13.8-inch"),
+            (b"Surface_Laptop_7th_Edition_For_Business_2036", export, "13.8-inch"),
+            (b"Surface_Laptop_7th_Edition_20370", export, "System Information"),
+            (b"Surface_Laptop_7th_Edition_With_Intel_For_Business_2108", export, "System Information"),
+            (b"", [], "identify this Surface"),
+        ]:
+            with self.subTest(sku=sku), patch.object(sys, "stderr", io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as stopped:
+                    run(sku, args)
+                self.assertEqual(stopped.exception.code, 1)
+                self.assertIn(hint, errors.getvalue())
+                self.assertNotIn("--source", errors.getvalue())
+                self.assertFalse((self.work / profile).exists())
+
+        run(b"Surface_Laptop_7th_Edition_For_Business_2037\r\n", export)
+        manifest = (self.work / profile / "manifest.json").read_text()
+        self.assertEqual(json.loads(manifest)["profile"], profile)
+        self.assertNotIn("Surface_Laptop", manifest)
 
     def test_collector_resolves_multiple_driver_conflicts_in_one_retry(self):
         profile = "x1e80100-dell-latitude-7455"
