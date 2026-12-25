@@ -216,11 +216,7 @@ pub(super) fn reviewed_note(
     let ("note", i) = slot(id)? else { return None };
     let notes = sections.notes.as_ref()?;
     let note = notes.get(i)?;
-    if note
-        .modified_iso
-        .parse::<jiff::Timestamp>()
-        .is_ok_and(|at| at.as_millisecond() > tilo_clock::unix_now_ms_i64())
-    {
+    if !note.profile_excerpt(tilo_clock::unix_now_ms_i64()) {
         return None;
     }
     let plain = |s: &str| clean_single_line(s.trim_end_matches(['.', '!', '。', '！']), usize::MAX);

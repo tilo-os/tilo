@@ -43,7 +43,7 @@ fn field(text: &str) -> String {
 fn approved_note(note: &NoteItem, observed: i64) -> NoteItem {
     // The enabled Notes collection includes imports. Preserve the signed
     // position and actual origin. Neither establishes who wrote a passage.
-    if !note.profile_excerpt(observed) {
+    if !note.documentary_excerpt(observed) {
         return NoteItem::default();
     }
     NoteItem {

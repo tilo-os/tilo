@@ -1458,7 +1458,7 @@ impl PersonServices {
             // or establish an editable property under this device's id.
             let mut sections = self.review_sections(person, &state, chosen)?;
             for note in sections.notes.iter_mut().flatten() {
-                if !note.profile_excerpt(chosen.updated_at_ms) {
+                if !note.documentary_excerpt(chosen.updated_at_ms) {
                     // Preserve positions and identities for citation and
                     // ambiguity checks. Never send a withheld passage.
                     note.excerpt.clear();

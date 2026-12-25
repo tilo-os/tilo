@@ -305,3 +305,43 @@ fn an_omitted_source_cannot_supply_a_baseline_identifier_or_a_planning_citation(
         Err(AnalysisHold::Incomplete)
     );
 }
+
+#[test]
+fn the_approved_projection_keeps_the_original_mixed_passage_before_graph_synthesis() {
+    use crate::agents::device_context::{DistillOutput, evidence, sources};
+
+    let observed = "2026-12-25T10:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_millisecond();
+    let raw = mixed();
+    let sections = evidence::approved(&raw, observed).unwrap();
+    let base = build_distill_input("Fixture", &sections);
+    assert!(!base.contains("jo@larch.example") && !base.contains("Printing tools"));
+    let first = sources::passage(&sections, "src:note-001").unwrap();
+    assert_eq!(first.at, "2026-12-22");
+    assert_eq!(first.observed_ms, None);
+    let audit = DeterministicAudit::analyze(&sections);
+    let sort = Stage2SortSummaryRecord::default();
+    let pass = ProfileGraph::new(&sections, &sort, &audit);
+    let graph = pass.input(&base);
+    let reply = serde_json::from_str(include_str!("mixed.json")).unwrap();
+    let plan = pass.planning_input(&base, reply).unwrap();
+    for input in [&graph, &plan] {
+        assert!(input.contains(&format!("Studio (2026-12-22): {EXCERPT}")));
+        assert!(input.contains("Calendar (2026-12-23): Indigo Press print review Dec 29."));
+        assert!(!input.contains("2026-12-22T"));
+    }
+    assert!(plan.contains("Eden Vale `advises` Larch Works [src:note-001]"));
+    let mut review: DistillOutput = serde_json::from_value(json!({"facts":[
+        {"text":"I prefer early meetings.","source":"[src:note-001]"},
+        {"text":"Quoted from Lin: I prefer early meetings.","source":"[src:note-001]"},
+        {"text":"Indigo Press print review Dec 29.","source":"[src:note-002]"}
+    ]}))
+    .unwrap();
+    assert_eq!(
+        evidence::ground(&sections, &DistillOutput::default(), &mut review),
+        Err(AnalysisHold::Incomplete)
+    );
+    assert!(review.facts.is_empty());
+}
