@@ -364,6 +364,10 @@ const offered = {state: 'fullOffered', version: 3, generation: '9007199254740993
   approval: 'learnFromSavedContextOnce', notesScope: 'mixedSavedExcerpts'};
 const approval = {version: 3, approval: 'learnFromSavedContextOnce',
   offerId: offered.offerId, expiresAtMs: offered.expiresAtMs};
+const unmetered = {...offered, dayLimitMicros: 'unmetered', offerId: 'aa'.repeat(32),
+  approval: 'learnFromSavedContextOnceUnmetered'};
+const unmeteredRetry = {...unmetered, offerId: 'bb'.repeat(32), approval: 'retryFailedSavedContextOnceUnmetered'};
+const decisionFor = ({version, offerId, expiresAtMs, approval}) => ({version, offerId, expiresAtMs, approval});
 const readOffer = (entry, options = strictCall()) => entry.invoke(offerTarget, {version: 3}, options);
 const learn = (entry, args = approval, options = strictCall()) => entry.invoke(submitTarget, args, options);
 const learned = {state: 'learned', facts: 4};
@@ -456,6 +460,131 @@ test('a finished first-profile failure requires its own disclosure and approval'
     await assert.rejects(learn(entry, retry));
     await assert.rejects(learn(entry));
     assert.equal(sent.length, 1);
+  }
+});
+
+test('the signed unmetered choice echoes only the matching four fields after a fresh disclosure', async () => {
+  for (const observed of [false, true]) {
+    for (const view of [unmetered, unmeteredRetry]) {
+      for (const notes of [false, true]) {
+        const terms = {...view};
+        if (!notes) {
+          terms.enabledSources = ['calendar'];
+          delete terms.notesScope;
+        }
+        let value;
+        const {entry, sent, runtime} = await analysisSession(({Invoke, Observe}) => {
+          if (Observe) return update(Observe.invocation, {state: 'succeeded', output: {value}});
+          value = Invoke.argument.Json.checkNoteOrigin ? supportsOrigin :
+            Invoke.target.address.action === 'analysis-offer' ? terms : learned;
+          return receipt(Invoke.invocation, observed ? 'Accepted' : completed(value));
+        });
+        runtime.peer.analysisNoteOrigin = true;
+        const decision = decisionFor(terms);
+        assert.equal(entry.analysisFullVersion, 3);
+        assert.deepEqual((await checkOrigin(entry)).output.value, supportsOrigin);
+        await assert.rejects(learn(entry, decision));
+        assert.deepEqual((await readOffer(entry)).output.value, terms);
+        assert.deepEqual((await checkOrigin(entry)).output.value, supportsOrigin);
+        for (const wrong of [offered.approval, 'retryFailedSavedContextOnce',
+          (view === unmetered ? unmeteredRetry : unmetered).approval, null, undefined]) {
+          await assert.rejects(learn(entry, {...decision, approval: wrong}));
+        }
+        await assert.rejects(learn(entry, {...decision, dayLimitMicros: 'unmetered'}));
+        const options = strictCall();
+        assert.deepEqual((await learn(entry, decision, options)).output.value, learned);
+        await assert.rejects(learn(entry, decision));
+        const requests = sent.filter(message => message.Invoke).map(message => message.Invoke);
+        assert.deepEqual(requests.map(request => request.argument.Json),
+          [originRequest, {version: 3}, originRequest, decision]);
+        assert.deepEqual(requests.at(-1), {invocation: options.invocation, target: submitTarget, argument: {Json: decision}});
+        assert.equal(sent.filter(message => message.Observe).length, observed ? 4 : 0);
+      }
+    }
+  }
+});
+
+test('a saved review never infers a spending mode or promotes a finite choice', async () => {
+  for (const view of [offered, {...offered, approval: 'retryFailedSavedContextOnce'}, unmetered, unmeteredRetry]) {
+    const unlimited = view.dayLimitMicros === 'unmetered';
+    const invalid = [undefined, null, false, 0, -1, 0.1, 2 ** 53, '', '0', '100', 'none', 'Unmetered',
+      'unmetered ', {}, [], unlimited ? 1 : 'unmetered'];
+    let response;
+    const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(response)));
+    for (const dayLimitMicros of invalid) {
+      response = {...view, dayLimitMicros};
+      await assert.rejects(readOffer(entry), {code: 'unanswered'});
+      await assert.rejects(learn(entry, decisionFor(view)));
+    }
+    assert.ok(sent.every(m => m.Invoke.target.address.action === 'analysis-offer'));
+  }
+});
+
+test('a changed spending mode needs a new offer and cannot revive an earlier decision', async () => {
+  for (const [before, after] of [[offered, unmetered], [unmeteredRetry, offered]]) {
+    const answers = [before, after, before, after, learned];
+    const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(answers.shift())));
+    await readOffer(entry);
+    await readOffer(entry);
+    await assert.rejects(learn(entry, decisionFor(before)));
+    await assert.rejects(learn(entry, {...decisionFor(after), approval: before.approval}));
+    await assert.rejects(readOffer(entry));
+    await assert.rejects(learn(entry, decisionFor(before)));
+    await readOffer(entry);
+    assert.deepEqual((await learn(entry, decisionFor(after))).output.value, learned);
+    assert.equal(sent.filter(m => m.Invoke.target.address.action === 'analyze-once').length, 1);
+  }
+});
+
+test('the same signed ID cannot describe conflicting terms, even in a later observation', async () => {
+  for (const change of [offered, unmeteredRetry, {generation: '2'}, {destination: 'Other'}, {model: 'Other'},
+    {parts: 2}, {recordedAtMs: 1}, {enabledSources: ['notes']}, {expiresAtMs: unmetered.expiresAtMs - 1}]) {
+    const changed = {...unmetered, ...change, offerId: unmetered.offerId};
+    const replies = [unmetered, changed, unmetered];
+    const {entry, sent} = await analysisSession(({Invoke, Observe}) => Invoke ? receipt(Invoke.invocation)
+      : update(Observe.invocation, {state: 'succeeded', output: {value: replies.shift()}}));
+    await readOffer(entry);
+    await assert.rejects(readOffer(entry));
+    await assert.rejects(learn(entry, decisionFor(changed)));
+    await assert.rejects(readOffer(entry));
+    await assert.rejects(learn(entry, decisionFor(unmetered)));
+    assert.equal(sent.filter(m => m.Invoke).length, 3);
+  }
+});
+
+test('an unmetered offer still expires and requires the same admitted v3 peer', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (const change of ['expired', 'downgrade', 'admission']) {
+    const view = {...unmeteredRetry, expiresAtMs: now + 100};
+    const {entry, sent, runtime} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(view)));
+    await readOffer(entry);
+    if (change === 'expired') now = view.expiresAtMs;
+    if (change === 'downgrade') runtime.peer.analysisFullVersion = 2;
+    if (change === 'admission') runtime.peer.analysisAdmitted = () => false;
+    await assert.rejects(learn(entry, decisionFor(view)));
+    assert.equal(sent.length, 1);
+  }
+});
+
+test('only an uncharged refusal can lead from a finite attempt to a new unmetered decision', async () => {
+  for (const result of [null, {state: 'consumed'}, {state: 'held', reason: 'changed'},
+    {state: 'notStarted', reason: 'changed'}]) {
+    const answers = [offered, result, unmetered, learned];
+    const {entry, sent} = await analysisSession(({Invoke}) => {
+      const value = answers.shift();
+      return value ? receipt(Invoke.invocation, completed(value)) : {};
+    });
+    await readOffer(entry);
+    if (result) assert.deepEqual((await learn(entry)).output.value, result);
+    else await assert.rejects(learn(entry));
+    await readOffer(entry);
+    await assert.rejects(learn(entry));
+    assert.equal(sent.length, 3);
+    const submit = learn(entry, decisionFor(unmetered));
+    if (result?.state === 'notStarted') assert.deepEqual((await submit).output.value, learned);
+    else await assert.rejects(submit);
+    assert.equal(sent.length, result?.state === 'notStarted' ? 4 : 3);
   }
 });
 
@@ -632,7 +761,7 @@ test('analysis requires complete and representable review metadata and a canonic
   let value;
   const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(value)));
   for (const generation of ['1', '2', '9007199254740993', '18446744073709551615']) {
-    value = {...offered, generation};
+    value = {...offered, generation, offerId: generation.padStart(64, '0')};
     assert.equal((await readOffer(entry)).output.value.generation, generation);
   }
   const invalid = [undefined, 2, '', '0', '01', '-2', '1.5', '2e3', ' 1', '1 ', '+1', '18446744073709551616'];

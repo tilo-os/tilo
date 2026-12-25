@@ -125,6 +125,16 @@ function currentRecord(value) {
     Number.isFinite(new Date(recordedAtMs).getTime());
 }
 
+// An explicit unlimited offer requires its own disclosure. Never upgrade a
+// finite approval, or infer the absence of a ceiling from a missing amount.
+function analysisApproval({dayLimitMicros, approval}) {
+  if (dayLimitMicros === 'unmetered') {
+    return approval === 'learnFromSavedContextOnceUnmetered' || approval === 'retryFailedSavedContextOnceUnmetered';
+  }
+  return Number.isSafeInteger(dayLimitMicros) && dayLimitMicros > 0 &&
+    (approval === 'learnFromSavedContextOnce' || approval === 'retryFailedSavedContextOnce');
+}
+
 function analysisValue(value, submit) {
   switch (value?.state) {
     case 'notStarted': return submit && fields(value, ['state', 'reason']) &&
@@ -138,10 +148,8 @@ function analysisValue(value, submit) {
       const notes = value.enabledSources.includes('notes');
       return fields(value, notes ? [...offerFields, 'notesScope'] : offerFields) &&
         (!notes || value.notesScope === 'mixedSavedExcerpts') &&
-        (value.approval === 'learnFromSavedContextOnce' || value.approval === 'retryFailedSavedContextOnce') &&
-        validOffer(value) && currentRecord(value) && value.maxCalls === 7 &&
+        analysisApproval(value) && validOffer(value) && currentRecord(value) && value.maxCalls === 7 &&
         Number.isInteger(value.parts) && value.parts > 0 && value.parts <= 0xffffffff &&
-        Number.isSafeInteger(value.dayLimitMicros) && value.dayLimitMicros > 0 &&
         typeof value.model === 'string' && value.model.trim().length > 0 &&
         typeof value.destination === 'string' && value.destination.trim().length > 0 &&
         value.enabledSources.every(source => sources.has(source)) &&
@@ -186,7 +194,7 @@ function analysisDevice(peer, entry) {
       args.checkNoteOrigin === 'appleNotes';
     if (readback ? args != null && !fields(args, [])
       : args?.version !== 3 || (!probe && !fields(args, submit ? approvalFields : ['version']))) throw fail();
-    if (submit && (spent || !offer || args.approval !== offer.approval || !validOffer(args) ||
+    if (submit && (spent || !offer?.armed || args.approval !== offer.approval || !validOffer(args) ||
         args.offerId !== offer.id || args.expiresAtMs !== offer.expires)) throw fail();
 
     // Disarm before dispatch, including a disconnect before the first receipt.
@@ -196,7 +204,7 @@ function analysisDevice(peer, entry) {
         pending = invocation;
         latestRead = undefined;
       } else latestRead = invocation;
-      offer = null;
+      if (offer) offer.armed = false;
     }
     const deadline = Date.now() + ACTION_TIMEOUT_MS;
     let stop, stopped = false;
@@ -236,13 +244,23 @@ function analysisDevice(peer, entry) {
         // A concurrent spent receipt wins. A read begun before this
         // refusal may not restore the old offer or arm its replacement.
         if (pending !== invocation) throw fail();
-        refused.add(args.offerId);
+        refused.add(offer.id);
         latestRead = pending = undefined;
         spent = false;
       }
       if (value.state === 'fullOffered') {
         if (submit || refused.has(value.offerId)) throw fail();
-        if (!spent) offer = {id: value.offerId, expires: value.expiresAtMs, approval: value.approval};
+        // The signed ID binds all disclosed terms. Re-reading the same offer
+        // is fine, but a change of terms needs a new ID, even after a reset.
+        const terms = JSON.stringify(offerFields.map(name => value[name]));
+        if (offer?.id === value.offerId && offer.terms !== terms) {
+          refused.add(value.offerId);
+          throw fail();
+        }
+        if (!spent) {
+          if (offer && offer.id !== value.offerId) refused.add(offer.id);
+          offer = {id: value.offerId, expires: value.expiresAtMs, approval: value.approval, terms, armed: true};
+        }
       }
       return {invocation, state: 'succeeded', output: {value}};
     } catch {
