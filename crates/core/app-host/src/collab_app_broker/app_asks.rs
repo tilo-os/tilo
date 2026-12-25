@@ -55,8 +55,8 @@ struct Kept {
     /// While it waits: the connection's provider an approve sends it again through, and its
     /// record.
     waiting: Option<(ConnectionActionProvider, RecordRef)>,
-    /// Only a page approval in flight has this fence. A withdrawal raises it before the
-    /// provider can deliver the call, even while its admission is still being written.
+    /// An approval in flight. For a page this also fences delivery if the page withdraws
+    /// while admission is still being written.
     admitting: Option<Arc<AtomicBool>>,
     /// The follows of it that wait for it to move.
     watching: Vec<tokio::sync::oneshot::Sender<()>>,
@@ -140,10 +140,10 @@ impl AppAsks {
         Some(self.records.get_or_init(|| (records, store)))
     }
 
-    /// Keep a page's observer on the same call while the provider admits the approval.
+    /// Keep the app's observer on the same call while the provider admits the approval.
     /// Releasing it earlier lets a follow see a missing invocation while the admission is
-    /// still being journaled, which the page correctly treats as a denial.
-    fn admit_page(
+    /// still being journaled, which looks like a lost call to the app.
+    fn admit(
         self: &Arc<Self>,
         provider: ConnectionActionProvider,
         caller: Caller,
@@ -173,7 +173,7 @@ impl AppAsks {
                 }))
             );
             // Only an admitted invocation has an observable provider. A rejection or a
-            // dropped admission ends the original question without approving the page.
+            // dropped admission ends the original question here.
             let refused = match answer {
                 Some(Ok(InvocationReceipt {
                     status:
@@ -191,21 +191,21 @@ impl AppAsks {
                 .moved(invocation, refused)
                 .is_some();
             if !transferred && accepted {
-                // The page went away before the provider had a handle to cancel.
+                // The app withdrew before the provider had a handle to cancel.
                 provider.cancel(&caller, &invocation).then(|_| {});
             }
         });
         Ok(())
     }
 
-    /// A page can withdraw during admission too, after its card has left the asked store.
+    /// An app can withdraw during admission too, after its card has left the asked store.
     fn withdraw(&self, invocation: InvocationId, at: &RecordRef) {
         if let Some((_, store)) = self.records.get() {
             store.withdraw(at, NO_LONGER_ASKED);
         }
         let mut calls = self.calls.lock_recover();
         if let Some(kept) = calls.by_id.get(&invocation)
-            && kept.local_peer.is_some()
+            && (kept.local_peer.is_some() || kept.admitting.is_some())
             && kept.waiting.is_some()
         {
             if let Some(fence) = &kept.admitting {
@@ -637,54 +637,36 @@ impl AskedDispatch for AppAsks {
         _: &serde_json::Value,
     ) -> Result<(), ActionCallError> {
         let invocation = request.invocation;
-        let (caller, page) = {
+        let (provider, caller, page) = {
             let calls = self.calls.lock_recover();
             let kept = calls.by_id.get(&invocation).ok_or_else(not_waiting)?;
-            let page = kept.local_peer.and_then(|peer| {
-                let (provider, at) = kept.waiting.as_ref()?;
-                tilo_desktop_model::window_share::page_window(&kept.app).then(|| {
-                    (
-                        provider.clone(),
-                        peer,
-                        kept.app.clone(),
-                        at.workspace.clone(),
-                    )
-                })
-            });
-            let caller = kept.caller.clone();
+            let (provider, at) = kept.waiting.as_ref().ok_or_else(not_waiting)?;
+            let page = kept
+                .local_peer
+                .filter(|_| tilo_desktop_model::window_share::page_window(&kept.app))
+                .map(|peer| (peer, kept.app.clone(), at.workspace.clone()));
+            let admission = (provider.clone(), kept.caller.clone(), page);
             drop(calls);
-            (caller, page)
+            admission
         };
         // The engine may have gone while the card was open. Never let an approval launch a
         // replacement or fall through to another window that happened to become active.
-        if let Some((provider, peer, app, workspace)) = page {
-            if provider
+        if let Some((peer, app, workspace)) = page
+            && provider
                 .state
                 .ready_delivery(&app, &workspace, None, &request.target.address)
                 .is_none_or(|(publisher, _)| publisher != peer)
-            {
-                self.withdrawn(&caller, invocation, NO_LONGER_ASKED);
-                return Err(not_waiting());
-            }
-            let asks = provider
-                .state
-                .app_asks
-                .get()
-                .cloned()
-                .ok_or_else(not_waiting)?;
-            return asks.admit_page(provider, caller, request);
+        {
+            self.withdrawn(&caller, invocation, NO_LONGER_ASKED);
+            return Err(not_waiting());
         }
-        let (provider, _) = self
-            .calls
-            .lock_recover()
-            .moved(invocation, None)
+        let asks = provider
+            .state
+            .app_asks
+            .get()
+            .cloned()
             .ok_or_else(not_waiting)?;
-        provider.invoke(&caller, request).then(move |answered| {
-            if let Some(Err(error)) = answered {
-                tracing::warn!(%error, ?invocation, "an app's approved call was not admitted again");
-            }
-        });
-        Ok(())
+        asks.admit(provider, caller, request)
     }
 
     fn declined(&self, _: &Caller, invocation: InvocationId) -> Result<(), ActionCallError> {

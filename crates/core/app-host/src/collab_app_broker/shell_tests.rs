@@ -1361,17 +1361,26 @@ fn connect_page<'a>(
     instance: u64,
     page: &'a str,
 ) -> Driven<'a, (Endpoint, Record)> {
+    connect_publisher(host, instance, BROWSER, allow_permission(page))
+}
+
+fn connect_publisher<'a>(
+    host: &'a Device,
+    instance: u64,
+    app: &'a str,
+    action: tilo_actions::ActionDescriptor,
+) -> Driven<'a, (Endpoint, Record)> {
     Box::pin(async move {
         host.launched
-            .record_in(std::process::id(), BROWSER, &host.workspace, Some(instance));
-        let (mut browser, taken) = host.app(&launch_opening(BROWSER, &host.workspace)).await;
+            .record_in(std::process::id(), app, &host.workspace, Some(instance));
+        let (mut endpoint, taken) = host.app(&launch_opening(app, &host.workspace)).await;
         taken.await;
-        let channel = browser
-            .open_as(BROWSER, &host.workspace)
+        let channel = endpoint
+            .open_as(app, &host.workspace)
             .await
-            .expect("the Browser opens its record");
+            .expect("the app opens its record");
         assert_eq!(
-            browser
+            endpoint
                 .call(Operation::Subscribe {
                     record: channel.clone(),
                     topic: Topic::Invocations { stable_ids: true },
@@ -1379,12 +1388,9 @@ fn connect_page<'a>(
                 .await,
             Ok(Reply::Subscribed)
         );
-        let (surface, _) = runtime_collab::SurfacePublication::next(
-            None,
-            std::slice::from_ref(&allow_permission(page)),
-        );
+        let (surface, _) = runtime_collab::SurfacePublication::next(None, &[action]);
         assert_eq!(
-            browser
+            endpoint
                 .call(Operation::Publish {
                     record: channel.clone(),
                     publication: Publication::Surface(serde_json::to_string(&surface).unwrap()),
@@ -1392,7 +1398,7 @@ fn connect_page<'a>(
                 .await,
             Ok(Reply::Done)
         );
-        (browser, channel)
+        (endpoint, channel)
     })
 }
 
@@ -1566,15 +1572,15 @@ fn withdrawing_a_stopped_prompts_call(asking: &mut PageAsking) -> Driven<'_, ()>
     })
 }
 
-/// Hold just the next journal write, so the page can follow its approved call between
+/// Hold just the next journal write, so the app can follow its approved call between
 /// the person's answer and the provider actually admitting it.
 fn hold_admission(
-    asking: &PageAsking,
+    host: &Device,
 ) -> (
     tokio::sync::oneshot::Receiver<()>,
     std::sync::mpsc::Sender<()>,
 ) {
-    let broker = asking.host.daemon.fanout.app_broker().unwrap();
+    let broker = host.daemon.fanout.app_broker().unwrap();
     let (writing, started) = tokio::sync::oneshot::channel();
     let writing = Mutex::new(Some(writing));
     let (release, released) = std::sync::mpsc::channel();
@@ -1600,6 +1606,82 @@ fn hold_admission(
     (started, release)
 }
 
+/// A workspace question, unlike a page's, is held on the shared invocation record.
+#[tokio::test(flavor = "current_thread")]
+async fn an_approved_document_call_stays_observable_until_admission() {
+    use tilo_actions::remote::{
+        InvokeRequest, ReceiptStatus, RemoteActionMessage, application_action_target,
+    };
+
+    let _home = device_identity();
+    let host = device_with_shell().await;
+    let workspaces = host.record_host.workspaces();
+    let app = "so.tilo.calendar";
+    let offer = tilo_actions::published::Offer {
+        resource: "tl:so.tilo.calendar:root",
+        resource_kind: "tl.so.tilo.calendar.Calendars",
+        action: "new_event",
+        label: "New event",
+        description: None,
+        kind: tilo_actions::ActionKind::Outside,
+        operation: tilo_actions::OperationKind::Document,
+        confirm: true,
+        asks: vec![],
+        keywords: vec![],
+        icon: None,
+    };
+    let action = tilo_actions::ActionDescriptor::offered(&offer, "Calendar");
+    let (mut window, channel) = connect_publisher(&host, WINDOW, app, action).await;
+    let target = application_action_target(&host.workspace, app, offer.resource, offer.action);
+    let mut request = InvokeRequest::plain(target, serde_json::Map::new());
+    request.asks = true;
+    let invocation = request.invocation;
+    let answer = remote_action(&mut window, &channel, RemoteActionMessage::Invoke(request)).await;
+    assert!(
+        matches!(
+            answer,
+            RemoteActionMessage::Receipt(tilo_actions::remote::InvocationReceipt {
+                status: ReceiptStatus::Accepted,
+                ..
+            })
+        ),
+        "{answer:?}"
+    );
+    let person =
+        tilo_actions::remote::Caller::local_person(hex::encode(root(3).verifying_key().to_bytes()));
+    let questions = workspaces
+        .asked_store()
+        .unwrap()
+        .waiting_in(&host.workspace);
+    let [asked] = questions.as_slice() else {
+        panic!("one workspace question: {questions:?}");
+    };
+    assert_eq!(asked.invocation, invocation);
+    let (writing, release) = hold_admission(&host);
+    let approve = resolving(&asked.asked.record, "approve");
+    workspaces
+        .resolve_asked(&person, &approve)
+        .await
+        .unwrap()
+        .unwrap();
+    tilo_test_env::within("the approved document edit to reach the journal", writing)
+        .await
+        .unwrap();
+    let observed = remote_action(
+        &mut window,
+        &channel,
+        RemoteActionMessage::Observe {
+            invocation,
+            correlation: 7,
+            wait_ms: None,
+            seen: None,
+        },
+    )
+    .await;
+    release.send(()).unwrap();
+    assert_eq!(stands(&observed), ReceiptStatus::Accepted);
+}
+
 /// A website can withdraw a request while the person is answering it. Hold the provider
 /// at the journal barrier so the withdrawal definitely precedes delivery to the page.
 #[tokio::test(flavor = "current_thread")]
@@ -1608,7 +1690,7 @@ async fn a_page_prompt_withdrawn_during_admission_never_reaches_the_window() {
     let (mut asking, _home) = page_asking().await;
     let (invocation, asked) =
         raise_prompt(&mut asking, (11, "https://meet.example", "camera")).await;
-    let (writing, release) = hold_admission(&asking);
+    let (writing, release) = hold_admission(&asking.host);
     let accepted = asking
         .workspaces
         .resolve_asked(&asking.person, &resolving(&asked.asked.record, "approve"))
@@ -1673,7 +1755,7 @@ fn approving_a_sites_prompt(asking: &mut PageAsking) -> Driven<'_, ()> {
     Box::pin(async move {
         use tilo_actions::remote::ReceiptStatus;
         let (invocation, asked) = raise_prompt(asking, (9, "https://meet.example", "camera")).await;
-        let (writing, release) = hold_admission(asking);
+        let (writing, release) = hold_admission(&asking.host);
         let at = asked.asked.record.clone();
         let resolve = resolving(&at, "approve");
         let resolved = asking
