@@ -465,3 +465,76 @@ fn the_approved_projection_keeps_the_original_mixed_passage_before_graph_synthes
     );
     assert!(review.facts.is_empty());
 }
+
+#[test]
+fn profile_pressure_preserves_observations_and_the_entire_audited_master() {
+    use crate::agents::device_context::{CompanyBlueprintRecord, DistillOutput};
+
+    let sections = mixed();
+    let mut audit = DeterministicAudit::analyze(&sections);
+    audit.conflicts.push(SourceConflictRecord {
+        topic: "Print review".into(),
+        claim_a: "Dec 27".into(),
+        claim_b: "Dec 29".into(),
+        source_ref_a: "src:note-001".into(),
+        source_ref_b: "src:note-002".into(),
+        ..Default::default()
+    });
+    let base = format!(
+        "{}\n=== STAGE 4 OUTPUT\n{{}}\nGrüße! [src:note-002]",
+        build_distill_input("Fixture", &sections)
+    );
+    let goal = json!({"title":"Review prints", "sourceRefs":["src:note-001"],
+        "evidence":EXCERPT.repeat(80), "provenance":"source-verified"});
+    let mut sort = serde_json::from_value(json!({"sortedGoals":[goal]})).unwrap();
+    audit.audit_stage2_sort(&mut sort);
+    let pass = ProfileGraph::new(&sections, &sort, &audit);
+    let graph = pass.input(&base);
+    let reply = serde_json::from_str(include_str!("mixed.json")).unwrap();
+    let mut company = pass.planning_input(&base, reply).unwrap();
+    let limit = base.len() + 6_000;
+    let master = company.split_once("=== STAGE 2").unwrap().0.to_owned();
+    assert!(master.contains("Eden Vale `advises` Larch Works"));
+    assert!(master.contains("[Hidden Risk] **Review window**"));
+    assert!(master.contains("Dec 27 vs Dec 29"));
+    for (stage, original) in [(4, graph), (5, company.clone())] {
+        assert!(original.len() > limit);
+        let body = original.fit(stage, limit).unwrap();
+        assert!(body.len() <= limit && body.starts_with(&base));
+        assert!(body.contains("Review prints") && body.contains("source-verified"));
+        if stage == 5 {
+            assert!(body.starts_with(&master));
+        }
+    }
+    let mut diagram: CompanyBlueprintRecord =
+        serde_json::from_value(json!({"companyGoals":[goal]})).unwrap();
+    audit.audit_stage3_company(&mut diagram);
+    company.append_company(&diagram);
+    let plan = company.clone().fit(6, limit).unwrap();
+    assert!(plan.starts_with(&master) && plan.contains("companyGoals"));
+    let verified = "\nAdditional verification: Änderungen am 29.\n";
+    company.verified(verified);
+    let draft: DistillOutput = serde_json::from_value(json!({
+        "lifeSummary":"Die Druckprüfung steht aus.",
+        "sayVsDoAudit":"Preparation and delivery dates differ. ".repeat(1100),
+        "facts":[{"text":"Review prints Dec 27.","source":"[src:note-001]"}],
+        "sourceConflicts":audit.conflicts,
+    }))
+    .unwrap();
+    company.append_ceo(&draft);
+    let full = company.clone().fit(7, company.len()).unwrap();
+    assert_eq!(full, &*company);
+    let critique = company.clone().fit(7, limit).unwrap();
+    assert!(critique.starts_with(&master) && critique.contains(verified));
+    let tail = critique.rsplit_once("=== STAGE 4").unwrap().1;
+    let reviewed: DistillOutput = serde_json::from_str(tail.split_once('\n').unwrap().1).unwrap();
+    assert_eq!(reviewed.facts[0].text, draft.facts[0].text);
+    assert_eq!(reviewed.facts[0].source, draft.facts[0].source);
+    assert_eq!(reviewed.source_conflicts, draft.source_conflicts);
+    assert_eq!(reviewed.life_summary, draft.life_summary);
+    assert!(reviewed.say_vs_do_audit.is_empty());
+    assert_eq!(
+        company.fit(7, critique.len() - 1),
+        Err(AnalysisHold::Incomplete)
+    );
+}

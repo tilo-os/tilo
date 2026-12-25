@@ -676,3 +676,40 @@ fn full_review_prices_the_complete_saved_projection_before_any_request() {
         assert_eq!(total <= 2_000_000, affordable, "{total}");
     }
 }
+
+#[test]
+fn the_profile_budget_counts_both_messages_including_utf8_and_framing() {
+    let model = ModelDescriptor::new(SOL);
+    let system = format!(
+        "{}{}\n\n{SAVED}",
+        prompts::CRITICAL_REVIEW_SYSTEM_PROMPT,
+        ground_instructions()
+    );
+    let bytes = handoff::capacity(&model, 16_384, system.len());
+    assert_eq!(bytes + system.len(), 411_648);
+    let instructions = system.len() - SAVED.len() - 2;
+    assert_eq!(
+        limits(&model, bytes + instructions, 725).unwrap().2,
+        411_648
+    );
+    assert_eq!(
+        limits(&model, bytes + instructions + 1, 725),
+        Err(AnalysisHold::Incomplete)
+    );
+    let raw = "a".repeat(bytes - "歌".len()) + "歌";
+    let at_limit = handoff::Input::from(raw.clone());
+    let linked = tilo_person_services::model_answers::Linked {
+        provider: "Fixture".into(),
+        provider_id: "fixture".into(),
+        protocol: tilo_person_services::model_answers::ProviderProtocol::OpenAiCompatible,
+        model,
+    };
+    assert_eq!(
+        at_limit.ordinary(Some(7), &(linked, Some(16_384)), 128_000, system.len()),
+        Some((raw.clone(), 128_000))
+    );
+    assert_eq!(
+        handoff::Input::from(raw + "!").fit(7, bytes),
+        Err(AnalysisHold::Incomplete)
+    );
+}
