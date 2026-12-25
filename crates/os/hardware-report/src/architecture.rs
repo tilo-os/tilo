@@ -27,7 +27,24 @@ pub(super) fn snapdragon_x_board(board: &str) -> Option<(&'static str, &'static 
 #[must_use]
 pub fn names_snapdragon_x(text: &str) -> bool {
     let name = text.to_ascii_lowercase().replace("(r)", "");
-    if snapdragon_x_board(name.trim()).is_some() {
+    // Windows can report the same Surface family for different processors.
+    // Only complete system SKUs rule out generic media without a CPU name.
+    // https://learn.microsoft.com/surface/surface-system-sku-reference
+    if snapdragon_x_board(name.trim()).is_some()
+        || matches!(
+            name.trim(),
+            "surface_laptop_7th_edition_2036"
+                | "surface_laptop_7th_edition_2037"
+                | "surface_laptop_7th_edition_for_business_2036"
+                | "surface_laptop_7th_edition_for_business_2037"
+                | "surface_pro_11th_edition_2076"
+                | "surface_pro_11th_edition_for_business_2085"
+                | "surface_pro_with_5g_11th_edition_2077"
+                | "surface_pro_with_5g_11th_edition_2078"
+                | "surface_pro_with_5g_11th_edition_for_business_2077"
+                | "surface_pro_with_5g_11th_edition_for_business_2078"
+        )
+    {
         return true;
     }
     let mut words = name
