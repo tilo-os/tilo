@@ -190,20 +190,22 @@ fn chosen(provider: Provider, services: AccountServices) -> AccountServices {
 
 /// Read the approval without exposing any other sign-in or its browser URL.
 pub(super) fn mail_approval(root: &Path, person: Option<[u8; 32]>, id: &str) -> MailApproval {
-    let entries = begun();
-    let Some(entry) = entries.get(id) else {
+    let now = now_ms();
+    let Some(failure) = begun()
+        .get(id)
+        .filter(|entry| {
+            Some(entry.person) == person
+                && entry.root == root
+                && entry.until_ms > now
+                && matches!(entry.flow, Flow::OauthMail { .. })
+        })
+        .map(|entry| entry.failed.clone())
+    else {
         return MailApproval::default();
     };
-    if Some(entry.person) != person
-        || entry.root != root
-        || entry.until_ms <= now_ms()
-        || !matches!(entry.flow, Flow::OauthMail { .. })
-    {
-        return MailApproval::default();
-    }
     MailApproval {
-        waiting: entry.failed.is_none(),
-        failure: entry.failed.clone().unwrap_or_default(),
+        waiting: failure.is_none(),
+        failure: failure.unwrap_or_default(),
     }
 }
 
