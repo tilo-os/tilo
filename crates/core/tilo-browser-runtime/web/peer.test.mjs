@@ -637,6 +637,45 @@ test('analysis unchanged passive states never trigger another version or a spend
   assert.ok(sent.every(m => m.Invoke.target.address.action === 'analysis-offer' && m.Invoke.argument.Json.version === 3));
 });
 
+test('the private Mac device entry rejects notStarted in a correlated strict status and never rearms', async () => {
+  const changedChoice = {state: 'notStarted', reason: 'changed'};
+  const revised = {...offered, offerId: 'ab'.repeat(32), dayLimitMicros: 750_000};
+  const reconsidered = {...approval, offerId: revised.offerId};
+  const paths = ['receipt', 'observation', 'decorated'];
+  for (const path of paths) {
+    const invalid = path === 'decorated'
+      ? {...changedChoice, hasContext: true, briefingReady: true, distillationPending: false}
+      : changedChoice;
+    let statusId, attempts = 0, offers = 0;
+    const {entry, sent} = await analysisSession(({Invoke, Observe, CatalogueRequest}) => {
+      if (CatalogueRequest) return {CatalogueResponse: {result: {Ok: {rows: []}}}};
+      if (Observe) {
+        assert.equal(Observe.invocation, statusId);
+        return update(statusId, {state: 'succeeded', output: {value: invalid}});
+      }
+      if (Invoke.target.address.action === 'analysis-offer') {
+        return receipt(Invoke.invocation, completed(++offers === 1 ? offered : revised));
+      }
+      if (Invoke.target.address.action === 'analyze-once') {
+        attempts++;
+        return {};
+      }
+      assert.deepEqual(Invoke.target, analysis('status'));
+      assert.equal(Invoke.invocation, statusId);
+      return receipt(statusId, path === 'observation' ? 'Accepted' : completed(invalid));
+    });
+    await readOffer(entry);
+    await assert.rejects(learn(entry));
+    const options = strictCall();
+    statusId = options.invocation;
+    await assert.rejects(entry.invoke(analysis('status'), {}, options), {code: 'unanswered'}, path);
+    await readOffer(entry);
+    await assert.rejects(learn(entry, reconsidered));
+    assert.equal(attempts, 1);
+    assert.equal(sent.filter(m => m.Invoke?.target.address.action === 'status').length, 1);
+  }
+});
+
 test('analysis loses a retired owner before approval or while awaiting the answer', async () => {
   for (const change of ['person', 'workspace', 'entry']) {
     let deliver;

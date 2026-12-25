@@ -204,8 +204,11 @@ function analysisDevice(peer, entry) {
         {invocation, strict: true, [analysisFull]: true}, {current})]);
       if (!current() || reply?.invocation !== invocation) throw fail();
       // Status has its own ordinary typed result. It cannot arm or consume an offer.
-      if (readback) return reply;
       const value = reply?.output?.value;
+      if (readback) {
+        if (value?.state === 'notStarted') throw fail();
+        return reply;
+      }
       if (reply.state !== 'succeeded' || !analysisValue(value, submit)) throw fail();
       // The host confirms only matching, durably saved facts. The native caller
       // reads the ordinary briefing separately before finishing onboarding.
