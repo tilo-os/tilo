@@ -1061,3 +1061,95 @@ async fn real_owner_edits_survive_moved_citations_and_grouped_unkeyed_review() {
     );
     assert_eq!(s.learned_version(&ws).unwrap(), before);
 }
+
+#[tokio::test]
+async fn a_known_observation_requires_the_exact_current_evidence_in_a_mixed_review() {
+    use crate::person_learned::{CORRECT, FORGET, ObservedFact};
+    use tilo_workspace_agent::learned::Observation;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = crate::fixtures::hosting_device();
+    let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+    let s = PersonServices::of(host.workspaces());
+    let who = &owner.user_public_key;
+    let ws = crate::fixtures::hosted(host.workspaces()).await.0;
+    let text = "The archive is in the west annex.";
+    let source = "Apple Notes excerpt (author unknown) [src:note-001]";
+    let observed = |key: &str, observed_ms| Observation {
+        key: key.into(),
+        observed_ms,
+    };
+    let original = observed("archive-location", 30);
+    s.keep_observed_facts(
+        who,
+        &ws,
+        "scout",
+        &[ObservedFact {
+            text: Some(text.into()),
+            source: source.into(),
+            observation: original.clone(),
+        }],
+    )
+    .unwrap();
+    let known = s.learned_about(&ws).unwrap();
+    let (id, fact) = known.facts.iter().next().unwrap();
+    let fresh = (
+        "You work at Gannet Printing.".to_owned(),
+        "[src:profile]".to_owned(),
+        None,
+    );
+    let known_row = (text.to_owned(), source.to_owned(), Some(original.clone()));
+    let refused = |agent: &str, rows: &[_]| {
+        let version = s.learned_version(&ws).unwrap();
+        assert!(
+            s.keep_reviewed_facts(who, &ws, agent, version, rows, |_| panic!(
+                "invalid receipt"
+            ))
+            .is_err()
+        );
+        assert_eq!(version, s.learned_version(&ws).unwrap());
+    };
+    refused("scout", std::slice::from_ref(&known_row));
+    refused("other", &[fresh.clone(), known_row.clone()]);
+    for (citation, observation) in [
+        ("[src:note-009]", Some(original)),
+        (source, Some(observed("archive-location", 29))),
+        (source, Some(observed("other-document", 30))),
+        (source, None),
+    ] {
+        refused(
+            "scout",
+            &[fresh.clone(), (text.into(), citation.into(), observation)],
+        );
+    }
+    s.keep_reviewed_facts(
+        who,
+        &ws,
+        "scout",
+        s.learned_version(&ws).unwrap(),
+        &[fresh, known_row.clone()],
+        |receipt| {
+            assert_eq!(receipt.len(), 2);
+            assert_eq!(
+                receipt[1],
+                crate::person_learned::review_fingerprint(id, fact)?
+            );
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(s.learned_about(&ws).unwrap().facts.get(id), Some(fact));
+    let routine = (
+        "You used Inkwell for 235 minutes in the recorded 30 days.".into(),
+        "[src:apps]".into(),
+        None,
+    );
+    let edit = json!({"fact":text,"text":"The archive moved to the east annex."});
+    s.learned_invoke(who, &ws, None, CORRECT, edit.as_object().unwrap())
+        .unwrap();
+    refused("scout", &[routine.clone(), known_row.clone()]);
+    let remove = json!({"fact":"The archive moved to the east annex."});
+    s.learned_invoke(who, &ws, None, FORGET, remove.as_object().unwrap())
+        .unwrap();
+    refused("scout", &[routine, known_row]);
+}

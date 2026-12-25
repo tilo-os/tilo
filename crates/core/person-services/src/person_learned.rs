@@ -530,6 +530,7 @@ impl crate::PersonServices {
             }
             let before = state(resource)?;
             let mut ids = Vec::new();
+            let mut changed = false;
             for (text, source, observation) in facts {
                 // Older personal edits may lack both a statement tombstone
                 // and an observation key. Retain the conservative citation
@@ -552,11 +553,39 @@ impl crate::PersonServices {
                     source,
                     observation.as_ref(),
                 )?
-                .ok_or("The reviewed fact already exists or was corrected.")?;
+                .or_else(|| {
+                    // LEARN would renew a duplicate. Reuse its identity only
+                    // when the original observation is still authoritative.
+                    if before.declined_statement(&owner, text)
+                        || observation
+                            .as_ref()
+                            .is_some_and(|o| before.was_forgotten(&owner, o))
+                    {
+                        return None;
+                    }
+                    before.facts.iter().find_map(|(id, f)| {
+                        (f.is_about(&owner)
+                            && f.by.as_deref() == Some(agent)
+                            && effective_fact_authority(f) == FactAuthority::LargeModel
+                            && f.starts_on.is_none()
+                            && f.ends_on.is_none()
+                            && f.text == *text
+                            && f.source == *source
+                            && f.observation == *observation)
+                            .then(|| id.clone())
+                    })
+                })
+                .ok_or("The reviewed fact conflicts with existing evidence.")?;
                 if ids.contains(&id) {
                     return Err("Conflicting observations.".into());
                 }
+                changed |= before.facts.get(&id).is_none_or(|f| f.text != *text);
                 ids.push(id);
+            }
+            // Bind the receipt to every cited fact, including unchanged
+            // ones. Reconfirming only old statements is not new learning.
+            if !changed {
+                return Err("The review found no new facts.".into());
             }
             Self::stamp_authority(resource, &before, Some(agent), FactAuthority::LargeModel)?;
             let after = state(resource)?;
