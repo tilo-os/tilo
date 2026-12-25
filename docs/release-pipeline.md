@@ -285,6 +285,9 @@ and uses full link-time optimization to keep it small. On t,
 `os-compile-boot-release-{arch}` builds it alongside the main compile.
 `os-compiled-image-release-{arch}` combines it with the system programs.
 The independent rebuild also compiles the greeter and desktop in parallel.
+In each ARM64 release sandbox, Cargo builds the desktop and the thin apps
+concurrently in separate profile directories. The thin apps and their shared
+runtime still resolve together. On x86-64 these two builds run in sequence.
 A third job, `os-release-recompile-chromium-{arch}`, uses the pinned CEF
 archive to rebuild the browser host and its Rust blocker in a fresh sandbox.
 All three bypass compiler caches. If only the installer changes, t can

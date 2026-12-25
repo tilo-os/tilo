@@ -33,7 +33,9 @@ set -euo pipefail
 # absolute paths (Rust and CEF embed them) and identical compiler wrappers
 # (Cargo hashes them into the runtime). Never accept an existing build.
 release_config=()
+cold=0
 if [[ ${1:-} == --cold ]]; then
+  cold=1
   shift
   unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER T_COMPILE_CACHE T_COMPILE_CACHE_TOKEN
   export TILO_COMPILER_CACHE=off CARGO_TARGET_DIR=/target
@@ -433,6 +435,15 @@ else
   build_tilolang=$(python3 -I -c 'import json,sys; print(int(bool(json.load(open(sys.argv[1])).get("tilolang"))))' "$out/app-plan.json")
 fi
 
+# Cargo locks the release and thin-app profiles separately. Overlapping
+# them shortened the ARM64 cold compile, with no gain on x86-64. Local
+# LTO builds size their job count for one linker at a time.
+parallel_thin=0
+if [[ $TILO_RUST_LTO == off ]] ||
+   [[ $cold == 1 && ${TILO_BOOT_GREETER:-} == apart && $(uname -m) == aarch64 ]]; then
+  parallel_thin=1
+fi
+
 case "$TILO_RUST_LTO" in \
          thin|off) ;; \
          *) printf '%s\n' 'TILO_RUST_LTO must be thin or off' >&2; exit 1 ;; \
@@ -469,7 +480,7 @@ case "$TILO_RUST_LTO" in \
            os/scripts/build-thin-apps.sh; \
        } \
     && thin_pid="" \
-    && if [ "${TILO_PREBUILT_APPS}" != 1 ] && [ "$TILO_RUST_LTO" = off ]; then \
+    && if [ "${TILO_PREBUILT_APPS}" != 1 ] && [ "$parallel_thin" = 1 ]; then \
          { ( thin_started=$(date +%s); build_thin_apps "" \
              && printf 'TILO_BUILD_TIMING phase=rust-thin-apps-parallel elapsed_seconds=%s exit_code=0\n' "$(( $(date +%s) - thin_started ))" \
            ) > "$scratch/tilo-thin-apps.log" 2>&1 & } \
