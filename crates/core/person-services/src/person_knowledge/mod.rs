@@ -170,7 +170,7 @@ impl PersonServices {
             .join(safe_workspace_dir(workspace))
     }
 
-    fn with_knowledge_read<R>(
+    async fn with_knowledge_read<R>(
         &self,
         person: &[u8; 32],
         workspace: Option<&str>,
@@ -183,13 +183,36 @@ impl PersonServices {
             .inner
             .knowledge
             .loaded_slot(person, &ws_key, &state_path);
+        let sources = self.independent_graph_sources(person);
+        let dossier = match (&sources, workspace) {
+            (Some(_), Some(ws)) => self.learned_dossier(person, ws).await,
+            _ => None,
+        };
         let guard = slot.lock_recover();
-        if let Some(sources) = self.independent_graph_sources(person) {
+        if let Some(sources) = sources {
             // Filter before scoring, alias lookup, traversal and automatic fallback.
             // Never replace the cached book or save a projected view.
             let mut visible = isolation::project(&guard.book, &sources);
             let mut index = KnowledgeIndex::build(&visible);
-            if let Some(dossier) = workspace.and_then(|ws| self.learned_dossier(person, ws)) {
+            for (sections, ts) in self.replacement_seeds(person, workspace, &sources) {
+                if let Some(req) = seed::build_device_context_seed_update(&sections, ts)
+                    && visible
+                        .ingest_update(
+                            &req,
+                            KnowledgeAuthority::DecisionModel,
+                            "device-sync",
+                            ts,
+                            &mut index,
+                            &mut DirtySet::default(),
+                        )
+                        .is_err()
+                {
+                    visible = isolation::project(&guard.book, &sources);
+                    index = KnowledgeIndex::build(&visible);
+                    break;
+                }
+            }
+            if let Some(dossier) = dossier {
                 let projection = DistillationProjection {
                     executive_dossier: Some(&dossier),
                     ..Default::default()
@@ -247,7 +270,7 @@ impl PersonServices {
     /// Zero-LLM-token fast recall for live turns: returns `None` when the knowledge graph is empty
     /// or has no relevant matches/open tensions.
     #[must_use]
-    pub fn recall_knowledge_for_turn(
+    pub async fn recall_knowledge_for_turn(
         &self,
         person: &[u8; 32],
         workspace: Option<&str>,
@@ -287,6 +310,7 @@ impl PersonServices {
                 max_bytes,
             ))
         })
+        .await
     }
 
     /// Zero-LLM Day-1 deterministic raw-to-graph seeding from synced `DeviceContextSections`.
@@ -1752,7 +1776,7 @@ impl PersonServices {
         clippy::too_many_lines,
         reason = "dispatches all 12 controlled assistant.knowledge verbs"
     )]
-    fn invoke_knowledge_action(
+    async fn invoke_knowledge_action(
         &self,
         asking: &PersonCaller,
         workspace: Option<&str>,
@@ -1770,31 +1794,39 @@ impl PersonServices {
 
         match request.target.address.action.as_str() {
             person_knowledge::STATUS => {
-                let res = self.with_knowledge_read(person, workspace, |book, _, root| {
-                    book.status(ws_name, &root.display().to_string())
-                });
+                let res = self
+                    .with_knowledge_read(person, workspace, |book, _, root| {
+                        book.status(ws_name, &root.display().to_string())
+                    })
+                    .await;
                 answer(&Ok::<_, String>(res))
             }
             person_knowledge::RECALL => {
                 let args: RecallRequest = argument(request, "recall query and options")?;
-                let res = self.with_knowledge_read(person, workspace, |book, index, _| {
-                    index.recall(book, &args)
-                });
+                let res = self
+                    .with_knowledge_read(person, workspace, |book, index, _| {
+                        index.recall(book, &args)
+                    })
+                    .await;
                 answer(&Ok::<_, String>(res))
             }
             person_knowledge::GRAPH => {
                 let args: GraphRequest = argument(request, "entity name or id and optional hops")?;
-                let res = self.with_knowledge_read(person, workspace, |book, index, _| {
-                    index.graph(book, &args)
-                });
+                let res = self
+                    .with_knowledge_read(person, workspace, |book, index, _| {
+                        index.graph(book, &args)
+                    })
+                    .await;
                 answer(&res)
             }
             person_knowledge::READ_BETWEEN_LINES => {
                 let args: ReadBetweenLinesRequest =
                     argument_or_default(request, "optional entity or sphere filter")?;
-                let res = self.with_knowledge_read(person, workspace, |book, index, _| {
-                    book.read_between_lines(&args, index)
-                });
+                let res = self
+                    .with_knowledge_read(person, workspace, |book, index, _| {
+                        book.read_between_lines(&args, index)
+                    })
+                    .await;
                 answer(&Ok::<_, String>(res))
             }
             person_knowledge::DEFINE_CONCEPT => {
@@ -1930,6 +1962,7 @@ impl PersonServices {
             )
             .await?;
         self.invoke_knowledge_action(&resolved.caller, Some(resolved.caller.workspace()), request)
+            .await
     }
 
     pub(crate) async fn knowledge_catalogue_rows(

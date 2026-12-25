@@ -2021,6 +2021,19 @@ impl PersonServices {
             next.publication.generation = current.publication.generation.saturating_add(1);
             next.review_attempts.clear();
             for (id, old) in &current.devices {
+                if current.isolated(old)
+                    && next
+                        .devices
+                        .get(id)
+                        .is_none_or(|new| new.content_hash != old.content_hash)
+                {
+                    let retired = &mut next.publication.isolated_seeds;
+                    if old.present_sources.is_empty() {
+                        retired.extend(ContextSource::ALL.iter().copied());
+                    } else {
+                        retired.extend(old.present_sources.iter().copied());
+                    }
+                }
                 let (present, enabled) = next
                     .devices
                     .get(id)
@@ -3636,6 +3649,7 @@ mod tests {
         assert!(
             services
                 .recall_knowledge_for_turn(person, None, "Obsolete observation", 1024, 1)
+                .await
                 .is_none_or(|report| !report.contains("Obsolete observation"))
         );
     }

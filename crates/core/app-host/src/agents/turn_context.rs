@@ -744,8 +744,9 @@ pub async fn read_live_turn_day(
     let blocking = tokio::task::spawn_blocking(move || {
         let day_zone = services_bg.person_day_and_zone_in(&keeper, Some(&ws_owned));
         let mac_context = services_bg.person_device_context_for_turn(&keeper, Some(&ws_owned));
-        let knowledge_recall =
-            services_bg.recall_knowledge_for_turn(&keeper, Some(&ws_owned), &query_owned, 3_072, 1);
+        let knowledge_recall = tokio::runtime::Handle::current().block_on(
+            services_bg.recall_knowledge_for_turn(&keeper, Some(&ws_owned), &query_owned, 3_072, 1),
+        );
         let importance = services_bg.importance_of(&keeper);
         // As in TurnShortcuts::visible_shortcuts, a workspace id shadows a
         // personal shortcut even when we omit the corresponding event.

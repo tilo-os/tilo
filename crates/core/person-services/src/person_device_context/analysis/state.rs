@@ -311,37 +311,26 @@ impl PersonServices {
     /// The graph is a view of the same memory, never a second saved answer.
     /// Forgetting or correcting a fact, replacing the source, or losing the
     /// signer removes the projection without erasing any unrelated graph data.
-    pub(crate) fn learned_dossier(
+    pub(crate) async fn learned_dossier(
         &self,
         person: &[u8; 32],
         workspace: &str,
     ) -> Option<super::person_device_context::ExecutiveDossierRecord> {
+        let guard = DeviceContextWrite::acquire(person).await;
         let state = self.load_device_context_store(person).ok()?;
         let AnalysisRecord::Published {
-            workspace: approved,
-            signer,
-            facts,
-            revision,
-            summary,
-            assistant,
-            ..
+            facts, assistant, ..
         } = state.publication.analysis_once.as_ref()?
         else {
             return None;
         };
-        if workspace != approved || !self.owns_for_person(person, workspace) {
-            return None;
-        }
-        self.check_analysis_signer(person, workspace, signer).ok()?;
-        let (current, upload) = self.analysis_upload(person, workspace).ok()?;
-        let device = current.devices.values().next()?;
-        if state != current
-            || &upload.revision != revision
-            || device.distilled_facts_count as usize != facts.len()
-            || *summary != fingerprint(&device.life_summary).ok()?
-        {
-            return None;
-        }
+        // Apply exactly the ordinary verified briefing gate, including
+        // current primary membership, activation, policy and original signer.
+        self.verified_briefing(&guard, &state, Some(workspace))
+            .await
+            .ok()?;
+        let (_, upload) = self.analysis_upload(person, workspace).ok()?;
+        let device = state.devices.values().next()?;
         let matched = self
             .confirm_learning(person, workspace, assistant, facts)
             .ok()?;

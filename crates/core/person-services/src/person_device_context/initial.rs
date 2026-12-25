@@ -266,43 +266,62 @@ impl PersonServices {
         let Ok(state) = self.load_device_context_store(person) else {
             return Some(Vec::new());
         };
-        let mut held = state
-            .devices
-            .values()
-            .filter(|d| state.isolated(d))
-            .peekable();
-        if held.peek().is_none() {
-            if matches!(
-                state.publication.analysis_once,
-                Some(super::AnalysisRecord::Retired | super::AnalysisRecord::Isolated { .. })
-            ) && !state.withdrawn_at.is_empty()
-            {
-                // Older seeds and aliases have no version. No source affected
-                // by withdrawal can become visible merely by clearing a hold.
-                return Some(
-                    super::ContextSource::ALL
-                        .iter()
-                        .copied()
-                        .filter(|s| !state.withdrawn_at.contains_key(s))
-                        .collect(),
-                );
-            }
-            return None;
+        let mut blocked = state.publication.isolated_seeds.clone();
+        if matches!(
+            state.publication.analysis_once,
+            Some(super::AnalysisRecord::Retired | super::AnalysisRecord::Isolated { .. })
+        ) {
+            blocked.extend(state.withdrawn_at.keys().copied());
         }
-        let mut independent = super::ContextSource::ALL.to_vec();
-        independent.retain(|source| {
-            state
-                .devices
-                .values()
-                .any(|d| d.present_sources.contains(source))
-        });
-        for device in held {
+        for device in state.devices.values().filter(|d| state.isolated(d)) {
             if device.present_sources.is_empty() {
                 return Some(Vec::new());
             }
-            independent.retain(|source| !device.present_sources.contains(source));
+            blocked.extend(device.present_sources.iter().copied());
         }
-        Some(independent)
+        (!blocked.is_empty()).then(|| {
+            super::ContextSource::ALL
+                .iter()
+                .copied()
+                .filter(|s| !blocked.contains(s))
+                .collect()
+        })
+    }
+
+    /// A replacement can legitimately use the same section. Rebuild only
+    /// that part of the view from the current, verified workspace input.
+    /// No past graph alias or merged attribute can identify a new source.
+    pub(crate) fn replacement_seeds(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+        independent: &[super::ContextSource],
+    ) -> Vec<(super::DeviceContextSections, i64)> {
+        let Ok(state) = self.load_device_context_store(person) else {
+            return Vec::new();
+        };
+        state
+            .devices
+            .values()
+            .filter(|d| {
+                !state.isolated(d)
+                    && state.slots.contains_key(&d.device_id)
+                    && d.present_sources.iter().any(|s| !independent.contains(s))
+                    && state
+                        .attempt(d)
+                        .is_some_and(|a| a.workspace.as_deref() == workspace)
+            })
+            .filter_map(|d| {
+                let mut sections = self.committed_sections(person, &state, &d.device_id).ok()?;
+                for &source in super::ContextSource::ALL.iter() {
+                    if independent.contains(&source) || !d.enabled_sources.contains(&source) {
+                        super::clear_section_field(&mut sections, source);
+                    }
+                }
+                super::retire_mixed_reports(&mut sections);
+                Some((sections, d.updated_at_ms))
+            })
+            .collect()
     }
 
     /// A context retry and the assistant acting on it require the same current membership.

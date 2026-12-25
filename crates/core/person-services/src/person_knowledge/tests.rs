@@ -1395,6 +1395,7 @@ async fn distillation_projection_wires_typed_relations_and_bans_synthetic_refs()
 
     let dossier = services
         .recall_knowledge_for_turn(&person, Some("ws-1"), "Payments Gateway", 8_192, 2)
+        .await
         .expect("knowledge recall populated");
     assert!(
         dossier.contains("`depends_on` = PayGate"),
@@ -1413,6 +1414,7 @@ async fn distillation_projection_wires_typed_relations_and_bans_synthetic_refs()
 
     let marcus = services
         .recall_knowledge_for_turn(&person, Some("ws-1"), "Marcus Chen", 8_192, 2)
+        .await
         .expect("stakeholder recall");
     assert!(
         marcus.contains("Horizon Ventures") && marcus.contains("inferred:no-raw-source"),
@@ -1547,13 +1549,14 @@ async fn held_upload_graph_comparison() {
     )
     .await
     .unwrap();
-    let recall = |q: &str| {
+    let recall = async |q: &str| {
         services
             .recall_knowledge_for_turn(person, scope, q, 3072, 1)
+            .await
             .unwrap_or_default()
     };
-    assert!(recall(independent).contains(independent));
-    assert!(!recall(query).contains(marker));
+    assert!(recall(independent).await.contains(independent));
+    assert!(!recall(query).await.contains(marker));
 
     // Reproduce the ordinary older host's unreviewed profile and its synchronous graph seed.
     // No review, approval, model, calendar event, learned fact or prior upload.
@@ -1581,7 +1584,7 @@ async fn held_upload_graph_comparison() {
         .sync_device_context((person, scope), upload.clone())
         .await
         .unwrap();
-    assert!(recall(query).contains(marker));
+    assert!(recall(query).await.contains(marker));
     let graph = services.knowledge_root(person, scope).join("state.json");
     let bytes = std::fs::read(&graph).unwrap();
     assert_eq!(uploaded.devices.len(), 1);
@@ -1633,8 +1636,8 @@ async fn held_upload_graph_comparison() {
     .await
     .unwrap();
     let result: RecallResult = serde_json::from_value(tool).unwrap();
-    assert!(recall(independent).contains(independent));
-    assert!(!recall(query).contains(marker));
+    assert!(recall(independent).await.contains(independent));
+    assert!(!recall(query).await.contains(marker));
     assert!(!result.dossier.contains(marker));
     assert!(result.entities.is_empty() && result.claims.is_empty());
     let read = |verb, value| invoke_as(&host, wid, &cert, &agent, verb, value);
@@ -1656,7 +1659,7 @@ async fn held_upload_graph_comparison() {
         .sync_device_context((person, scope), upload.clone())
         .await
         .unwrap();
-    assert!(!recall(query).contains(marker));
+    assert!(!recall(query).await.contains(marker));
     upload
         .enabled_sources
         .push(context::ContextSource::Contacts);
@@ -1680,7 +1683,7 @@ async fn held_upload_graph_comparison() {
             .await
             .is_none()
     );
-    assert!(!recall(query).contains(marker));
+    assert!(!recall(query).await.contains(marker));
     assert_eq!(std::fs::read(&graph).unwrap(), bytes);
     // Current independent work must not clear the hold or expose its source.
     upload.device_id = "ink-room".into();
@@ -1725,15 +1728,28 @@ async fn held_upload_graph_comparison() {
         .await
         .unwrap();
     assert!(reviewed.distillation_pending);
-    assert!(recall("Plum Loom").contains("Indigo harness"));
-    assert!(!recall("Frost Index").contains(query));
+    assert!(recall("Plum Loom").await.contains("Indigo harness"));
+    assert!(!recall("Frost Index").await.contains(query));
     assert!(
         read(person_knowledge::GRAPH, json!({"entity":query}))
             .await
             .is_err()
     );
-    assert!(!recall(query).contains(marker));
-    assert!(recall(independent).contains(independent));
+    assert!(!recall(query).await.contains(marker));
+    assert!(recall(independent).await.contains(independent));
+    services
+        .clear_device_context(
+            (person, scope),
+            context::ClearDeviceContext {
+                device_id: Some("paper-desk".into()),
+                source: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!recall(query).await.contains(marker));
+    assert!(recall(independent).await.contains(independent));
+    assert!(recall("Plum Loom").await.contains("Indigo harness"));
     server.shutdown().await;
 }
 
@@ -1848,6 +1864,7 @@ async fn isolated_enrichment_preserves_separate_owner_evidence_on_the_same_entit
     assert!(graph.to_string().contains("Roster steward"));
     let auto = services
         .recall_knowledge_for_turn(person, scope, name, 4096, 2)
+        .await
         .unwrap();
     assert!(auto.contains("Roster steward"));
     for output in [
@@ -1869,6 +1886,7 @@ async fn isolated_enrichment_preserves_separate_owner_evidence_on_the_same_entit
         .to_string(),
         services
             .recall_knowledge_for_turn(person, scope, "NoSuchTerm", 4096, 2)
+            .await
             .unwrap_or_default(),
     ] {
         for hidden in ["Skylark", "Cloud painter", "Pinewheel"] {
@@ -1920,6 +1938,7 @@ async fn isolated_enrichment_preserves_separate_owner_evidence_on_the_same_entit
     assert!(
         services
             .recall_knowledge_for_turn(person, scope, "Flaxford", 3072, 1)
+            .await
             .unwrap()
             .contains("Flaxford")
     );
@@ -1951,4 +1970,69 @@ fn an_unrelated_graph_keeps_independent_edits_during_isolation() {
     }
     let visible = super::isolation::project(&book, &[]);
     assert_eq!(visible, book);
+}
+
+#[tokio::test]
+async fn held_upload_graph_comparison_after_clear_or_whole_replacement() {
+    use tilo_actions::remote::person_device_context as context;
+    for clear in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let server = test_host(dir.path(), &key, &cert).await;
+        let services = PersonServices::of(server.workspaces());
+        let (ws, _, _) = hosted(&services).await;
+        let person = &cert.user_public_key;
+        let scope = Some(ws.as_str());
+        let send = async |name: &str, job: &str| {
+            let upload = serde_json::from_value(json!({"deviceId":"bindery","deviceName":"Desk",
+                "enabledSources":["profile"],"clearDisabled":true,
+                "sections":{"profile":{"fullName":name,"jobTitle":job}}}))
+            .unwrap();
+            services
+                .sync_device_context((person, scope), upload)
+                .await
+                .unwrap();
+        };
+        let recall = async |query: &str| {
+            services
+                .recall_knowledge_for_turn(person, scope, query, 4096, 1)
+                .await
+                .unwrap_or_default()
+        };
+        send("Juniper Wick", "Prismatic Kite Curator").await;
+        assert!(
+            recall("Juniper Wick")
+                .await
+                .contains("Prismatic Kite Curator")
+        );
+        pre_dispatch_metadata(&services, person, dir.path());
+        assert!(
+            !recall("Juniper Wick")
+                .await
+                .contains("Prismatic Kite Curator")
+        );
+        if clear {
+            services
+                .clear_device_context((person, scope), context::ClearDeviceContext::default())
+                .await
+                .unwrap();
+            assert!(
+                !recall("Juniper Wick")
+                    .await
+                    .contains("Prismatic Kite Curator")
+            );
+        }
+        send("Jasper Stone", "Botanical Illustrator").await;
+        assert!(
+            !recall("Juniper Wick")
+                .await
+                .contains("Prismatic Kite Curator")
+        );
+        assert!(
+            recall("Jasper Stone")
+                .await
+                .contains("Botanical Illustrator")
+        );
+        server.shutdown().await;
+    }
 }
