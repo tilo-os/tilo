@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -572,6 +573,19 @@ class ReportTests(unittest.TestCase):
 
 
 class GroupSelectionTests(unittest.TestCase):
+    def test_reproduce_reported_failures_only_in_their_own_group(self):
+        group = next(group for group in suites.load(ROOT).groups if len(group.suites) > 1)
+        path = group.suites[1]
+        with patch.dict(os.environ, T_TESTS=f"{path}::case_one\n{path}::case_two"), \
+                patch.object(suites, "run", return_value=0) as run:
+            self.assertEqual(suites.main(["run", "--group", group.name]), 0)
+            self.assertEqual(run.call_args.args[1], [path])
+            self.assertNotIn("T_TESTS", os.environ)
+        with patch.dict(os.environ, T_TESTS=f"{path}\n../outside.sh"), \
+                patch.object(suites, "run") as run, redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            suites.main(["run", "--group", group.name])
+        run.assert_not_called()
+
     def test_run_group_selects_that_groups_suites_and_rejects_unknown_names(self):
         group = suites.load(ROOT).groups[0]
         calls = []

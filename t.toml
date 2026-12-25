@@ -858,6 +858,8 @@ git = true
 
 [[check]]
 name = "suite-{group}"
+# Reproduce a reported failure with --test path/to/suite, in the same VM and group.
+tests = "env"
 run = "python3 -I tools/ci/suites.py run --jobs 8 --group {group}"
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 env = { PATH = "/usr/local/rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin" }
