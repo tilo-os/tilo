@@ -612,6 +612,18 @@ tilo_test_env::scenario! {
         assert_eq!(setup.target.blocking_reason(), Some("installer-preview-target-apple-silicon"));
         setup.target.set_fields("HP", "OmniBook", "", "", "X1E-78-100");
         assert_eq!(setup.target.blocking_reason(), Some("installer-preview-target-snapdragon"));
+        for (model, sku) in [
+            ("Microsoft Surface Laptop, 7th Edition", "Surface_Laptop_7th_Edition_2036"),
+            ("Surface Laptop 7", "Surface_Laptop_7th_Edition_For_Business_2037"),
+            ("Surface Pro", "Surface_Pro_11th_Edition_2076"),
+            ("Surface Pro", "Surface_Pro_with_5G_11th_Edition_For_Business_2078"),
+        ] {
+            setup.target.set_fields("Microsoft Corporation", model, "", "", sku);
+            assert_eq!(setup.apply(InstallerPreviewEffect::ContinuePreview), Err("installer-preview-target-snapdragon"));
+            assert_eq!(setup.journey.page, Page::Target);
+        }
+        setup.target.set_fields("Microsoft", "Surface Laptop 7", "", "", "Surface_Laptop_7th_Edition_With_Intel_For_Business_2107");
+        assert!(setup.target.ready());
         setup.target.set_fields("Microsoft", "Surface Laptop 7", "Intel", "", "");
         assert!(setup.target.ready());
         setup.target.set_fields("Lenovo", "ThinkPad T14s Gen 6", "Intel", "", "");
