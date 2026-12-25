@@ -13,7 +13,7 @@ pub use analysis::{
     ANALYSIS_FULL_VERSION, ANALYSIS_MAX_CALLS, ANALYSIS_OFFER, ANALYZE_ONCE, AnalysisApproval,
     AnalysisHold, AnalysisOfferRequest, AnalysisStatus, AnalyzeOnceRequest,
 };
-pub use evidence::shareable_profile_field;
+pub use evidence::{MAX_PROFILE_NOTES, shareable_profile_field};
 
 pub const STATUS: &str = "status";
 pub const READ: &str = "read";
@@ -1094,6 +1094,46 @@ mod tests {
         assert_eq!(encoded["transfer"], request["transfer"]);
         request["transfer"] = serde_json::json!({"id":"abc","count":3});
         assert!(serde_json::from_value::<SyncDeviceContext>(request).is_err());
+    }
+
+    #[test]
+    fn mixed_note_slots_survive_filtering_without_promoting_a_later_row() {
+        let row = NoteItem {
+            title: "Print orders".into(),
+            excerpt: "The risograph job requires copper paper.".into(),
+            modified_iso: "2025-03-04T15:00:00Z".into(),
+            ..Default::default()
+        };
+        let observed = "2025-03-04T15:00:01Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_millisecond();
+        assert!(row.profile_excerpt(observed));
+        assert!(!row.profile_excerpt(observed.saturating_sub(2_000)));
+        for text in [
+            "My password is unsafe.",
+            "Morgan said: “Call me.”",
+            "[src:note-002]",
+        ] {
+            assert!(
+                !NoteItem {
+                    excerpt: text.into(),
+                    ..row.clone()
+                }
+                .profile_excerpt(observed)
+            );
+        }
+        let mut rows = vec![NoteItem::default(); 249];
+        rows.extend([row.clone(), row]);
+        let sections = DeviceContextSections {
+            notes: Some(rows),
+            ..Default::default()
+        };
+        let mut slots = sections.note_slots();
+        let (index, note) = slots.next().unwrap();
+        assert_eq!(index, 249);
+        assert!(NoteOrigin::attribution(note.origin).contains("origin and author unknown"));
+        assert!(slots.next().is_none());
     }
 
     #[test]

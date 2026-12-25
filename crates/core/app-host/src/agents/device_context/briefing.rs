@@ -284,7 +284,7 @@ pub(in crate::agents) async fn execute_analysis(
     // Carry the attribution into ordinary memory and later Chat prompts.
     // The title, folder and first person pronouns do not identify a speaker.
     for (_, source, _) in &mut updates {
-        super::sources::attribute_document(source);
+        super::sources::attribute_document(&evidence, source);
     }
     // This entrance may publish only grounded facts and their verified
     // briefing. The normal knowledge reader projects the surviving relations.

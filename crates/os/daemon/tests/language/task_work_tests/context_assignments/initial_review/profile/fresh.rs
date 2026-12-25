@@ -64,7 +64,8 @@ fn the_first_profile_uses_measured_activity_and_direct_documentary_evidence() {
             "notes":[
                 {"title":"Shift change","folder":"Notes","modifiedIso":"2025-03-04T15:00:00Z","excerpt":OCR},
                 {"title":"Interview","origin":"appleNotes","modifiedIso":"2025-03-03T15:00:00Z","excerpt":format!("Morgan said: “{QUOTE}”")},
-                {"title":"Storage","folder":"Workshop","modifiedIso":"2025-03-02T15:00:00Z","origin":"appleNotes","excerpt":LINE}
+                {"title":"Storage","folder":"Workshop","modifiedIso":"2025-03-02T15:00:00Z","origin":"appleNotes","excerpt":LINE},
+                {"title":"Label","modifiedIso":"2025-03-01T10:00:00Z","excerpt":"Recovery code: outside-scope"}
             ],
             "apps":{"apps":[{"name":UNUSED,"installed":true},{"name":"Sketchpad","minutes30d":43}]},
             "calendar":{"events":[{"title":"Open studio","recurring":true}]},
@@ -120,15 +121,28 @@ fn the_first_profile_uses_measured_activity_and_direct_documentary_evidence() {
         }
         let calls = script.asked();
         assert_eq!(calls.len(), 6);
+        let mut saw_mixed = false;
         for asked in &calls {
             for message in &asked.request.messages {
                 for part in &message.content {
                     if let Content::Text { text } = part {
-                        assert!(!untrusted(text));
+                        if text.contains(OCR) {
+                            assert!(text.contains(
+                                "[src:note-001] Mixed Notes excerpt (origin and author unknown)"
+                            ));
+                            assert!(
+                                text.contains(
+                                    "[src:note-003] Apple Notes excerpt (author unknown)"
+                                )
+                            );
+                            saw_mixed = true;
+                        }
+                        assert!(!untrusted(&text.replace(OCR, "")));
                     }
                 }
             }
         }
+        assert!(saw_mixed, "eligible legacy evidence must reach the review");
         let raw = call(
             &owner,
             context::target(context::READ),

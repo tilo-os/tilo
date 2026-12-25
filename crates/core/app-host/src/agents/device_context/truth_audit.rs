@@ -615,29 +615,24 @@ impl DeterministicAudit {
         }
 
         // 3. Index Notes
-        if let Some(notes) = &sections.notes {
-            for (idx, n) in notes.iter().take(250).enumerate() {
-                if n.excerpt.trim().is_empty() {
-                    continue;
-                }
-                let ref_id = format!("src:note-{:03}", idx.saturating_add(1));
-                audit.valid_refs.insert(
-                    ref_id.clone(),
-                    RawSourceMeta {
-                        hard_deadline_source: false,
-                    },
-                );
-                let combined = format!("{} {}", n.title, n.excerpt);
-                events.push(ChronoEvent {
-                    date_iso: n.modified_iso.clone(),
-                    ref_id,
-                    tokens: topic_tokens(&combined),
-                    lower: combined.to_ascii_lowercase(),
-                    is_calendar: false,
-                    is_wallet: false,
-                    is_completed_reminder: false,
-                });
-            }
+        for (idx, n) in sections.note_slots() {
+            let ref_id = format!("src:note-{:03}", idx.saturating_add(1));
+            audit.valid_refs.insert(
+                ref_id.clone(),
+                RawSourceMeta {
+                    hard_deadline_source: false,
+                },
+            );
+            let combined = format!("{} {}", n.title, n.excerpt);
+            events.push(ChronoEvent {
+                date_iso: n.modified_iso.clone(),
+                ref_id,
+                tokens: topic_tokens(&combined),
+                lower: combined.to_ascii_lowercase(),
+                is_calendar: false,
+                is_wallet: false,
+                is_completed_reminder: false,
+            });
         }
 
         // 4. Index Files & Documents

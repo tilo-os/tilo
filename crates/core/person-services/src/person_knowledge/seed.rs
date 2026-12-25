@@ -1226,7 +1226,7 @@ pub fn build_device_context_seed_update(
     }
     if let Some(notes) = &sections.notes {
         for (idx, n) in notes.iter().take(100).enumerate() {
-            if !n.profile_excerpt(now_ms) {
+            if n.origin.is_none() || !n.profile_excerpt(now_ms) {
                 continue;
             }
             let src_ref = format!("src:note-{:03}", idx.saturating_add(1));

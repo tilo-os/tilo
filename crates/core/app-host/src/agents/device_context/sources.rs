@@ -270,9 +270,12 @@ pub(super) fn reviewed_note(
 }
 
 /// Only canonical citations resolved against a signed row reach memory.
-pub(super) fn attribute_document(source: &mut String) {
-    if source.starts_with("[src:note-") {
-        let label = NoteOrigin::attribution(Some(NoteOrigin::AppleNotes));
+pub(super) fn attribute_document(sections: &DeviceContextSections, source: &mut String) {
+    if let [id] = scan_src_tokens(source).as_slice()
+        && let Some(("note", index)) = slot(id)
+        && let Some(note) = sections.notes.as_ref().and_then(|notes| notes.get(index))
+    {
+        let label = NoteOrigin::attribution(note.origin);
         *source = format!("{label} {source}");
     }
 }
@@ -286,6 +289,14 @@ pub(super) fn observations(
     sections: &DeviceContextSections,
     fact: &DistilledFact,
 ) -> Option<Vec<ObservedFact>> {
+    // A matching title and folder on a later unmarked import cannot
+    // transfer the identity of a directly collected editable note.
+    if let [id] = scan_src_tokens(&fact.source).as_slice()
+        && let Some(("note", index)) = slot(id)
+        && sections.notes.as_ref()?.get(index)?.origin != Some(NoteOrigin::AppleNotes)
+    {
+        return Some(Vec::new());
+    }
     scoped_observations(device, sections, sections, fact)
 }
 

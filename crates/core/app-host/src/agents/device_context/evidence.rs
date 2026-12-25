@@ -8,8 +8,8 @@ use super::{
 use tilo_actions::remote::person_device_context::{
     AnalysisHold::{self, Incomplete},
     AppUsageItem, AppsData, CalendarData, CalendarEventItem, DeviceContextSections,
-    FileProjectItem, MAX_SUMMARY_BYTES, NoteItem, ProfileData, ReminderItem,
-    shareable_profile_field as shareable,
+    FileProjectItem, MAX_PROFILE_NOTES, MAX_SUMMARY_BYTES, NoteItem, NoteOrigin, ProfileData,
+    ReminderItem, shareable_profile_field as shareable,
 };
 use tilo_person_services::person_device_context::{
     PendingDeviceDistillation, analysis::supported_relations, open_loops::scan_src_tokens,
@@ -41,7 +41,9 @@ fn field(text: &str) -> String {
 }
 
 fn approved_note(note: &NoteItem, observed: i64) -> NoteItem {
-    if !note.profile_excerpt(observed) {
+    // A readable passage does not identify a personal memory. This saved
+    // approval also only covers the original direct collector.
+    if note.origin != Some(NoteOrigin::AppleNotes) || !note.profile_excerpt(observed) {
         return NoteItem::default();
     }
     NoteItem {
@@ -109,7 +111,7 @@ pub(super) fn profile_evidence(s: &DeviceContextSections, observed: i64) -> Devi
         notes: s.notes.as_ref().map(|items| {
             items
                 .iter()
-                .take(250)
+                .take(MAX_PROFILE_NOTES)
                 .map(|n| approved_note(n, observed))
                 .collect()
         }),

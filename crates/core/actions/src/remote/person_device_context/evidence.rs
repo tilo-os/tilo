@@ -13,7 +13,22 @@ impl AppsData {
     }
 }
 
+/// The Mac orders the combined collectors newest first before signing.
+/// Keep that order, including holes, throughout the prompt and audit.
+pub const MAX_PROFILE_NOTES: usize = 250;
+
 impl DeviceContextSections {
+    /// Zero-based positions in the original upload. A withheld row still
+    /// occupies its slot but cannot supply a valid citation.
+    pub fn note_slots(&self) -> impl Iterator<Item = (usize, &NoteItem)> {
+        self.notes
+            .iter()
+            .flatten()
+            .take(MAX_PROFILE_NOTES)
+            .enumerate()
+            .filter(|(_, row)| !row.excerpt.trim().is_empty())
+    }
+
     /// An installed-app list alone cannot support an activity briefing.
     /// Keep a genuine activity histogram and sparse independent evidence.
     #[must_use]
@@ -39,21 +54,20 @@ impl NoteOrigin {
     pub fn attribution(origin: Option<Self>) -> &'static str {
         match origin {
             Some(Self::AppleNotes) => "Apple Notes excerpt (author unknown)",
-            None => "Imported text (origin and author unknown)",
+            None => "Mixed Notes excerpt (origin and author unknown)",
         }
     }
 }
 
 impl NoteItem {
-    /// A signed collector identifies a document, never its author. A title
-    /// or folder cannot establish the origin of a historical or imported row.
+    /// Apply to rows within the authorized Notes scope. An old collector
+    /// may have no origin. This admits an excerpt for analysis only, without
+    /// identifying its author or granting permission to update a property.
     #[must_use]
     pub fn profile_excerpt(&self, observed_ms: i64) -> bool {
-        self.origin == Some(NoteOrigin::AppleNotes)
-            && self
-                .modified_iso
-                .parse::<jiff::Timestamp>()
-                .is_ok_and(|at| (1..=observed_ms).contains(&at.as_millisecond()))
+        self.modified_iso
+            .parse::<jiff::Timestamp>()
+            .is_ok_and(|at| (1..=observed_ms).contains(&at.as_millisecond()))
             && self.excerpt.len() <= 8192
             && self.excerpt.chars().count() <= 1_500
             && !self.excerpt.contains(['"', '“', '”', '«', '»'])
