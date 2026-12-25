@@ -387,6 +387,7 @@ d-or5ltszn = Land
 
 d-rpxn5jol = New event
     .doc = Starts an event on a day the person points at, at nine in the morning for an hour, or at the moment the words name.
+    .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
 
 d-rpxn5jol-title = Farbe
 
@@ -946,6 +947,8 @@ d-i2lmojqn = Aufgabenliste
     .w-today = Heute
 
 d-7zcpw62t = Fälligkeit leeren
+
+d-k7g4ld6v = Neuer Termin
 
 d-dihvjrzc = Nur dieser Termin
 

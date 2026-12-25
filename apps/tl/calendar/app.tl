@@ -289,7 +289,9 @@ primary action new_event(
     at: Option<Time> = .none,
     minutes: Option<Int> = .none,
 ) -> Event uses time (icon: .plus, label: "New event") {
-    let d = day ?? today
+    require c.calendars.first()?.writable != false "This calendar is connected for reading only, so nothing in it is changed"
+    // A time already names an instant. Use its local date for the same days Busy reads.
+    let d = if let given = at { given.day() } else { day ?? today }
     // A line that names only a day makes an event of the whole day, as the Rust app's quick
     // add did; a day's own entry says the time of day it starts at, and the bar's button starts
     // one at the next quarter hour. What is written is the wall time where the person is, as a

@@ -15,14 +15,16 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use serde_json::json;
 use tilo_action_policy::{MemberAccess, Role, WorkspacePolicy};
 use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
 use tilolang_runtime::ids::MemberId;
 use tilolang_runtime::origin::OriginWrite;
-use tilolang_runtime::{Actor, InvokeOutcome, ResourceRef, RuntimeError, Value};
+use tilolang_runtime::{Actor, InvokeOutcome, ResourceRef, RunOutcome, RuntimeError, Value};
+use tilolang_tilo::MetaExt as _;
 use tilolang_tilo::publish::Caller;
 
-use crate::fixtures::{CALENDAR_SET, Replica, Workspace};
+use crate::fixtures::{CALENDAR_SET, Replica, Workspace, target};
 
 const APP: &str = "so.tilo.calendar";
 const WORKSPACE: &str = "workspace";
@@ -62,8 +64,7 @@ impl Asks {
     }
 }
 
-/// Ada's workspace: she owns it, Bo edits it, and her calendar account's Work calendar holds
-/// what her server sent.
+/// Ada owns the workspace and Bo edits it. Only `Ada::new` adds her account's Work calendar.
 struct Ada {
     replica: Replica,
     asks: Asks,
@@ -89,20 +90,24 @@ fn assistant_of(person: &str) -> Caller {
 }
 
 impl Ada {
-    fn new() -> Self {
+    fn open(doc: Workspace) -> Self {
         let mut policy = WorkspacePolicy::new(WORKSPACE, "ada");
         policy.members.insert("bo".to_owned(), Role::Editor.into());
         let access = MemberAccess::person(policy, "ada");
-        let (replica, _) = Replica::access("ada", Workspace::new(), CALENDAR_SET, Some(access));
+        let (replica, _) = Replica::access("ada", doc, CALENDAR_SET, Some(access));
         let asks = Asks::default();
         replica.host.runtime().set_foreign_invoker(asks.clone());
         let root = replica.host.root_of(APP).expect("the calendar's root");
         replica.commit();
-        let ada = Self {
+        Self {
             replica,
             asks,
             root,
-        };
+        }
+    }
+
+    fn new() -> Self {
+        let ada = Self::open(Workspace::new());
         ada.origin(vec![OriginWrite::Insert {
             owner: ada.root.clone(),
             field: ada.field("Calendars", "accounts"),
@@ -128,6 +133,105 @@ impl Ada {
             ada.replica.host.admit_agent(&assistant_of(agent));
         }
         ada
+    }
+
+    fn berlin(doc: Workspace) -> Self {
+        let ada = Self::open(doc);
+        ada.replica
+            .host
+            .set_clock(|| "2026-12-25T09:00:00Z".to_owned());
+        ada.replica.host.set_zone(|| 3600);
+        ada.replica
+            .host
+            .runtime()
+            .set_zone_name(|| Some("Europe/Berlin".to_owned()));
+        ada
+    }
+
+    /// Invoke on the root with the same named arguments and defaults as a published call.
+    fn published(&self, name: &str, args: serde_json::Value) -> Value {
+        self.published_answering(name, args, None)
+    }
+
+    /// The dispatch in this fixture records each question. Only the named step is
+    /// approved, and its real result resumes the caller's suspended transaction.
+    fn published_answering(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+        approve: Option<&str>,
+    ) -> Value {
+        let action = self.action(name);
+        self.replica
+            .carry(
+                APP,
+                &self.meta().kind_of("Calendars"),
+                &action,
+                Some(&self.root.id_string()),
+                args.as_object().unwrap(),
+                None,
+                None,
+            )
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        self.replica.commit();
+        if let Some(step) = approve {
+            let waiting = self.replica.host.take_waiting().expect("a question");
+            let run = waiting.run.unwrap();
+            let Some(Invocation::Action {
+                app,
+                name,
+                args,
+                target,
+                asks: true,
+                ..
+            }) = self.asks.0.borrow().last().cloned()
+            else {
+                panic!("expected an action to approve");
+            };
+            assert_eq!(app, APP);
+            assert_eq!(name, step);
+            assert_eq!(target.as_ref(), Some(&self.root));
+            let args = args.into_iter().map(|(_, v)| v).collect();
+            let InvokeOutcome::Done(value) = self.allowed(&herself(), &name, args).unwrap() else {
+                panic!("the approved action did not run");
+            };
+            let resumed = self
+                .replica
+                .host
+                .runtime()
+                .answer_call(&run, Invoked::Done(value))
+                .unwrap();
+            self.replica.commit();
+            let RunOutcome::Done(value) = resumed else {
+                panic!("the original action did not finish")
+            };
+            return value;
+        }
+        self.replica
+            .host
+            .take_returned(&action)
+            .unwrap_or_else(|| panic!("{name} did not finish: {:?}", self.asks.0.borrow()))
+    }
+
+    fn busy(&self, day: &str) -> Vec<(String, String)> {
+        let Value::List(times) = self.published("busy", json!({"from": day, "to": day})) else {
+            panic!("expected busy times");
+        };
+        times
+            .into_iter()
+            .map(|time| {
+                let Value::Rec(block) = time else {
+                    panic!("expected a busy time: {time:?}")
+                };
+                let at = |field| {
+                    block.fields[&self.field("Busy", field)]
+                        .as_text()
+                        .unwrap()
+                        .to_owned()
+                };
+                (at("start"), at("end"))
+            })
+            .collect()
     }
 
     fn meta(&self) -> tilolang::PackageMeta {
@@ -415,6 +519,189 @@ fn linked(ada: &Ada, at: &ResourceRef, ty: &str, field: &str) -> Option<String> 
         },
         _ => None,
     }
+}
+
+#[test]
+fn local_events_only_block_their_own_day_after_reopening() {
+    let start = "2026-12-28T10:00:00+01:00";
+    for (action, args) in [
+        (
+            "new_event",
+            json!({"title": "Planning", "at": start, "minutes": 20}),
+        ),
+        (
+            "new_between",
+            json!({"start": start, "end": "2026-12-28T10:20:00+01:00"}),
+        ),
+    ] {
+        let ada = Ada::berlin(Workspace::new());
+        assert!(ada.items("accounts").is_empty());
+        let made = ada.published_answering(
+            action,
+            args,
+            (action == "new_between").then_some("new_event"),
+        );
+        assert!(ada.replica.host.runtime().pending_effects().is_empty());
+
+        let ada = Ada::berlin(ada.replica.doc.fork());
+        let events = ada.items("events");
+        let [event] = events.as_slice() else {
+            panic!("{action}: {events:?}")
+        };
+        assert_eq!(target(&made), *event);
+        assert_eq!(
+            linked(&ada, event, "Event", "calendar"),
+            Some(ada.items("calendars")[0].id_string())
+        );
+        assert_eq!(ada.replica.versions(event)[0].who, Some(herself()));
+        let field = |key| ada.text(event, "Event", key);
+        assert_eq!(field("start"), "2026-12-28T10:00:00");
+        assert_eq!(field("end"), "2026-12-28T10:20:00");
+        assert_eq!(field("day"), "2026-12-28");
+        assert_eq!(field("end_day"), "2026-12-28");
+        assert_eq!(field("timezone"), "floating");
+        assert_eq!(
+            ada.busy("2026-12-28"),
+            [("2026-12-28T09:00:00Z".into(), "2026-12-28T09:20:00Z".into())]
+        );
+        for day in ["2026-12-25", "2026-12-27", "2026-12-29"] {
+            assert!(ada.busy(day).is_empty(), "{action} blocked {day}");
+        }
+    }
+}
+
+#[test]
+fn an_instant_on_the_previous_utc_date_stays_on_the_local_day() {
+    let ada = Ada::berlin(Workspace::new());
+    ada.published(
+        "new_event",
+        json!({"at": "2026-12-27T23:10:00Z", "minutes": 15}),
+    );
+    assert!(ada.busy("2026-12-27").is_empty());
+    assert_eq!(
+        ada.busy("2026-12-28"),
+        [("2026-12-27T23:10:00Z".into(), "2026-12-27T23:25:00Z".into())]
+    );
+    assert!(ada.busy("2026-12-29").is_empty());
+}
+
+#[test]
+fn a_local_invitation_uses_the_file_importer_once_per_uid() {
+    let ada = Ada::berlin(Workspace::new());
+    ada.replica
+        .host
+        .runtime()
+        .set_blobs(crate::common::MemoryBlobs::new());
+    let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n\
+        UID:lunch@example.test\r\nSUMMARY:Lunch\r\nDTSTART;TZID=Europe/Berlin:20261228T120000\r\n\
+        DTEND;TZID=Europe/Berlin:20261228T122000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    for _ in 0..2 {
+        ada.published_answering("take_invitation", json!({"text": text}), Some("import_ics"));
+    }
+    assert!(ada.replica.host.runtime().pending_effects().is_empty());
+    let ada = Ada::berlin(ada.replica.doc.fork());
+    assert_eq!(ada.items("events").len(), 1);
+    let event = ada.entry_under("lunch@example.test").unwrap();
+    assert_eq!(ada.replica.versions(&event)[0].who, Some(herself()));
+    assert_eq!(ada.text(&event, "Event", "timezone"), "Europe/Berlin");
+    assert_eq!(
+        ada.busy("2026-12-28"),
+        [("2026-12-28T11:00:00Z".into(), "2026-12-28T11:20:00Z".into())]
+    );
+    assert!(ada.busy("2026-12-27").is_empty());
+    assert!(ada.busy("2026-12-29").is_empty());
+}
+
+#[test]
+fn a_local_week_drag_can_span_midnight() {
+    let ada = Ada::berlin(Workspace::new());
+    ada.replica.call(
+        APP,
+        "go_to_day",
+        vec![
+            Value::resource(&ada.root),
+            Value::text("2026-12-28T12:00:00Z"),
+        ],
+    );
+    let mut week = ada.replica.view(APP);
+    assert!(week.show_place("week").unwrap());
+    week.poll_patches().unwrap();
+    let grid = week.tree().first_of_kind("ui.Timeline").unwrap();
+    let range = Value::List(vec![
+        Value::text("2026-12-28T22:50:00Z"),
+        Value::text("2026-12-28T23:10:00Z"),
+    ]);
+    week.fire_with(&grid.key, "created", Some(&range)).unwrap();
+    assert_eq!(ada.items("events").len(), 1);
+    assert!(ada.busy("2026-12-27").is_empty());
+    for day in ["2026-12-28", "2026-12-29"] {
+        assert_eq!(
+            ada.busy(day),
+            [("2026-12-28T22:50:00Z".into(), "2026-12-28T23:10:00Z".into())]
+        );
+    }
+    assert!(ada.busy("2026-12-30").is_empty());
+}
+
+#[test]
+fn a_range_respects_the_caller_and_the_default_calendars_account() {
+    let ada = Ada::new();
+    let range = |who: &Actor| {
+        ada.call(
+            who,
+            "new_between",
+            vec![
+                Value::resource(&ada.root),
+                Value::text("2026-12-28T09:00:00Z"),
+                Value::text("2026-12-28T09:20:00Z"),
+            ],
+        )
+    };
+    assert!(matches!(
+        range(&Actor::from(MemberId::person("zed"))),
+        Ok(InvokeOutcome::Denied)
+    ));
+    asked("an agent's range", range(&assistant_of("ada").actor));
+    assert!(ada.items("events").is_empty());
+
+    // Only the account's calendar remains. No connection is running in this fixture.
+    ada.origin(vec![OriginWrite::Remove {
+        owner: ada.root.clone(),
+        field: ada.field("Calendars", "calendars"),
+        item: ada.items("calendars")[0].clone(),
+    }]);
+    assert_eq!(ada.items("calendars"), [ada.work()]);
+    let Ok(InvokeOutcome::Waits { run, .. }) = range(&herself()) else {
+        panic!("a connected calendar still needs approval");
+    };
+    let answer = ada
+        .replica
+        .host
+        .runtime()
+        .answer_call(&run, Invoked::Refused("declined".into()));
+    assert!(matches!(answer, Err(RuntimeError::Denied(_))));
+    assert!(ada.items("events").is_empty());
+
+    // A calendar may become read-only while the question is open. The actual
+    // insertion must still check the destination after the person answers.
+    let Ok(InvokeOutcome::Waits { .. }) = range(&herself()) else {
+        panic!("expected a second question");
+    };
+    let Some(Invocation::Action { name, args, .. }) = ada.asks.0.borrow().last().cloned() else {
+        panic!("expected a delegated edit");
+    };
+    assert_eq!(name, "new_event");
+    ada.origin(vec![OriginWrite::Set {
+        target: ada.work(),
+        fields: vec![(ada.field("Calendar", "writable"), Value::Bool(false))],
+    }]);
+    let edit = ada.allowed(
+        &herself(),
+        &name,
+        args.into_iter().map(|(_, v)| v).collect(),
+    );
+    assert!(refused("a read-only calendar", edit).contains("reading only"));
+    assert!(ada.items("events").is_empty());
 }
 
 #[test]
