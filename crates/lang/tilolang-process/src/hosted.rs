@@ -2180,6 +2180,9 @@ pub struct Hosted {
     /// inputs it covers leaves the directory as it was, so a workspace of ten thousand items
     /// surveys its api once, not once per row scrolled onto the screen.
     directory_from: Option<DirectoryInputs>,
+    /// The surface, journal position and access of the last complete directory.
+    /// The surface can have advanced several times since a caller last asked.
+    directory_read: Option<(u64, u64, Option<tilo_action_policy::MemberAccess>)>,
     /// The surface and its inputs ([`Surface::inputs`]) the broker's copy was built from: while
     /// they are the same, a turn publishes without building anything.
     published_from: Option<(Rc<Surface>, SurfaceInputs)>,
@@ -2930,6 +2933,7 @@ impl Hosted {
             catalogue: CatalogueRead::first(),
             directory_behind: false,
             directory_from: None,
+            directory_read: None,
             published_from: None,
             surveyed: BTreeMap::new(),
             refused: Vec::new(),
@@ -4808,6 +4812,24 @@ impl Hosted {
         let Some(surface) = self.surface.borrow().clone() else {
             return;
         };
+        let access = surface.host.authority().access();
+        let at = surface.publications.borrow().moved();
+        let previous = self
+            .directory_read
+            .replace((surface.generation, at, access.clone()));
+        if let Some((generation, since, held)) = previous
+            && generation == surface.generation
+            && held == access
+            && let Some((prefix, tree)) = surface.publications.borrow_mut().appended(
+                &surface.host,
+                &surface.planner,
+                since,
+                |id| self.directory.children(id),
+            )
+            && self.directory.append_children(prefix, &tree)
+        {
+            return;
+        }
         // The directory answers what a caller asks of the whole workspace, not of the rows a
         // window shows: it is built from every resource when it is asked, and surveyed with
         // them. The surface the broker holds is the window's, which is not the same set.
@@ -6736,6 +6758,7 @@ impl Hosted {
         }
         // A stale catalogue that looks valid is worse than none.
         self.directory.withdraw();
+        self.directory_read = None;
         self.directory_behind = false;
         self.directory_from = None;
         if self.published.is_none() {

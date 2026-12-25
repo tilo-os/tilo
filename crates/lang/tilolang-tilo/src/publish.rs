@@ -1530,6 +1530,53 @@ impl Reader<'_> {
         })
     }
 
+    /// For a fixed package, language and planner, an item's bindings are a
+    /// function of its id, kind and label ([`ActionTypes::resource`]). Check
+    /// those inputs and the order and membership all the way down. Only the
+    /// document itself may have new children at the end.
+    fn check_items<'a, I: ExactSizeIterator<Item = (&'a str, &'a str, &'a str)>>(
+        &self,
+        at: &ResourceRef,
+        parent: &str,
+        children: &impl Fn(&str) -> Option<I>,
+        mut added: Option<&mut Vec<ResourceSpec>>,
+    ) -> Option<usize> {
+        let mut previous = children(parent)?;
+        let count = previous.len();
+        let collections = self.collections(at);
+        // An ordinary edit or removal needs the full survey. Check for
+        // growth before reading any existing item a second time.
+        if added.is_some()
+            && collections
+                .iter()
+                .map(|(listing, _)| listing.len())
+                .sum::<usize>()
+                <= count
+        {
+            return None;
+        }
+        for (listing, items) in collections {
+            for id in listing.iter() {
+                let item = item_of(self.store, at, &id, &items)?;
+                let Some((resource, kind, label)) = previous.next() else {
+                    added.as_mut()?.push(self.item(&item, None)?);
+                    continue;
+                };
+                let meta = self.types.meta();
+                let name = self.store.kinds().get(&item.ty)?.name.clone();
+                if resource_id(&meta.app, &item.id_string()) != resource
+                    || meta.kind_of(&name) != kind
+                    || self.store.private_page_item(&item)
+                    || self.label(&item, &name) != label
+                {
+                    return None;
+                }
+                self.check_items(&item, resource, children, None)?;
+            }
+        }
+        previous.next().is_none().then_some(count)
+    }
+
     /// The item `at`, published with its type's direct edits and actions, and its own items.
     fn item(&self, at: &ResourceRef, reached: Option<&Reached>) -> Option<ResourceSpec> {
         // A window still needs the verbs on its own page for local presses. Only
@@ -2190,6 +2237,56 @@ impl Publications {
         planner: &Arc<dyn Planner>,
     ) -> Vec<Rc<ResourceSpec>> {
         self.whole_documents(host, planner, None)
+    }
+
+    /// When a single document grew, publish just its new children. A device
+    /// can report the whole record even after a local insert. Use the journal
+    /// only to identify the document, never as proof that an old row survived.
+    pub fn appended<'a, I: ExactSizeIterator<Item = (&'a str, &'a str, &'a str)>>(
+        &mut self,
+        host: &crate::host::Host,
+        planner: &Arc<dyn Planner>,
+        since: u64,
+        children: impl Fn(&str) -> Option<I>,
+    ) -> Option<(usize, ResourceSpec)> {
+        if self.whole || self.behind(host) {
+            return None;
+        }
+        let Moved::These(changed) = self.changed_since(since)? else {
+            return None;
+        };
+        let doc = changed.keys().find(|id| !id.contains('/'))?;
+        if changed
+            .keys()
+            .any(|id| id.split('/').next() != Some(doc.as_str()))
+        {
+            return None;
+        }
+        let types = self.types_of_doc(host, planner, doc)?;
+        let store = host.store();
+        {
+            let kinds = store.kinds();
+            if kinds
+                .types()
+                .any(|ty| kinds.page_item(&ty.id) || ty.readers.is_some())
+            {
+                return None;
+            }
+        }
+        // Use the same listing as a full publication. A direct read of a
+        // document alone cannot tell whether it still appears in that list.
+        let documents = Self::listed_documents(host, None)?;
+        if documents.as_slice() != std::slice::from_ref(doc) {
+            return None;
+        }
+        let reader = Reader {
+            store,
+            types: &types,
+        };
+        let (at, mut tree) = reader.document_alone(doc)?;
+        let prefix =
+            reader.check_items(&at, tree.id.as_str(), &children, Some(&mut tree.children))?;
+        (!tree.children.is_empty()).then_some((prefix, tree))
     }
 
     /// Every document of the app `app`'s own records, published whole: what a surface with no

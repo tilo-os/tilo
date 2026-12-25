@@ -1474,6 +1474,160 @@ fn query() -> ActionDirectoryQuery {
     }
 }
 
+fn file_card_batch(
+    host: &mut TilolangProcess,
+    window: &mut Window,
+    sent: &Sent,
+    inbox: &Inbox,
+    import: &tilo_actions::ActionAddress,
+    n: u64,
+) {
+    use std::fmt::Write as _;
+
+    let mut cards = String::new();
+    let first = n.saturating_mul(80);
+    for i in first..first.saturating_add(80) {
+        write!(
+            cards,
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:person{i}\r\n\
+             FN:Test {i:05}\r\nEMAIL:user{i}@example.test\r\nEND:VCARD\r\n"
+        )
+        .unwrap();
+    }
+    let id = n.checked_add(100).unwrap();
+    deliver_with(
+        inbox,
+        id,
+        import,
+        &serde_json::json!({"cards": cards}),
+        "ada",
+    );
+    settle(host, window);
+    assert!(matches!(
+        answered(sent, id),
+        Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+    ));
+    // A placed record can arrive without a list of the items it changed.
+    let (_, doc) = tilolang_tilo::publish::split_published(&import.resource).unwrap();
+    inbox.borrow_mut().push_back(CollabEvent::RecordsMoved {
+        records: vec![collab_types::store::MovedRecord::whole(doc.to_owned())],
+    });
+    settle(host, window);
+}
+
+fn resolve_rename(
+    host: &mut TilolangProcess,
+    directory: &Rc<RefCell<Directory>>,
+    card: &str,
+    revision: String,
+) -> ActionDirectoryResolution {
+    let (reply, mut result) = tokio::sync::oneshot::channel();
+    directory
+        .borrow_mut()
+        .asked
+        .push(ActionDirectoryRequest::Resolve {
+            resource: card.to_owned(),
+            action: "rename".into(),
+            revision,
+            reply,
+        });
+    host.turn();
+    result.try_recv().unwrap()
+}
+
+/// A live indexer pages through a book while new cards and their email
+/// addresses are recorded. An old continuation must never skip into a new batch.
+#[test]
+fn a_directory_follows_batches_and_undo_beyond_the_visible_rows() {
+    let (app, bundle) = shipped(&shipped_dir().join("contacts"));
+    let directory = Rc::new(RefCell::new(Directory::default()));
+    let (mut host, mut window, sent, inbox, _route) =
+        running_with("ada", &app, bundle, Rc::clone(&directory));
+    settle(&mut host, &mut window);
+    let import = sole_hosted(&host)
+        .published()
+        .iter()
+        .find(|a| a.address.action == "file_cards")
+        .unwrap()
+        .address
+        .clone();
+    file_card_batch(&mut host, &mut window, &sent, &inbox, &import, 0);
+    let book = ActionDirectoryQuery {
+        parent_resource: import.resource.clone(),
+        ..query()
+    };
+    let first = page(&mut host, &mut window, &directory, book.clone());
+    assert!(!first.next_cursor.is_empty());
+    file_card_batch(&mut host, &mut window, &sent, &inbox, &import, 1);
+    let before = visited(&host);
+    let mut continuation = book.clone();
+    continuation.cursor = first.next_cursor;
+    continuation.revision = first.revision;
+    let stale = page(&mut host, &mut window, &directory, continuation);
+    assert!(stale.stale_cursor && stale.rows.is_empty());
+    assert_eq!(
+        visited(&host),
+        before,
+        "the existing cards need no new action bindings"
+    );
+
+    let find = |host: &mut TilolangProcess, window: &mut Window, name: &str| {
+        let mut named = book.clone();
+        named.resource_name = name.to_owned();
+        page(host, window, &directory, named)
+    };
+    let old = find(&mut host, &mut window, "Test 00000");
+    let last = find(&mut host, &mut window, "Test 00159");
+    assert_eq!(old.revision, last.revision);
+    assert_eq!(old.rows.len(), 1);
+    let card = &last.rows.first().unwrap().resource;
+    let card_page = page(
+        &mut host,
+        &mut window,
+        &directory,
+        ActionDirectoryQuery {
+            parent_resource: card.clone(),
+            ..query()
+        },
+    );
+    assert!(matches!(
+        resolve_rename(&mut host, &directory, card, card_page.revision),
+        ActionDirectoryResolution::Found { .. }
+    ));
+    assert!(
+        card_page
+            .rows
+            .iter()
+            .any(|r| r.action.is_none() && r.parent_resource == *card)
+    );
+    window.send(&[ToApp::Undo]);
+    settle(&mut host, &mut window);
+    let gone = find(&mut host, &mut window, "Test 00159");
+    assert_ne!(gone.revision, last.revision);
+    assert!(gone.rows.is_empty());
+    assert_eq!(find(&mut host, &mut window, "Test 00000").rows, old.rows);
+    assert!(matches!(
+        resolve_rename(&mut host, &directory, card, gone.revision),
+        ActionDirectoryResolution::NotFound
+    ));
+
+    // Growth can also arrive with an edit to a row the caller already saw.
+    let original = &old.rows.first().unwrap().resource;
+    deliver_with(
+        &inbox,
+        42,
+        &tilo_actions::ActionAddress::new(original, "rename"),
+        &serde_json::json!({"name": "Changed"}),
+        "ada",
+    );
+    settle(&mut host, &mut window);
+    file_card_batch(&mut host, &mut window, &sent, &inbox, &import, 2);
+    let renamed = find(&mut host, &mut window, "Changed");
+    assert_eq!(&renamed.rows.first().unwrap().resource, original);
+    assert!(find(&mut host, &mut window, "Test 00000").rows.is_empty());
+    assert_eq!(find(&mut host, &mut window, "Test 00239").rows.len(), 1);
+}
+
 tilo_test_env::scenario! {
     fn the_instances_action_directory_is_browsed_by_the_api_and_agents;
 
