@@ -72,7 +72,7 @@ class MediaProfilesTests(unittest.TestCase):
 
     def test_pi_media_follows_the_sealed_image_and_rejects_a_board_change(self):
         for board in ("raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io",
-                      "raspberry-pi-5", "raspberry-pi-5-d0"):
+                      "raspberry-pi-5", "raspberry-pi-5-d0", "raspberry-pi-500"):
             definition = provenance.hardware.load_definition(board)
             payload = dict(self.profile, id=board,
                            devicetree="/usr/lib/modules/fixture/dtb/" + definition["devicetree"])

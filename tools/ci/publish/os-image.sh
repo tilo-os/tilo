@@ -103,8 +103,21 @@ build_board() {
   context=$(python3 -I os/dev/build-context.py os/Containerfile.board \
     --epoch "${SOURCE_DATE_EPOCH:-0}") \
     || die "could not stage the build context of os/Containerfile.board"
+  local firmware=os/hardware/firmware/$board
+  if [[ $board == raspberry-pi-500 ]]; then
+    # Derive the tree once from this image's kernel for both sealing passes.
+    command -v fdtget >/dev/null || dnf install -y --setopt=install_weak_deps=False dtc
+    firmware=$scratch/pi-500
+    mkdir -p "$firmware"
+    podman run --rm --network none --entrypoint /bin/sh "$base" -ec '
+      set -- /usr/lib/modules/*/dtb/broadcom/bcm2712-d-rpi-5-b.dtb
+      test "$#" = 1
+      cat "$1"
+    ' > "$scratch/pi-5-d0.dtb"
+    bash os/dev/pi-500-tree.sh "$scratch/pi-5-d0.dtb" "$firmware/bcm2712-rpi-500.dtb"
+  fi
   local common=(--jobs 2 --security-opt label=disable -f os/Containerfile.board
-    --build-context "board-firmware=os/hardware/firmware/$board"
+    --build-context "board-firmware=$firmware"
     --build-arg "BASE_IMAGE=$base" --build-arg "BASE_REF=$tool_base" --build-arg "RPMS_REF=$RPMS_REF"
     --build-arg "TILO_HARDWARE_PROFILE=$board" --build-arg "TILO_TARGET_IMGREF=$image"
     --label "org.opencontainers.image.version=${image##*:}")
