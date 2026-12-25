@@ -393,7 +393,9 @@ action ended(g: Migration, state: RunState, failure: Text) uses notify {
             notify(
                 to: who,
                 title: g.title,
-                body: if brought != "" {
+                body: if not g.unreadable.is_empty() {
+                    "Some items couldn’t be read. Open the import to review them."
+                } else if brought != "" {
                     "Brought in {brought}"
                 } else { "Everything chosen is here" },
                 opens: g,
@@ -536,6 +538,7 @@ view migrations(m: Migrations) {
 /// A migration as a row: what the source is, where its run stands, and what it brought or why
 /// it failed.
 view migration_row(g: Migration) {
+    let partial = g.state == .complete and not g.unreadable.is_empty()
     let brought = brought_said(g)
     ui.ListRow(
         g.title,
@@ -544,13 +547,17 @@ view migration_row(g: Migration) {
         } else if g.state == .failed and g.failure != "" {
             g.failure
         } else if g.refused != "" { g.refused } else if brought != "" { brought },
-        meta: if g.unavailable != "" { "Not here" } else { g.state.label() },
+        meta: if g.unavailable != "" {
+            "Not here"
+        } else if partial { "Check import" } else { g.state.label() },
         meta_tone: if g.state == .failed {
             .danger
+        } else if partial {
+            .warning
         } else if g.state == .complete {
             .success
         } else if g.state == .running { .info } else { .neutral },
-        mark: g.state.icon(),
+        mark: if partial { .triangle_alert } else { g.state.icon() },
     )
 }
 
@@ -831,7 +838,7 @@ view migration_body(g: Migration) {
                         text(
                             if g.unreadable.is_empty() {
                                 "Import complete"
-                            } else { "Some items couldn’t be imported" },
+                            } else { "Items skipped" },
                             role: .title,
                         )
                     }
@@ -842,6 +849,21 @@ view migration_body(g: Migration) {
                         role: .plain,
                     ) {
                         on press: set(details, not details)
+                    }
+                }
+                for what in g.unreadable {
+                    text(what, secondary: true)
+                }
+                if details {
+                    text(g.title)
+                    let label = source_label(g)
+                    if label != "" {
+                        text(label, role: .caption, secondary: true)
+                    }
+                }
+                if details or not g.unreadable.is_empty() {
+                    ui.Button("Look again", icon: .refresh) {
+                        on press: review(g)
                     }
                 }
                 // A drive can hold both files and browser profiles. Link each
@@ -916,16 +938,6 @@ view migration_body(g: Migration) {
                         text("{g.already_there} already here", secondary: true)
                     }
                 }
-                if details {
-                    text(g.title)
-                    let label = source_label(g)
-                    if label != "" {
-                        text(label, role: .caption, secondary: true)
-                    }
-                    ui.Button("Look again", icon: .refresh) {
-                        on press: review(g)
-                    }
-                }
             }
         } else if not browser_review {
             run_status(g)
@@ -943,7 +955,7 @@ view migration_body(g: Migration) {
                 }
             }
         }
-        if not g.unreadable.is_empty() {
+        if g.state != .complete and not g.unreadable.is_empty() {
             section("Could not be read") {
                 for what in g.unreadable {
                     text(what, secondary: true)
@@ -1025,15 +1037,21 @@ view migration_body(g: Migration) {
 
 /// Browser sign-ins are suggestions. Only a person's explicit choice starts a provider flow.
 view accounts_to_connect(suggestions: List<Item>, editing: State<Option<Item>>) {
-    let selected = suggestions.find(x -> editing == .some(x))
-    // Keep a single call site for the draft and pending sign-in. Put the
-    // selected mailbox first and leave only other mail providers below it.
+    // Profiles can suggest the same mailbox. A provider without an
+    // address opens the same blank prompt regardless of the profile.
+    let mail = suggestions
+        .filter(x -> mail_provider(x) != "")
+        .group(x -> mail_provider(x) + ":" + x.note.trim().lower())
+        .sort_by(hint -> hint.key)
+        .flat_map(hint -> hint.items.take(1))
+    let selected = mail.find(x -> editing == .some(x))
+    // Keep one call site for the draft and pending sign-in.
     let shown = if let current = selected {
-        [current] + suggestions.filter(x -> x != current and mail_provider(x) != "")
-    } else { suggestions }
+        [current] + mail.filter(x -> x != current)
+    } else { mail }
     stack(gap: .related) {
         if selected == .none {
-            text("Continue in Tilo", role: .heading)
+            text("Connect accounts", role: .heading)
         }
         for x in shown {
             account_to_connect(x, editing)
@@ -1041,6 +1059,25 @@ view accounts_to_connect(suggestions: List<Item>, editing: State<Option<Item>>) 
         if selected == .none {
             ui.ListRow("Calendars and cloud storage", icon: .cloud, mark: .arrow_up_right) {
                 on activate: session.open_settings(link: "settings://accounts")
+            }
+        }
+    }
+    if selected == .none {
+        let music = suggestions.any(x -> x.key.ends_with("/spotify"))
+        let discord = suggestions.any(x -> x.key.ends_with("/discord"))
+        if music or discord {
+            stack(gap: .tight) {
+                text("Open apps", role: .heading)
+                if music {
+                    ui.ListRow("Spotify in Music", icon: .music, mark: .arrow_up_right) {
+                        on activate: session.open_app(app: "so.tilo.music")
+                    }
+                }
+                if discord {
+                    ui.ListRow("Discord", icon: .discord, mark: .arrow_up_right) {
+                        on activate: session.open_app(app: "so.tilo.discord")
+                    }
+                }
             }
         }
     }
@@ -1116,15 +1153,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
     let can_sign_in = mailbox == .none or reconnect != ""
     let mail_title = if reconnect != "" { "Reconnect {x.title} mail" } else { "Add {x.title} mail" }
     stack(gap: .related) {
-        if x.key.ends_with("/spotify") {
-            ui.ListRow(x.title, secondary: "Open Music", icon: .music, mark: .arrow_up_right) {
-                on activate: session.open_app(app: "so.tilo.music")
-            }
-        } else if x.key.ends_with("/discord") {
-            ui.ListRow(x.title, secondary: "Open Discord", icon: .discord, mark: .arrow_up_right) {
-                on activate: session.open_app(app: "so.tilo.discord")
-            }
-        } else if not can_sign_in {
+        if not can_sign_in {
             if let a = mailbox {
                 let ready = a.enabled
                     and a.services.mail
