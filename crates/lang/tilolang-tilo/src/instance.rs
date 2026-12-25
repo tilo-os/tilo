@@ -5330,10 +5330,7 @@ fn refusal_words(platform: &dyn Platform, why: &str) -> String {
     let refused = why.strip_prefix("refused: ");
     // Both the local store and a remote refusal can carry a diagnostic
     // with serialized actors and a signing device. Keep it out of the bar.
-    if refused
-        .unwrap_or(why)
-        .starts_with("document change forbidden:")
-    {
+    if crate::resources::document_change_forbidden(why) {
         tracing::warn!(why, "the workspace refused a document change");
         return platform.phrase("tilolang-save-write-refused", &[]);
     }

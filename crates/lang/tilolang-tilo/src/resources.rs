@@ -659,6 +659,14 @@ fn backend(error: impl std::fmt::Display) -> StoreError {
     StoreError::Backend(error.to_string())
 }
 
+/// The workspace's document admission refusal, as a local store or the store across
+/// the app connection reports it. The diagnostic can contain actors and device keys.
+pub(crate) fn document_change_forbidden(why: &str) -> bool {
+    why.strip_prefix("refused: ")
+        .unwrap_or(why)
+        .starts_with("document change forbidden:")
+}
+
 /// Forget the versions read of the resource `id` and of what holds it (an item's id is under the
 /// ids of what holds it, `doc/item`), and note `id` as moved in its document's page of newest
 /// versions. What holds it has a version of its own only when a write names it too, as one
@@ -1090,6 +1098,31 @@ impl ResourceStore {
     #[must_use]
     pub fn take_refusal(&self) -> Option<String> {
         self.inner.refused.borrow_mut().take()
+    }
+
+    /// Run an action and check the store's answer to its own writes. Leave the refusal
+    /// for the window's save status, including a previous one if this action wrote nothing.
+    ///
+    /// # Errors
+    /// The workspace forbade a document change while the action ran.
+    pub fn check_document_write<T>(
+        &self,
+        act: impl FnOnce() -> T,
+    ) -> Result<T, tilo_actions::ApiError> {
+        let previous = self.take_refusal();
+        let answer = act();
+        let mut refused = self.inner.refused.borrow_mut();
+        match refused.as_deref() {
+            Some(why) if document_change_forbidden(why) => {
+                return Err(tilo_actions::ApiError::Refused {
+                    code: "permission_denied".to_owned(),
+                    reason: tilo_actions::Availability::NOT_PERMITTED.to_owned(),
+                });
+            }
+            None => *refused = previous,
+            Some(_) => {}
+        }
+        Ok(answer)
     }
 
     /// Whether the store refused a write it has not been asked why about yet

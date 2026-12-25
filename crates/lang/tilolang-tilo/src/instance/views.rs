@@ -171,7 +171,7 @@ impl Instance {
                 let why = refusal_said(&error).map(|reason| {
                     // Admission diagnostics include the device key and serialized actors.
                     // Keep the original in the log and open_failed for diagnostics.
-                    if reason.starts_with("document change forbidden:") {
+                    if crate::resources::document_change_forbidden(&reason) {
                         self.platform.phrase("tilolang-open-write-refused", &[])
                     } else {
                         reason

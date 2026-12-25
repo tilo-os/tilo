@@ -6170,10 +6170,16 @@ impl Hosted {
         let _run = run.map(|run| InRun::new(&self.store, run));
         // What the action writes is told apart from what was written before it.
         let _ = self.store.take_wrote("");
-        let (address, encoded) = host.carrying_out(&invoker.acting.by, || {
-            self.encode_named(&surface, &shown, address, argument)
+        // Planning a carried action also commits its writes. A refusal from the store
+        // takes precedence over the builder's generic invalid-arguments result.
+        let planned = self.store.check_document_write(|| {
+            host.carrying_out(&invoker.acting.by, || {
+                self.encode_named(&surface, &shown, address, argument)
+            })
         });
         CALLER.with(|slot| *slot.borrow_mut() = None);
+        let (address, encoded) =
+            planned.map_err(|error| Refused::new(error.code(), error.to_string()))?;
         let encoded = encoded.map_err(|error| Refused::new(api_code(&error), error.to_string()))?;
         if encoded.type_id == tilo_actions::resource::INVALID_ARGUMENTS_TYPE {
             return Err(Refused::new(
