@@ -18,9 +18,12 @@ def pi_500_trees(root):
     """Only the D0 tree ships in the kernel. The UKI gets the derived tree."""
     base = root / "d0.dtb"
     out = root / "500.dtb"
-    subprocess.run(["dtc", "-q", "-O", "dtb", "-o", base, Path(__file__).with_name("pi-5-d0.dts")], check=True)
+    subprocess.run(["dtc", "-@", "-O", "dtb", "-o", base, Path(__file__).with_name("pi-5-d0.dts")], check=True)
     subprocess.run(["bash", Path(__file__).resolve().parents[1] / "dev/pi-500-tree.sh", base, out], check=True)
     assert subprocess.check_output(["fdtget", "-t", "s", out, "/", "model"]).strip() == b"Raspberry Pi 500"
+    assert subprocess.check_output(["fdtget", "-t", "s", out, "/", "compatible"]).split() == [
+        b"raspberrypi,500", b"brcm,bcm2712-d0",
+    ]
     return {"raspberry-pi-5-d0": base.read_bytes(), "raspberry-pi-500": out.read_bytes()}
 
 
