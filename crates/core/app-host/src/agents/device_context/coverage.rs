@@ -23,7 +23,6 @@ pub(super) struct Plan {
     pub partial: bool,
     raw_limit: usize,
     extra: [usize; 4],
-    omitted: [HashSet<String>; 3],
 }
 
 fn conflicts(audit: &DeterministicAudit) -> HashSet<&str> {
@@ -122,8 +121,7 @@ impl Request<'_> {
         let limit = body_limit(&calls, available)?;
         let audit = self.audit;
         let required = conflicts(audit);
-        let (partial, omitted) =
-            self.fit_shards(runner, &mut calls, limit, &required, &baseline, &empty)?;
+        let partial = self.fit_shards(runner, &mut calls, limit, &required, &baseline, &empty)?;
         let room = calls
             .iter()
             .skip(3)
@@ -149,7 +147,6 @@ impl Request<'_> {
             partial,
             raw_limit,
             extra,
-            omitted,
         })
     }
 
@@ -161,9 +158,8 @@ impl Request<'_> {
         required: &HashSet<&str>,
         baseline: &str,
         empty: &Stage2SortSummaryRecord,
-    ) -> Result<(bool, [HashSet<String>; 3]), Failure> {
+    ) -> Result<bool, Failure> {
         let mut partial = false;
-        let mut omitted: [HashSet<String>; 3] = std::array::from_fn(|_| HashSet::new());
         for (i, (block, quote)) in [
             &mut self.shards.people_input,
             &mut self.shards.projects_input,
@@ -195,24 +191,22 @@ impl Request<'_> {
                 return Err(Failure::Capacity);
             }
             partial |= selected.partial;
-            *omitted.get_mut(i).ok_or(Failure::Capacity)? = selected.omitted;
+            *self.shards.omitted.0.get_mut(i).ok_or(Failure::Capacity)? = selected.omitted;
             quote.body = selected.text.len();
             *block = Block::from(selected.text);
         }
-        Ok((partial, omitted))
+        Ok(partial)
     }
 }
 
-impl Plan {
-    pub(super) fn evidence(
-        &mut self,
-        base: &Block,
-        sort: &mut Stage2SortSummaryRecord,
-        audit: &mut DeterministicAudit,
-    ) -> Result<String, Failure> {
+#[derive(Default)]
+pub(super) struct Omitted([HashSet<String>; 3]);
+
+impl Omitted {
+    pub(super) fn restrict(&self, sort: &mut Stage2SortSummaryRecord) {
         // A guessed pointer to another slot cannot win priority or become
         // verified through a different shard containing the omitted row.
-        let [people, projects, goals] = &self.omitted;
+        let [people, projects, goals] = &self.0;
         let visible = |refs: &[String], missing: &HashSet<String>| {
             refs.iter().all(|id| !missing.contains(id))
         };
@@ -222,6 +216,49 @@ impl Plan {
         sort.sorted_projects
             .retain(|e| visible(&e.source_refs, projects));
         sort.sorted_goals.retain(|e| visible(&e.source_refs, goals));
+    }
+}
+
+// Apply the original application limits to the saved projection before
+// appending the inventory and the People master. Keep complete source rows
+// and use the same visibility rules as ordinary classification.
+pub(super) fn bound_saved(
+    raw: &mut Block,
+    shards: &mut Stage2ShardInputs,
+    audit: &mut DeterministicAudit,
+) -> Result<(), Failure> {
+    let required = conflicts(audit);
+    let fit = |block: &mut Block, limit: usize, omitted: &mut HashSet<String>| {
+        if block.len() > limit {
+            let selected = block.select(limit, &required, &HashSet::new())?;
+            *block = Block::from(selected.text);
+            *omitted = selected.omitted;
+        }
+        Ok::<_, Failure>(())
+    };
+    for (block, omitted) in [
+        &mut shards.people_input,
+        &mut shards.projects_input,
+        &mut shards.goals_input,
+    ]
+    .into_iter()
+    .zip(&mut shards.omitted.0)
+    {
+        fit(block, prompts::SHARD_CAP, omitted)?;
+    }
+    let mut missing = HashSet::new();
+    fit(raw, super::MAX_DISTILL_INPUT_BYTES, &mut missing)?;
+    audit.exclude(&missing);
+    Ok(())
+}
+
+impl Plan {
+    pub(super) fn evidence(
+        &mut self,
+        base: &Block,
+        sort: &mut Stage2SortSummaryRecord,
+        audit: &mut DeterministicAudit,
+    ) -> Result<String, Failure> {
         let mut selected = base.select(self.raw_limit, &conflicts(audit), &priority(sort))?;
         self.partial |= selected.partial;
         if !selected.omitted.is_empty() {

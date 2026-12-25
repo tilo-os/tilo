@@ -5,10 +5,7 @@ use tilo_actions::remote::person_device_context::{
     CompanyBlueprintRecord, DeviceContextSections, Stage2SortSummaryRecord,
 };
 
-use super::{
-    Block, DistillOutput, SectionSlices, build_project_analysis_input, build_section_slices,
-    truth_audit::{DeterministicAudit, synthesis::ProfileGraph},
-};
+use super::{Block, DistillOutput, SectionSlices, build_project_analysis_input};
 
 pub(super) const STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT: &str = "\
 You are Stage 2A (People & Entities Classifier) of a 5-stage personal & company intelligence pipeline.
@@ -296,42 +293,11 @@ Emit ONLY one valid JSON object matching the exact DistillOutput schema (includi
 `sayVsDoAudit`, `chairmanBrief`, `decisions`, `stakeholders`, `meetingBriefs`, `delegations`, `sourceConflicts`, \
 `relations`, `plans`, `blockers`, `facts`, `callsToAction`, `resolvedLoopIds`, schedule/priorities) plus `\"correctionsCount\": 0`.";
 
-#[allow(
-    clippy::struct_field_names,
-    reason = "explicit shard input labels match Stage 2 parallel shard prompts"
-)]
 pub(super) struct Stage2ShardInputs {
     pub people_input: Block,
     pub projects_input: Block,
     pub goals_input: Block,
-}
-
-#[must_use]
-pub(super) fn build_stage2_shard_inputs(
-    device_name: &str,
-    sections: &DeviceContextSections,
-    decision_triage: &str,
-    ai_chats_block: &str,
-    live_mcp: &str,
-    audit: &DeterministicAudit,
-    observed: i64,
-) -> Stage2ShardInputs {
-    let slices = build_section_slices(device_name, sections);
-    let mut inputs = shard_blocks(
-        &slices,
-        device_name,
-        sections,
-        decision_triage,
-        &Block::from(ai_chats_block.to_owned()),
-        live_mcp,
-    );
-    let empty = Stage2SortSummaryRecord {
-        updated_at_ms: observed,
-        ..Default::default()
-    };
-    let master = ProfileGraph::new(sections, &empty, audit).baseline(&inputs.people_input);
-    inputs.people_input.push_str(&master);
-    inputs
+    pub omitted: super::coverage::Omitted,
 }
 
 pub(super) const SHARD_CAP: usize = 450 * 1024;
@@ -374,6 +340,7 @@ pub(super) fn shard_blocks(
         &live_mcp,
     ]);
     Stage2ShardInputs {
+        omitted: super::coverage::Omitted::default(),
         people_input,
         projects_input: join(&[
             &slices.header,

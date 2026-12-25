@@ -132,7 +132,7 @@ fn only_enabled_profile_evidence_reaches_the_audit_and_critique() {
             ..Default::default()
         });
     }
-    let prepared = Prepared::new(&raw, observed()).unwrap();
+    let prepared = Prepared::new(&raw, observed(), None).unwrap();
     let (_, master) = prepared
         .shards
         .people_input
@@ -185,7 +185,7 @@ fn no_unpriced_overflow_or_expired_call_and_no_larger_output_than_declared() {
     s.notes.as_mut().unwrap()[0].excerpt = "We wrote the report. ".repeat(60);
     s.notes = Some(vec![s.notes.unwrap().remove(0); 7]);
     assert!(matches!(
-        Prepared::new(&s, observed()).and_then(|p| p.estimate(&model, None)),
+        Prepared::new(&s, observed(), None).and_then(|p| p.estimate(&model)),
         Err(AnalysisHold::Incomplete)
     ));
     assert_eq!(
@@ -261,12 +261,12 @@ fn volume_cannot_turn_locale_or_other_speakers_into_personal_evidence() {
         ..Default::default()
     };
     assert!(matches!(
-        Prepared::new(&s, observed()),
+        Prepared::new(&s, observed(), None),
         Err(AnalysisHold::Incomplete)
     ));
     s.files = saved().files;
     assert!(
-        !Prepared::new(&s, observed())
+        !Prepared::new(&s, observed(), None)
             .unwrap()
             .base
             .contains("I will call")
@@ -315,7 +315,7 @@ fn a_long_note_and_recurring_calendar_entry_yield_independently_checkable_proper
         ),
         modified_iso: "2019-06-07T10:00:00Z".into(),
     }]);
-    let prepared = Prepared::new(&raw, observed()).unwrap();
+    let prepared = Prepared::new(&raw, observed(), None).unwrap();
     assert!(prepared.base.len() > 3000);
     let model = |quote: &str, claim: &str| {
         serde_json::from_value::<DistillOutput>(json!({
@@ -393,7 +393,7 @@ fn the_critique_can_supply_ordinary_cited_facts_without_a_summary_or_value_slot(
             }]),
             ..Default::default()
         };
-        let approved = Prepared::new(&sections, observed()).unwrap().evidence;
+        let approved = Prepared::new(&sections, observed(), None).unwrap().evidence;
         let mut review: DistillOutput =
             serde_json::from_value(json!({"facts":[{"text":text,"source":source}]})).unwrap();
         let audit = DeterministicAudit::analyze(&approved);
@@ -486,7 +486,7 @@ fn a_citation_cannot_resolve_missing_competing_or_conditional_evidence() {
             ..Default::default()
         };
         assert!(matches!(
-            Prepared::new(&sections, observed()),
+            Prepared::new(&sections, observed(), None),
             Err(AnalysisHold::Incomplete)
         ));
     }
@@ -506,7 +506,7 @@ fn no_review_from_sensitive_or_future_notes_and_zero_minute_app_guesses() {
         ..Default::default()
     };
     assert!(matches!(
-        Prepared::new(&s, observed()),
+        Prepared::new(&s, observed(), None),
         Err(AnalysisHold::Incomplete)
     ));
     let mut notes = Vec::new();
@@ -534,7 +534,7 @@ fn no_review_from_sensitive_or_future_notes_and_zero_minute_app_guesses() {
     });
     s.notes = Some(notes);
     assert!(matches!(
-        Prepared::new(&s, observed()),
+        Prepared::new(&s, observed(), None),
         Err(AnalysisHold::Incomplete)
     ));
     let line = "Proof sheets are stored in the violet drawer.";
@@ -544,7 +544,7 @@ fn no_review_from_sensitive_or_future_notes_and_zero_minute_app_guesses() {
         excerpt: line.into(),
         ..rows[0].clone()
     });
-    let prepared = Prepared::new(&s, observed()).unwrap();
+    let prepared = Prepared::new(&s, observed(), None).unwrap();
     for text in [
         &prepared.base,
         &prepared.shards.projects_input,
@@ -596,7 +596,7 @@ fn approved_mixed_documents_keep_their_slots_and_cannot_update_an_apple_note() {
         notes: Some(rows),
         ..Default::default()
     };
-    let p = Prepared::new(&raw, observed()).unwrap();
+    let p = Prepared::new(&raw, observed(), None).unwrap();
     let label = "Mixed Notes excerpt (origin and author unknown)";
     assert!(p.base.contains(&format!("[src:note-250] {label}")));
     assert!(p.base.contains("I manage the evening shift."));
@@ -657,9 +657,9 @@ fn full_review_prices_the_complete_saved_projection_before_any_request() {
                 })
                 .collect(),
         );
-        let prepared = Prepared::new(&raw, observed()).unwrap();
+        let prepared = Prepared::new(&raw, observed(), None).unwrap();
         assert_eq!(prepared.evidence.note_slots().count(), 250);
-        let prices = prepared.estimate(&model, None).unwrap();
+        let prices = prepared.estimate(&model).unwrap();
         assert_eq!(prices.len(), 7);
         let mut total = 0_u64;
         for (i, (size, tokens)) in prices.into_iter().enumerate() {
@@ -748,8 +748,8 @@ fn full_profile_ceiling_is_not_the_conversation_preview_or_an_output_target() {
         ..direct
     };
     assert_eq!(handoff::profile_output(small, 200_000), Ok(13_488));
-    let prepared = Prepared::new(&saved(), observed()).unwrap();
-    let sizes = prepared.estimate(&model, Some(direct)).unwrap();
+    let prepared = Prepared::new(&saved(), observed(), Some(direct)).unwrap();
+    let sizes = prepared.estimate(&model).unwrap();
     let mut calls = quotes(&model, &sizes);
     allocate(&mut calls, None).unwrap();
     assert_eq!(calls.len(), 7);
@@ -775,4 +775,149 @@ fn full_request_moves_to_long_context_pricing_at_the_first_extra_byte() {
     assert_eq!(calls[1].cost(calls[1].body, 128_000), Some(3_008_004));
     allocate(&mut calls, Some(4_832_003)).unwrap();
     assert!(calls.iter().all(|q| q.output == 127_999));
+}
+
+fn wide_saved_sections() -> DeviceContextSections {
+    let label = |i: usize, n: usize| format!("Visit {i} {} end {i}", "ö".repeat(n));
+    let stamped = saved().notes.unwrap().remove(0);
+    let sections = DeviceContextSections {
+        notes: Some(
+            (0..250)
+                .map(|i| NoteItem {
+                    title: format!("Archive {i}"),
+                    excerpt: format!("The loom is in the north workshop. {}.", label(i, 640)),
+                    ..stamped.clone()
+                })
+                .collect(),
+        ),
+        files: Some(
+            (0..150)
+                .map(|i| FileProjectItem {
+                    name: label(i, 1_120),
+                    ..Default::default()
+                })
+                .collect(),
+        ),
+        reminders: Some(
+            (0..200)
+                .map(|i| ReminderItem {
+                    title: label(i, 830),
+                    ..Default::default()
+                })
+                .collect(),
+        ),
+        calendar: Some(CalendarData {
+            events: (0..300)
+                .map(|i| CalendarEventItem {
+                    title: label(i, 510),
+                    recurring: true,
+                    start_iso: "2024-06-08T10:00:00Z".into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        apps: Some(AppsData {
+            apps: (0..120)
+                .map(|i| AppUsageItem {
+                    name: label(i, 1_270),
+                    minutes_30d: 40,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    for part in serde_json::to_value(&sections)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .values()
+    {
+        assert!(part.to_string().len() < 384 * 1024);
+    }
+    sections
+}
+
+#[test]
+fn saved_wide_window() {
+    use tilo_actions::remote::person_device_context::{
+        SortedGoalSeedItem, Stage2SortSummaryRecord,
+    };
+    let mut model = ModelDescriptor::new(SOL);
+    model.context_window = Some(1_050_000);
+    let raw = wide_saved_sections();
+    let direct = Some(ProfileLimits {
+        context: 1_050_000,
+        input: 922_000,
+        output: 128_000,
+    });
+    let all = Prepared::new(&raw, observed(), direct).unwrap();
+    let bounded = Prepared::new(&raw, observed(), None).unwrap();
+    let counts = evidence::coverage(&raw);
+    assert!(all.base.strip_suffix(&counts).unwrap().len() > 1_600 * 1024);
+    assert!(bounded.base.strip_suffix(&counts).unwrap().len() <= 1_600 * 1024);
+    let charges = bounded.estimate(&model).unwrap();
+    let full = all.estimate(&model).unwrap();
+    assert_eq!(charges.len(), 7);
+    for (i, full_input, input) in [
+        (
+            1,
+            &all.shards.projects_input,
+            &bounded.shards.projects_input,
+        ),
+        (2, &all.shards.goals_input, &bounded.shards.goals_input),
+    ] {
+        assert!(full_input.len() > 450 * 1024 && input.len() <= 450 * 1024);
+        assert!(input.contains("Partial coverage"));
+        assert_eq!(
+            full[i].0 - charges[i].0,
+            (full_input.len() - input.len()) as u64
+        );
+        assert_eq!((full[i].1, charges[i].1), (128_000, 16_384));
+    }
+    let mut skipped = None;
+    for (i, note) in all.evidence.note_slots() {
+        let id = format!("src:note-{:03}", i + 1);
+        let tag = format!("[{id}]");
+        let goals = &bounded.shards.goals_input;
+        assert!(all.base.contains(&note.excerpt) && all.shards.goals_input.contains(&note.excerpt));
+        assert_eq!(goals.contains(&tag), goals.contains(&note.excerpt));
+        assert_eq!(
+            bounded.audit.is_valid_ref(&id),
+            bounded.base.contains(&note.excerpt)
+        );
+        if !goals.contains(&tag) && bounded.audit.is_valid_ref(&id) {
+            skipped = Some(id);
+        }
+    }
+    // A guessed classification cannot be verified by a later, wider stage.
+    let mut sort = Stage2SortSummaryRecord {
+        sorted_goals: vec![SortedGoalSeedItem {
+            source_refs: vec![skipped.unwrap()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    bounded.shards.omitted.restrict(&mut sort);
+    assert!(sort.sorted_goals.is_empty());
+    assert!(bounded.shards.goals_input.contains("[src:note-250]"));
+    assert!(bounded.base.contains("[src:note-250]"));
+    let small = saved();
+    let ordinary = Prepared::new(&small, observed(), None).unwrap();
+    let official = Prepared::new(&small, observed(), direct).unwrap();
+    assert_eq!(ordinary.base, official.base);
+    assert_eq!(
+        ordinary.shards.people_input.as_str(),
+        official.shards.people_input.as_str()
+    );
+    assert_eq!(
+        ordinary.shards.goals_input.as_str(),
+        official.shards.goals_input.as_str()
+    );
+    assert_eq!(
+        ordinary.shards.projects_input.as_str(),
+        official.shards.projects_input.as_str()
+    );
 }

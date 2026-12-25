@@ -56,7 +56,6 @@ fn a_constrained_profile_keeps_whole_cited_rows_and_rejects_an_omitted_slot() {
         partial: false,
         raw_limit: 24_000,
         extra: [0; 4],
-        omitted: Default::default(),
     };
     let view = plan.evidence(&raw, &mut sort, &mut audit).ok().unwrap();
     assert!(plan.partial && view.contains("Partial coverage"));

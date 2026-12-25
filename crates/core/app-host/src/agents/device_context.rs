@@ -3652,9 +3652,14 @@ mod tests {
         };
         let full = build_distill_input("MacBook", &sections);
         assert!(full.contains("180-Day Longitudinal Trends") && full.contains("Domain: acme.dev"));
-        let audit = truth_audit::DeterministicAudit::analyze(&sections);
-        let shards =
-            prompts::build_stage2_shard_inputs("MacBook", &sections, "", &promoted, "", &audit, 0);
+        let shards = prompts::shard_blocks(
+            &build_section_slices("MacBook", &sections),
+            "MacBook",
+            &sections,
+            "",
+            &promoted,
+            "",
+        );
         assert!(shards.people_input.contains("Domain: acme.dev"));
         assert!(
             shards

@@ -287,8 +287,10 @@ impl Profile<'_> {
             observed: now,
         }))
         .await?;
+        let omitted = std::mem::take(&mut shards.omitted);
         let mut sort = Box::pin(self.classify(shards, now)).await?;
         audit.audit_stage2_sort(&mut sort);
+        omitted.restrict(&mut sort);
         let (evidence, partial) = match self {
             Self::Ordinary {
                 plan: Some(plan), ..

@@ -3,6 +3,7 @@
 use super::{
     coverage::prices::{Quote, allocate},
     evidence, handoff,
+    truth_audit::synthesis::ProfileGraph,
 };
 
 use std::time::Duration;
@@ -38,40 +39,59 @@ struct Prepared {
     evidence: DeviceContextSections,
     audit: DeterministicAudit,
     observed: i64,
+    profile: Option<ProfileLimits>,
     shards: prompts::Stage2ShardInputs,
     base: String,
 }
 
 impl Prepared {
-    fn new(sections: &DeviceContextSections, observed: i64) -> Result<Self, AnalysisHold> {
+    fn new(
+        sections: &DeviceContextSections,
+        observed: i64,
+        profile: Option<ProfileLimits>,
+    ) -> Result<Self, AnalysisHold> {
         // Stage 1. Restrict the typed input BEFORE any formatting, audit,
         // ledger or classification. Nothing later can reintroduce raw fields.
         let evidence = evidence::approved(sections, observed)?;
         let time =
             jiff::Timestamp::from_millisecond(observed).map_err(|_| AnalysisHold::Incomplete)?;
         let name = format!("Saved Mac upload recorded {time}");
-        let audit = DeterministicAudit::analyze(&evidence);
+        let mut audit = DeterministicAudit::analyze(&evidence);
         let slices = super::build_section_slices(&name, &evidence);
-        let mut base = super::assembled(&slices, &evidence, &audit.format_prompt_ledger()).finish();
+        let mut raw = super::assembled(&slices, &evidence, &audit.format_prompt_ledger());
         let counts = evidence::coverage(sections);
+        let mut shards = prompts::shard_blocks(
+            &slices,
+            &name,
+            &evidence,
+            &counts,
+            &super::Block::default(),
+            "",
+        );
+        if profile.is_none() {
+            super::coverage::bound_saved(&mut raw, &mut shards, &mut audit)
+                .map_err(super::profile::Failure::into_hold)?;
+        }
+        let empty = super::Stage2SortSummaryRecord {
+            updated_at_ms: observed,
+            ..Default::default()
+        };
+        let master = ProfileGraph::new(&evidence, &empty, &audit).baseline(&shards.people_input);
+        shards.people_input.push_str(&master);
+        let mut base = raw.finish();
         base.push_str(&counts);
-        let shards =
-            prompts::build_stage2_shard_inputs(&name, &evidence, &counts, "", "", &audit, observed);
         Ok(Self {
             evidence,
             audit,
             observed,
+            profile,
             shards,
             base,
         })
     }
 
-    fn estimate(
-        &self,
-        model: &ModelDescriptor,
-        profile: Option<ProfileLimits>,
-    ) -> Result<Vec<(u64, u32)>, AnalysisHold> {
-        use super::truth_audit::synthesis::{ProfileGraph, TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT};
+    fn estimate(&self, model: &ModelDescriptor) -> Result<Vec<(u64, u32)>, AnalysisHold> {
+        use super::truth_audit::synthesis::TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT;
         use tilo_actions::remote::person_device_context::{
             ANALYSIS_MAX_CALLS, Stage2SortSummaryRecord,
         };
@@ -109,11 +129,15 @@ impl Prepared {
             .into_iter()
             .zip(1..=ANALYSIS_MAX_CALLS)
             .map(|((prompt, size), stage)| {
-                if profile.is_none() && size > handoff::stage_limit(stage) {
+                if self.profile.is_none() && size > handoff::stage_limit(stage) {
                     return Err(AnalysisHold::Incomplete);
                 }
-                let (output, _, bytes) =
-                    limits(model, profile, size.saturating_add(prompt.len()), i64::MAX)?;
+                let (output, _, bytes) = limits(
+                    model,
+                    self.profile,
+                    size.saturating_add(prompt.len()),
+                    i64::MAX,
+                )?;
                 Ok((bytes, output))
             })
             .collect()
@@ -140,8 +164,8 @@ pub(in crate::agents) async fn analysis_route(
         observed_at_ms,
     } = check
     {
-        let mut reserve = Prepared::new(sections, observed_at_ms)?
-            .estimate(&route.descriptor, route.profile_limits)?;
+        let mut reserve = Prepared::new(sections, observed_at_ms, route.profile_limits)?
+            .estimate(&route.descriptor)?;
         if route.profile_limits.is_some() {
             let mut prices = quotes(&route.descriptor, &reserve);
             allocate(&mut prices, route.available().await?)?;
@@ -313,7 +337,6 @@ pub(in crate::agents) async fn execute_analysis(
     workspaces: &Workspaces,
     input: &AnalysisInput,
 ) -> Result<(), AnalysisHold> {
-    let prepared = Prepared::new(&input.sections, input.observed_at_ms)?;
     let selected = briefing_model(
         workspaces,
         &input.workspace,
@@ -323,10 +346,15 @@ pub(in crate::agents) async fn execute_analysis(
     )
     .await?;
     check(&input.scope, &selected.options, selected.limit)?;
+    let prepared = Prepared::new(
+        &input.sections,
+        input.observed_at_ms,
+        selected.profile_limits,
+    )?;
     let prices = if selected.profile_limits.is_some() {
         quotes(
             &selected.descriptor,
-            &prepared.estimate(&selected.descriptor, selected.profile_limits)?,
+            &prepared.estimate(&selected.descriptor)?,
         )
     } else {
         Vec::new()
