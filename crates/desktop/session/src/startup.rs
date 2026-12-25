@@ -496,6 +496,10 @@ pub(crate) fn found_here(identity_dir: &Path) -> Result<bool, String> {
 pub(crate) fn found_and_certify(identity_dir: &Path) -> Result<bool, String> {
     let mut who = tilo_api::daemon::who::who()?;
     let founds = who.founding;
+    // Sign-in needs a local person for the shell link. If Imager asked an
+    // unclaimed device to join and it still needs to found one, offer a new
+    // code before backup. Only check presence, never read the credential.
+    let retry_join = founds && !who.claimed && Path::new("/etc/credstore/tilo.ticket").is_file();
     if founds {
         // The answer read before the founding names no person: the daemon names the one it made
         // once its part serves them.
@@ -528,7 +532,7 @@ pub(crate) fn found_and_certify(identity_dir: &Path) -> Result<bool, String> {
     // The device's own person acts as the device itself: the daemon made this account no key of
     // its own, and there is nothing to certify.
     if who.certify_person.is_none() {
-        record_setup_backup();
+        record_setup_step(retry_join);
         return Ok(true);
     }
     // The account a person's own daemon runs as holds the root it just made, and certifies its
@@ -553,15 +557,12 @@ pub(crate) fn found_and_certify(identity_dir: &Path) -> Result<bool, String> {
             }
         }
     }
-    record_setup_backup();
+    record_setup_step(retry_join);
     Ok(true)
 }
 
-/// Keep that this device's setup stopped at the backup step: the person made here still has
-/// their recovery key written down and goes through the tour, as a computer set up through setup
-/// does.
-fn record_setup_backup() {
-    if let Err(error) = tilo_onboarding_session::ceremony::record_backup_step() {
+fn record_setup_step(retry_join: bool) {
+    if let Err(error) = tilo_onboarding_session::ceremony::record_first_step(retry_join) {
         tracing::warn!(%error, "this device's setup step was not kept");
     }
 }
@@ -688,7 +689,7 @@ mod tests {
             "the person the sign-in just took up gets first use"
         );
 
-        tilo_onboarding_session::ceremony::record_backup_step()
+        tilo_onboarding_session::ceremony::record_first_step(false)
             .expect("the backup step is kept for a person just taken up");
         assert!(
             tilo_onboarding_session::ceremony::setup_unfinished(),

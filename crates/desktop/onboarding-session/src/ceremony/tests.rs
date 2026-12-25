@@ -915,7 +915,7 @@ tilo_test_env::scenario! {
         let device = Device::new();
         // Startup made this account's person through the daemon, and recorded the step that
         // leaves the person at their backup: a computer set up for one person still gets it.
-        record_backup_step().expect("the setup step is kept");
+        record_first_step(false).expect("the setup step is kept");
         assert!(progress::unfinished(&device.paths));
         let mut backup = device.restarted(directory.path());
         assert_eq!(backup.page().screen, Screen::Done);
@@ -930,6 +930,21 @@ tilo_test_env::scenario! {
         settled(&mut backup, OnboardingEffect::Back);
         assert_eq!(backup.page().screen, Screen::Done);
         assert_eq!(backup.page().step(), Step::Backup);
+    }
+
+    phase a_failed_image_join_asks_for_a_new_code_until_the_person_goes_back;
+    {
+        let directory = TempDir::new().unwrap();
+        write_fixture_identity(directory.path());
+        let device = Device::new();
+        record_first_step(true).unwrap();
+        let mut retry = device.restarted(directory.path());
+        assert_eq!(retry.page().screen, Screen::Nearby);
+        assert_eq!(retry.error(), Some(t("onboarding-nearby-retry-image").as_str()));
+        settled(&mut retry, OnboardingEffect::Back);
+        assert_eq!(retry.page().step(), Step::Backup);
+        drop(retry);
+        assert_eq!(device.restarted(directory.path()).page().step(), Step::Backup);
     }
 
     phase a_person_a_sign_in_made_opens_setup_at_its_backup_with_no_step;

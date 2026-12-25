@@ -31,6 +31,7 @@ onboarding-nearby-storage = Das Gerätezertifikat dieses Computers konnte nicht 
 onboarding-nearby-not-started-title = Tilos Hintergrundabgleich ist nicht gestartet
 onboarding-nearby-not-started = Über ihn tritt dieser Computer bei. Versuch es erneut; wenn es weiter fehlschlägt, führe tilo status in einem Terminal aus.
 onboarding-nearby-unavailable-title = Einen Computer hinzuzufügen ist hier nicht verfügbar
+onboarding-nearby-retry-image = Dieses Gerät konnte deine Tilo-Identität beim Einrichten nicht übernehmen. Hol dir auf deinem anderen Gerät einen neuen Code oder gehe zurück, um die hier erstellte Identität zu behalten.
 onboarding-nearby-unavailable = Diesen Rechner mit einem Code hinzuzufügen ist in dieser Sitzung nicht verfügbar
 onboarding-nearby-cancelled = Das Hinzufügen dieses Computers wurde beendet. Wähle „Beitreten“, um es erneut zu versuchen.
 

@@ -38,6 +38,8 @@ pub(super) enum Stage {
     TourOrganise,
     TourCollaborate,
     TourStart,
+    /// The image could not join. Ask for a fresh code before offering backup.
+    RetryJoin,
 }
 
 /// This device's leaf in [`SECTION`]: its public key, as the device's daemon holds it: the key
