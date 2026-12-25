@@ -192,3 +192,192 @@ async fn ordinary_files_clear_retires_graph_and_private_recall_across_restart() 
         assert_eq!(counts["eventsCount"], 0);
     }
 }
+
+#[tokio::test]
+async fn a_second_ordinary_scan_reuses_a_file_reference_without_reviving_the_old_project() {
+    use crate::person_learned;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let services = PersonServices::of(server.workspaces());
+    let (ws, wid, host) = hosted(&services).await;
+    let owner = caller(&cert).in_workspace(&ws);
+    let agent = owner.clone().delegated_to("agent-1").named("Assistant");
+    let fact = async |verb: &str, args| {
+        let mut request = crate::fixtures::asking("", args);
+        request.target = person_learned::target(verb);
+        let receipt = settled(host.device_page(wid, &cert).invoke(&owner, request))
+            .await
+            .unwrap();
+        let ReceiptStatus::Completed { output } = receipt.status else {
+            panic!("learned action did not complete");
+        };
+        output.value.unwrap()
+    };
+    let kept = fact(
+        person_learned::LEARN,
+        json!({"text":"I collect atlases.","source":"My preferences"}),
+    )
+    .await;
+    assert_eq!(kept["facts"][0]["text"], "I collect atlases.");
+    let graph = async |name: &str| {
+        invoke_as(
+            &host,
+            wid,
+            &cert,
+            &agent,
+            person_knowledge::GRAPH,
+            json!({"entity":name,"hops":2,"includeSuperseded":true}),
+        )
+        .await
+    };
+    let mut document = upsert_req(
+        "Inventory",
+        EntityKind::Document,
+        KnowledgeSphere::General,
+        &["Stockbook"],
+    );
+    document.source_ref = "doc:inventory".into();
+    invoke_as(
+        &host,
+        wid,
+        &cert,
+        &owner,
+        person_knowledge::UPSERT_ENTITY,
+        serde_json::to_value(document).unwrap(),
+    )
+    .await
+    .unwrap();
+    let before = graph("Stockbook").await.unwrap();
+    let mut first = scan("desk", "Bramble", "Indigo harness");
+    first["sections"]["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "kind":"document","name":"Retired brief","readmeExcerpt":"Discuss Bramble"
+        }));
+    review(&services, &ws, &cert, first, "Bramble review").await;
+    assert!(
+        graph("Spindle")
+            .await
+            .unwrap()
+            .to_string()
+            .contains("Retired brief")
+    );
+    context_action(
+        &host,
+        wid,
+        &cert,
+        &owner,
+        context::CLEAR,
+        json!({"deviceId":"desk"}),
+    )
+    .await
+    .unwrap();
+    assert!(graph("Bramble").await.is_err());
+    assert_eq!(graph("Stockbook").await.unwrap(), before);
+
+    // Both imports use src:file-001 and the same remote alias. Only the
+    // current snapshot can supply the canonical name and its neighbours.
+    let mut next = scan("desk", "Foxglove", "Ochre journal");
+    next["sections"]["files"][0]["stack"] = json!(["Boxwood"]);
+    review(&services, &ws, &cert, next, "Foxglove review").await;
+    let current = graph("Spindle").await.unwrap();
+    assert_eq!(current["center"]["canonicalName"], "Foxglove");
+    let turn = services
+        .recall_knowledge_for_turn(&cert.user_public_key, Some(&ws), "Spindle", 3072, 1)
+        .await
+        .unwrap();
+    for output in [current.to_string(), turn] {
+        assert!(output.contains("Ochre journal") && output.contains("Boxwood"));
+        for stale in ["Bramble", "Indigo harness", "Larch", "Retired brief"] {
+            assert!(!output.contains(stale));
+        }
+    }
+    assert!(graph("Bramble").await.is_err());
+    assert_eq!(graph("Stockbook").await.unwrap(), before);
+    assert_eq!(fact(person_learned::LIST, json!({})).await, kept);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn clearing_one_mac_keeps_a_later_reviewed_mac_in_its_own_graph() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let services = PersonServices::of(server.workspaces());
+    let (ws, wid, host) = hosted(&services).await;
+    let (other, _, _) = hosted(&services).await;
+    let person = &cert.user_public_key;
+    let owner = caller(&cert).in_workspace(&ws);
+    review(
+        &services,
+        &ws,
+        &cert,
+        scan("desk", "Bramble", "Indigo harness"),
+        "Bramble review",
+    )
+    .await;
+    let mut later = scan("laptop", "Foxglove", "Ochre journal");
+    later["sections"]["files"][0]["remoteUrl"] = json!("");
+    review(&services, &ws, &cert, later, "Combined review").await;
+    // Advancing the generation elsewhere must neither lose the laptop's
+    // original workspace nor bind its files to the most recent uploader.
+    review(
+        &services,
+        &other,
+        &cert,
+        json!({"deviceId":"studio","deviceName":"Studio","platform":"macos",
+            "enabledSources":["profile"],"clearDisabled":true,
+            "sections":{"profile":{"fullName":"Oriole Vale"}}}),
+        "Studio review",
+    )
+    .await;
+    let recall = async |workspace: &str, name: &str| {
+        services
+            .recall_knowledge_for_turn(person, Some(workspace), name, 3072, 1)
+            .await
+            .unwrap_or_default()
+    };
+    assert!(recall(&ws, "Foxglove").await.contains("Ochre journal"));
+    let cleared = context_action(
+        &host,
+        wid,
+        &cert,
+        &owner,
+        context::CLEAR,
+        json!({"deviceId":"desk"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cleared["lifeSummary"], "");
+    assert!(cleared.get("retryId").is_none());
+    let remaining = context_action(
+        &host,
+        wid,
+        &cert,
+        &owner,
+        context::READ,
+        json!({"section":"files"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(remaining["devices"], json!([]));
+    assert!(
+        services
+            .person_pending_device_distillation(person, Some(&ws))
+            .await
+            .is_none()
+    );
+    assert!(recall(&ws, "Bramble").await.is_empty());
+    assert!(recall(&other, "Foxglove").await.is_empty());
+    assert!(recall(&other, "Oriole").await.contains("Oriole Vale"));
+    let kept = recall(&ws, "Foxglove").await;
+    assert!(
+        kept.contains("Ochre journal") && kept.contains("Larch"),
+        "{kept}"
+    );
+    assert!(!kept.contains("Bramble"));
+    server.shutdown().await;
+}

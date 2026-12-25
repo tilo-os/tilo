@@ -20,8 +20,8 @@ pub(super) struct Attempt {
     /// even after proving its scope and while an explicit retry is in flight.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy: bool,
-    /// Reporting only. The private scope is still absent and nothing here
-    /// can grant a retry. Older ambiguous inputs have no known reason.
+    /// Withdrawal cannot grant a retry. An unchanged device can retain its
+    /// original workspace for graph attribution alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     removed_source: bool,
     /// Exact active state operation of the primary at recovery or regrant.
@@ -43,6 +43,10 @@ pub(super) enum State {
 }
 
 impl Attempt {
+    fn review_workspace(&self) -> Option<&str> {
+        self.workspace.as_deref().filter(|_| !self.removed_source)
+    }
+
     pub(super) fn authorized(&self, current: Option<&ReviewEligibility>) -> bool {
         current.is_some() && self.eligibility.as_ref() == current
     }
@@ -94,12 +98,8 @@ impl DeviceContextStore {
             .peekable();
         pending.peek().is_some()
             && pending.all(|d| {
-                self.attempt(d).is_some_and(|a| {
-                    a.removed_source
-                        && a.legacy
-                        && a.state == State::Paused
-                        && a.workspace.is_none()
-                })
+                self.attempt(d)
+                    .is_some_and(|a| a.removed_source && a.legacy && a.state == State::Paused)
             })
     }
 
@@ -142,6 +142,35 @@ impl DeviceContextStore {
         })
     }
 
+    /// Another device can advance the generation without changing this
+    /// completed input. Only its original ordinary upload proves its scope.
+    fn unchanged_review(&self, device: &DeviceSummary) -> Option<&Attempt> {
+        let prior = self.devices.get(&device.device_id)?;
+        self.attempt(prior).filter(|a| {
+            !a.legacy
+                && !prior.distillation_pending
+                && !self.isolated(prior)
+                && !prior.distilled_hash.is_empty()
+                && prior.distilled_hash == prior.content_hash
+                && prior.content_hash == device.content_hash
+                && prior.present_sources == device.present_sources
+                && prior.enabled_sources == device.enabled_sources
+        })
+    }
+
+    fn independent_review(&self, device: &DeviceSummary) -> bool {
+        !self.single_review()
+            && !self.reviewed_version(device)
+            && self.attempt(device).is_some_and(|a| {
+                a.removed_source
+                    && a.legacy
+                    && a.state == State::Paused
+                    && a.reviewed.as_ref().is_some_and(|(hash, sources)| {
+                        hash == &device.content_hash && sources == &device.present_sources
+                    })
+            })
+    }
+
     /// A generation change retires all offers. A later receipt, including
     /// one for identical bytes, cannot establish a missing original scope.
     pub(super) fn carry_uploads(
@@ -154,8 +183,15 @@ impl DeviceContextStore {
         if changed {
             self.upload_attempts.clear();
         }
-        for device in self.devices.values().filter(|d| d.distillation_pending) {
+        for device in self.devices.values() {
             if self.reviewed_version(device) {
+                continue;
+            }
+            if !device.distillation_pending {
+                if changed && let Some(previous) = old.unchanged_review(device) {
+                    self.upload_attempts
+                        .insert(self.input_version(device), previous.clone());
+                }
                 continue;
             }
             let id = &device.device_id;
@@ -206,20 +242,16 @@ impl DeviceContextStore {
                             && !d.distilled_hash.is_empty()
                             && d.content_hash == d.distilled_hash)
                             || old.attempt(d).is_some_and(|a| a.removed_source));
-                    // A mixed summary was invalidated even on an unchanged
-                    // independent device. Keep proof of that exact ordinary
-                    // input for graph attribution only. No dispatch or timer.
+                    // Clearing another device invalidates a mixed summary. The
+                    // exact unchanged input still belongs to its original graph.
+                    next.workspace = None;
                     if next.removed_source
-                        && same
-                        && !d.distillation_pending
-                        && !old.isolated(d)
-                        && old.attempt(d).is_some_and(|a| !a.legacy)
-                        && d.enabled_sources == device.enabled_sources
+                        && let Some(previous) = old.unchanged_review(device)
                     {
+                        next.workspace.clone_from(&previous.workspace);
                         next.reviewed = Some((d.content_hash.clone(), d.present_sources.clone()));
                     }
                     // Withdrawal alone never authorizes a new initial pass.
-                    next.workspace = None;
                     next.legacy = true;
                     next.state = State::Paused;
                 }
@@ -289,18 +321,7 @@ impl PersonServices {
             }
             // Only a different device lost a source. The raw read and
             // review gates stay closed, and retired sections stay blocked.
-            if retired
-                && !state.single_review()
-                && !state.reviewed_version(device)
-                && state.attempt(device).is_some_and(|a| {
-                    a.removed_source
-                        && a.legacy
-                        && a.state == State::Paused
-                        && a.reviewed.as_ref().is_some_and(|(hash, sources)| {
-                            hash == &device.content_hash && sources == &device.present_sources
-                        })
-                })
-            {
+            if retired && state.independent_review(device) {
                 continue;
             }
             blocked.extend(device.present_sources.iter().copied());
@@ -330,7 +351,7 @@ impl PersonServices {
             .devices
             .values()
             .filter(|d| {
-                !state.isolated(d)
+                (!state.isolated(d) || (workspace.is_some() && state.independent_review(d)))
                     && state.slots.contains_key(&d.device_id)
                     && d.present_sources.iter().any(|s| !independent.contains(s))
                     && state
@@ -407,7 +428,7 @@ impl PersonServices {
             }
             let Some(a) = state
                 .attempt(device)
-                .filter(|a| !a.legacy || a.workspace.is_some())
+                .filter(|a| !a.legacy || a.review_workspace().is_some())
             else {
                 status.distillation_stage = Some("failed".into());
                 status.distillation_detail = Some(
@@ -569,7 +590,7 @@ impl PersonServices {
                     let revision = state.input_version(device);
                     let previous = state.upload_attempts.get(&revision);
                     let legacy = if let Some(a) = previous {
-                        if a.workspace.as_deref() != Some(workspace) {
+                        if a.review_workspace() != Some(workspace) {
                             continue;
                         }
                         let paused = a.state == State::Paused;
