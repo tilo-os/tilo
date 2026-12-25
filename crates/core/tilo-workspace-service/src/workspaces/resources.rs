@@ -5520,7 +5520,6 @@ impl Workspaces {
         }
         // The store takes these writes as they are kept, unless the action has others to come.
         let whole = action.is_none();
-        let action = action.or_else(|| action_of(&hosted, &device, &app, &writes));
         let mut documents = BTreeSet::new();
         let missing = {
             let peer = hosted.peer();
@@ -5682,15 +5681,33 @@ impl Workspaces {
         (apps, batches): (&[String], &[&[tilo_resource_store::Written]]),
         context: DraftContext<'_>,
     ) -> Result<Vec<Vec<neighbour_wire::NeighbourMsg>>, Unkept> {
+        // A caller-supplied commit is authoritative, including parts that have yet
+        // to arrive. Only a complete local draft needs its delivery groups inferred.
+        let commits = if context.action.is_none() && batches.len() > 1 {
+            commits_by_readers(
+                hosted.workspace_id().as_uuid(),
+                candidate,
+                device,
+                app,
+                batches,
+            )
+        } else {
+            BTreeMap::new()
+        };
         let mut requests = Vec::with_capacity(batches.len());
         for (at, batch) in batches.iter().enumerate() {
+            let action = context.action.or_else(|| {
+                batch
+                    .first()
+                    .and_then(|write| commits.get(write.readers.as_str()))
+            });
             let admitted = self
                 .admit_resource_write(
                     hosted,
                     candidate,
                     device,
                     apps.get(at).map_or(app, String::as_str),
-                    (batch, context),
+                    (batch, DraftContext { action, ..context }),
                 )
                 .await;
             match admitted {
@@ -6207,63 +6224,67 @@ fn unique_history(
     selected
 }
 
-/// The action `writes`, `device`'s for `app`, are when they change more than one document: one
-/// part per document, naming the changes of it no other change of the batch builds on. `None`
-/// for writes to one document, which its own history keeps whole.
+/// Group the documents of a local action that travel to the same readers. A
+/// receiver waits for every head in a commit. Its copy cannot open a document
+/// for another reader set, such as a private draft cleared by a shared edit.
+/// The store still checks and keeps the entire draft together under one invocation.
 ///
 /// The writes that found their document are no part: they are drafted as the document's first
 /// snapshot, which claims no change, so a reader holding the record sealed could never find them
 /// taken in, and every record the action names would wait for them for good. A document nobody
 /// holds yet has nothing another record's write could land out of step with, and it is kept in
 /// its place in the batch all the same.
-fn action_of(
-    hosted: &HostedWorkspace,
+fn commits_by_readers<'a>(
+    workspace: uuid::Uuid,
+    peer: &tilo_peer_state::StatePeer,
     device: &super::MemberDevice,
     app: &str,
-    writes: &[tilo_resource_store::Written],
-) -> Option<collab_types::WorkspaceCommit> {
-    let mut parts: Vec<collab_types::CommitPart> = Vec::new();
-    for write in writes
-        .iter()
-        .filter(|write| hosted.peer().holds_document(app, &write.doc))
-    {
-        let hash = write.change.hash().0;
-        match parts.iter_mut().find(|part| part.document == write.doc) {
-            Some(part) => part.heads.push(hash),
-            None => parts.push(collab_types::CommitPart {
-                app: app.to_owned(),
-                document: write.doc.clone(),
-                heads: vec![hash],
-            }),
+    batches: &[&'a [tilo_resource_store::Written]],
+) -> BTreeMap<&'a str, collab_types::WorkspaceCommit> {
+    let mut groups = BTreeMap::<&str, Vec<collab_types::CommitPart>>::new();
+    for batch in batches {
+        let Some(first) = batch.first() else { continue };
+        if !peer.holds_document(app, &first.doc) {
+            continue;
         }
+        let heads = batch
+            .iter()
+            .map(|write| write.change.hash())
+            .filter(|hash| !batch.iter().any(|other| other.change.deps().contains(hash)))
+            .map(|hash| hash.0)
+            .collect();
+        groups
+            .entry(&first.readers)
+            .or_default()
+            .push(collab_types::CommitPart {
+                app: app.to_owned(),
+                document: first.doc.clone(),
+                heads,
+            });
     }
-    if parts.len() < 2 {
-        return None;
-    }
-    for part in &mut parts {
-        part.heads.retain(|head| {
-            !writes.iter().any(|other| {
-                other.doc == part.document && other.change.deps().iter().any(|dep| dep.0 == *head)
-            })
-        });
-    }
-    let workspace = uuid::Uuid::parse_str(hosted.workspace()).ok()?;
     let at_ms = tilo_clock::wall()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         });
-    Some(collab_types::WorkspaceCommit::new(
-        workspace,
-        collab_types::CommitAuthor {
-            actor: None,
-            device: device.device(),
-        },
-        at_ms,
-        None,
-        None,
-        parts,
-    ))
+    groups
+        .into_iter()
+        .filter(|(_, parts)| parts.len() > 1)
+        .map(|(readers, parts)| {
+            let commit = collab_types::WorkspaceCommit::new(
+                workspace,
+                collab_types::CommitAuthor {
+                    actor: None,
+                    device: device.device(),
+                },
+                at_ms,
+                None,
+                None,
+                parts,
+            );
+            (readers, commit)
+        })
+        .collect()
 }
 
 impl Workspaces {
