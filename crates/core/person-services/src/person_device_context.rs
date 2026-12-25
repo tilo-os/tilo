@@ -671,6 +671,26 @@ fn retire_mixed_reports(sections: &mut DeviceContextSections) {
     }
 }
 
+/// A delta can retain sealed bytes from an earlier selection. Scope each
+/// device before combining them, without rewriting the signed snapshot.
+fn restrict_to_enabled(sections: &mut DeviceContextSections, device: &DeviceSummary) {
+    for source in ContextSource::ALL {
+        if !device.enabled_sources.contains(&source) || !device.present_sources.contains(&source) {
+            clear_section_field(sections, source);
+        }
+    }
+    // These free-text aggregates have no row attribution. They can repeat
+    // disabled records, imports and installed apps even on a partial upload.
+    retire_mixed_reports(sections);
+}
+
+fn scope_summary(sections: &mut DeviceContextSections, device: &mut DeviceSummary) {
+    restrict_to_enabled(sections, device);
+    if device.distillation_pending {
+        device.life_summary = truncate_utf8(&sections.fallback_summary(), MAX_SUMMARY_BYTES);
+    }
+}
+
 fn withdrawn_sources(
     previous: &DeviceSummary,
     present: &[ContextSource],
@@ -860,7 +880,7 @@ impl PersonServices {
             distilled_at_ms: 0,
             distilled_facts_count: 0,
             distillation_pending: true,
-            life_summary: truncate_utf8(&sections.fallback_summary(), MAX_SUMMARY_BYTES),
+            life_summary: String::new(),
         }))
     }
 
@@ -1019,7 +1039,7 @@ impl PersonServices {
         for dev in &status.devices {
             newest_updated_ms = newest_updated_ms.max(dev.updated_at_ms);
             for src in &dev.present_sources {
-                if !sources.contains(src) {
+                if dev.enabled_sources.contains(src) && !sources.contains(src) {
                     sources.push(*src);
                 }
             }
@@ -1414,7 +1434,22 @@ impl PersonServices {
             &revision,
             scheduled::Claim::Upload(attempt),
         );
-        let sections = self.merged_sections_for_distillation(person, &state, &chosen.device_id)?;
+        let sections = if dispatch.profile_review() == Some(true) {
+            // The person's first scan describes this device's selection.
+            // Previous reviews on another device cannot fill a missing source
+            // or establish an editable property under this device's id.
+            let mut sections = self.review_sections(person, &state, chosen)?;
+            for note in sections.notes.iter_mut().flatten() {
+                if !note.profile_excerpt(chosen.updated_at_ms) {
+                    // Preserve positions and identities for citation and
+                    // ambiguity checks. Never send a withheld passage.
+                    note.excerpt.clear();
+                }
+            }
+            sections
+        } else {
+            self.merged_sections_for_distillation(person, &state, &chosen.device_id)?
+        };
         (!sections.present_sources().is_empty()).then(|| PendingDeviceDistillation {
             device_id: chosen.device_id.clone(),
             device_name: chosen.device_name.clone(),
@@ -1606,6 +1641,7 @@ impl PersonServices {
             {
                 return None;
             }
+            restrict_to_enabled(&mut original, chosen);
             original
         } else {
             self.merged_sections_for_distillation(person, state, &chosen.device_id)?
@@ -1616,18 +1652,31 @@ impl PersonServices {
         Some(sections)
     }
 
+    fn review_sections(
+        &self,
+        person: &[u8; 32],
+        state: &DeviceContextStore,
+        device: &DeviceSummary,
+    ) -> Option<DeviceContextSections> {
+        let mut sections = self
+            .committed_sections(person, state, &device.device_id)
+            .ok()?;
+        restrict_to_enabled(&mut sections, device);
+        Some(sections)
+    }
+
     fn merged_sections_for_distillation(
         &self,
         person: &[u8; 32],
         state: &DeviceContextStore,
         primary_id: &str,
     ) -> Option<DeviceContextSections> {
-        let (mut base, primary_ts) = (
-            self.committed_sections(person, state, primary_id).ok()?,
-            state.devices.get(primary_id).map_or(0, |d| d.updated_at_ms),
-        );
-        if state.isolated(state.devices.get(primary_id)?) {
-            // The receipt authorizes only this complete upload.
+        let primary = state.devices.get(primary_id)?;
+        let primary_ts = primary.updated_at_ms;
+        let mut base = self.review_sections(person, state, primary)?;
+        if state.isolated(primary) || base.only_app_inventory() {
+            // A receipt authorizes only its upload. A device with nothing
+            // but inventory cannot claim another device's earlier learning.
             return Some(base);
         }
         let mut others: Vec<&DeviceSummary> = state
@@ -1637,9 +1686,7 @@ impl PersonServices {
             .collect();
         others.sort_by_key(|d| std::cmp::Reverse(d.updated_at_ms));
         for other_meta in others.into_iter().take(3) {
-            let o = self
-                .committed_sections(person, state, &other_meta.device_id)
-                .ok()?;
+            let o = self.review_sections(person, state, other_meta)?;
             if let Some(op) = o.profile {
                 match &mut base.profile {
                     Some(bp) => {
@@ -1720,6 +1767,11 @@ impl PersonServices {
                     continue;
                 }
             };
+            if !dev.enabled_sources.contains(&ContextSource::Calendar)
+                || !dev.present_sources.contains(&ContextSource::Calendar)
+            {
+                continue;
+            }
             let Some(cal) = sections.calendar else {
                 continue;
             };
@@ -1949,13 +2001,7 @@ impl PersonServices {
                 let Ok(mut sections) = self.committed_sections(person, state, id) else {
                     continue;
                 };
-                for source in ContextSource::ALL {
-                    if !device.enabled_sources.contains(&source)
-                        || !device.present_sources.contains(&source)
-                    {
-                        clear_section_field(&mut sections, source);
-                    }
-                }
+                restrict_to_enabled(&mut sections, device);
                 sections
             } else {
                 self.committed_sections(person, state, id)?
@@ -2053,7 +2099,14 @@ impl PersonServices {
                         .insert(source, next.publication.generation);
                 }
             }
-            if current.withdrawn_at != next.withdrawn_at {
+            let narrower = current.devices.iter().any(|(id, old)| {
+                next.devices.get(id).is_some_and(|new| {
+                    old.present_sources.iter().any(|s| {
+                        old.enabled_sources.contains(s) && !new.enabled_sources.contains(s)
+                    })
+                })
+            });
+            if narrower || current.withdrawn_at != next.withdrawn_at {
                 // Each summary can mention evidence supplied by another device.
                 for device in next.devices.values_mut().filter(|d| d.distilled_at_ms != 0) {
                     device.life_summary.clear();
@@ -2217,6 +2270,11 @@ impl PersonServices {
                         .get(id)
                         .is_some_and(|new| new.content_hash == d.content_hash)
             });
+        // The sealed snapshot and hold comparison above include all original
+        // bytes. Only the scoped projection may feed a summary or graph seed.
+        if let Some(device) = next.devices.get_mut(id) {
+            scope_summary(&mut merged, device);
+        }
         let changed = self.publish_context(person, &current, next, workspace, inherited)? && !held;
         accounts::sealed_blob::remove(&self.uploads_dir(person), &blob_name(id))?;
         if changed
@@ -2282,6 +2340,7 @@ impl PersonServices {
                     updated.os_version.clone_from(&dev.os_version);
                     updated.enabled_sources.clone_from(&dev.enabled_sources);
                     updated.enabled_sources.retain(|s| *s != src);
+                    scope_summary(&mut sections, &mut updated);
                     next.devices.insert(id.clone(), updated);
                 }
             } else {
@@ -2603,6 +2662,109 @@ mod tests {
                 ..DeviceContextSections::default()
             },
         }
+    }
+
+    #[tokio::test]
+    async fn onboarding_does_not_borrow_a_previous_devices_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let mut old = a_synced_device("old");
+        old.sections.notes.as_mut().unwrap()[0].origin =
+            Some(person_device_context::NoteOrigin::AppleNotes);
+        services
+            .sync_device_context((person, None), old)
+            .await
+            .unwrap();
+        let prior = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        services
+            .record_device_context_distillation(
+                person,
+                None,
+                "old",
+                &prior.record_hash,
+                "Earlier review",
+                1,
+            )
+            .await
+            .unwrap();
+        services.set_device_onboarding_hold(person, true);
+        let mut scan = a_synced_device("new");
+        scan.sections = DeviceContextSections {
+            profile: Some(person_device_context::ProfileData {
+                timezone: "Europe/Berlin".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        scan.enabled_sources = vec![ContextSource::Profile];
+        services
+            .sync_device_context((person, None), scan)
+            .await
+            .unwrap();
+        let pending = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        assert_eq!(pending.device_id, "new");
+        assert_eq!(pending.sections.present_sources(), [ContextSource::Profile]);
+    }
+
+    #[tokio::test]
+    async fn retained_sections_outside_the_current_selection_are_not_review_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let mut upload = a_synced_device("studio");
+        upload.sections.notes.as_mut().unwrap()[0].origin =
+            Some(person_device_context::NoteOrigin::AppleNotes);
+        services
+            .sync_device_context((person, None), upload.clone())
+            .await
+            .unwrap();
+        let before = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        upload.enabled_sources = vec![ContextSource::Profile];
+        upload.sections = DeviceContextSections {
+            profile: Some(person_device_context::ProfileData {
+                full_name: "River Doe".into(),
+                company_signals: "The plan".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let status = services
+            .sync_device_context((person, None), upload)
+            .await
+            .unwrap();
+        assert!(!services.is_current_device_distillation(person, &before));
+        let next = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        assert_eq!(next.sections.present_sources(), [ContextSource::Profile]);
+        assert!(next.sections.profile.unwrap().company_signals.is_empty());
+        assert!(!status.life_summary.contains("The plan"));
+        assert!(status.life_summary.contains("River Doe"));
+        let (_, sources) = services
+            .person_device_context_for_turn(person, None)
+            .unwrap();
+        assert_eq!(sources, [ContextSource::Profile]);
+        assert!(
+            services
+                .read_sealed_sections(person, "studio")
+                .notes
+                .is_some()
+        );
     }
 
     #[tokio::test]
