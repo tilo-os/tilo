@@ -117,7 +117,11 @@ impl BlobHost for Device {
 /// reads the workspace's contact directory by its named root, and its accounts are the directory's
 /// verbs.
 fn book(device: &Device) -> (Replica, ResourceRef, Vec<Package>) {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[]);
+    open_book(device, Workspace::new())
+}
+
+fn open_book(device: &Device, workspace: Workspace) -> (Replica, ResourceRef, Vec<Package>) {
+    let (ada, _) = Replica::new("ada", workspace, &[]);
     let metas = tilolang_tilo::platform::platform_packages().expect("the platform packages");
     let directory = metas
         .iter()
@@ -195,15 +199,26 @@ fn import(ada: &Replica, device: &Device, root: &ResourceRef, file: Value) -> Re
 /// Runs the job at `path` batch by batch to its end and then its report, as the device does with
 /// no window open: answers the report the book holds.
 fn finish(ada: &Replica, device: &Device, root: &ResourceRef, path: &str) -> ResourceRef {
-    let who = Actor::from(tilolang_tilo::runtime::ids::MemberId::person(
-        ada.name.clone(),
-    ));
     let runtime = ada.host.runtime();
     let mut batches = 0_usize;
     while runtime.pump_step_job() {
         batches = batches.saturating_add(1);
         assert!(batches < 1_000, "the import's batches end");
     }
+    deliver_report(ada, device, root, path, "done")
+}
+
+fn deliver_report(
+    ada: &Replica,
+    device: &Device,
+    root: &ResourceRef,
+    path: &str,
+    state: &str,
+) -> ResourceRef {
+    let who = Actor::from(tilolang_tilo::runtime::ids::MemberId::person(
+        ada.name.clone(),
+    ));
+    let runtime = ada.host.runtime();
     let record = device
         .moves
         .borrow()
@@ -213,7 +228,7 @@ fn finish(ada: &Replica, device: &Device, root: &ResourceRef, path: &str) -> Res
         .map(|(_, record)| record.clone())
         .expect("the job moved");
     assert_eq!(
-        record["state"], "done",
+        record["state"], state,
         "the import ran to its end: {record}"
     );
     let done = device.jobs.borrow().last().and_then(|job| job.done.clone());
@@ -1099,6 +1114,48 @@ fn a_card_written_another_way_is_the_card_the_book_holds() {
     assert_eq!(count(&ada, &again, "awaiting"), 0);
     assert!(items(&ada, &root, "review").is_empty());
     assert_eq!(items(&ada, &root, "contacts").len(), 1);
+}
+
+/// Stopping a file without UIDs keeps exactly the cards the running job reported.
+/// Opening the same store again must show the partial report and those contacts.
+#[test]
+fn stopping_an_import_keeps_the_reported_cards() {
+    let device = Device::default();
+    let (ada, root, _) = book(&device);
+    let mut cards = String::new();
+    for n in 1..=10_000 {
+        use std::fmt::Write as _;
+        write!(
+            cards,
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person {n}\r\n\
+             EMAIL;TYPE=work:person{n}@example.org\r\nEND:VCARD\r\n"
+        )
+        .unwrap();
+    }
+    let file = Value::file(device.keeping("Many.vcf", "text/vcard", cards.as_bytes()));
+    call(&ada, "import_vcard", vec![Value::resource(&root), file]);
+    let runtime = ada.host.runtime();
+    assert!(runtime.pump_step_job());
+    let (path, running) = device.moves.borrow().last().unwrap().clone();
+    assert_eq!(running["state"], "running");
+    let progress = &running["detail"];
+    let done = progress["done"].as_u64().unwrap();
+    assert_eq!(progress["total"], cards.len());
+    assert!(done > 0 && done < u64::try_from(cards.len()).unwrap());
+    let saved = items(&ada, &root, "contacts");
+    assert!(!saved.is_empty());
+    assert_eq!(progress["cards"], saved.len());
+    call(&ada, "stop_import", vec![Value::resource(&root)]);
+    assert!(runtime.pump_step_job());
+    assert!(!runtime.step_jobs_waiting());
+    deliver_report(&ada, &device, &root, &path, "cancelled");
+    let (reopened, book, _) = open_book(&device, ada.doc.fork());
+    assert_eq!(items(&reopened, &book, "contacts"), saved);
+    assert_eq!(
+        count(&reopened, &report(&reopened, &book), "imported"),
+        i64::try_from(saved.len()).unwrap()
+    );
+    assert!(matches!(reopened.read(&book, "import"), Value::Opt(None)));
 }
 
 /// Twenty thousand cards, a file well over the megabyte one call holds, import as the book's own

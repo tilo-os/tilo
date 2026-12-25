@@ -960,8 +960,13 @@ agents action file_cards(book: Book, cards: Text, id: Text = "") -> Tally uses t
                     // A card that names nobody is not a person.
                     skipped = skipped + 1
                 } else {
-                    let under = if id != "" { id } else { card_uid(lines) ?? random.id() }
-                    if let held = Contact.key(under) {
+                    // Only a supplied UID can identify a card already in the directory.
+                    let supplied: Option<Text> = if id != "" { .some(id) } else { card_uid(lines) }
+                    let under = supplied ?? random.id()
+                    let existing: Option<Contact> = if let uid = supplied {
+                        Contact.key(uid)
+                    } else { .none }
+                    if let held = existing {
                         // The card the book already holds, unchanged: reading it again changes
                         // nothing. One that says something else waits for the person's say.
                         if same_card(held, lines, now) {
@@ -991,7 +996,6 @@ agents action file_cards(book: Book, cards: Text, id: Text = "") -> Tally uses t
                                 org: card_org(lines),
                                 role: card_role(lines),
                                 website: card_site(lines),
-                                notes: RichText(card_notes(lines)),
                                 photo: photo_of(
                                     lines.find(line -> starts(line, "PHOTO")),
                                     card_name(lines),
@@ -1001,6 +1005,10 @@ agents action file_cards(book: Book, cards: Text, id: Text = "") -> Tally uses t
                                 uid: under,
                             ),
                         )
+                        let notes = card_notes(lines)
+                        if not notes.is_empty() {
+                            person.notes = RichText(notes)
+                        }
                         for line in lines.filter(line -> starts(line, "TEL")) {
                             person.phones.insert(
                                 Labeled(
