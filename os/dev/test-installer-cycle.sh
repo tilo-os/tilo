@@ -220,6 +220,12 @@ EOF
   printf '%s\n' "$linux_offset" > "$cycle_dir/linux.offset-mib"
   truncate -s "$esp_size" "$esp"; mkfs.vfat -n SHARED-EFI "$esp" >/dev/null
   mmd -i "$esp" ::/EFI ::/EFI/Microsoft ::/EFI/Microsoft/Boot ::/EFI/Fedora
+  if [ "$install_mode" = prepared-alongside ]; then
+    # Model an existing dual-boot machine. The installed menu must keep
+    # the owner's countdown and remain usable without racing firmware.
+    mmd -i "$esp" ::/loader
+    printf 'timeout 8\neditor no\n' | mcopy -i "$esp" - ::/loader/loader.conf
+  fi
   case "$TILO_VM_ARCH" in x86_64) linux_loader=shimx64.efi;; aarch64) linux_loader=shimaa64.efi;; esac
   if [[ -n ${TILO_EFI_FIXTURES:-} ]]; then
     cp "$TILO_EFI_FIXTURES/windows.efi" "$cycle_dir/bootmgfw.efi"
@@ -290,6 +296,9 @@ assert len(parts) == len(expected)
 for part, (uuid, start, size) in zip(parts, expected):
     assert part["uuid"].lower() == uuid and part["start"] * sector == start and part["size"] * sector == size
 PY
+    MTOOLS_SKIP_CHECK=1 mtype -i "$raw@@1048576" ::/loader/loader.conf \
+      | grep -Fx 'timeout 8' > "$out/foreign-menu-timeout.txt" \
+      || die "installation lost the existing boot menu countdown"
     MTOOLS_SKIP_CHECK=1 mtype -i "$raw@@1048576" ::/loader/entries/tilo-windows.conf \
       | grep -Fqx 'efi /EFI/Microsoft/Boot/bootmgfw.efi' \
       || die "Windows chainloader entry has the wrong EFI target"
@@ -370,38 +379,14 @@ PY
   rm -f -- "$raw"
 }
 
-# A missed firmware key did not select a row. Restart the same attempt
-# without writing to the disk or advancing to another boot entry.
 open_foreign_menu() {
-  local index=$1 image attempt
-  for attempt in {1..6}; do
-    cycle_step "boot-menu-$index-attempt-$attempt"
-    "$vm" boot-target --2d --no-tpm
-    # Cover the firmware handoff even with a zero menu timeout.
-    for _ in $(seq 1 80); do
-      "$vm" keys spc
-      sleep 0.05
-    done
-    for _ in $(seq 1 20); do
-      image="$(shot_ocr foreign-menu-observe 2>/dev/null || true)"
-      # The UEFI font's lowercase w can read as u. This only locates
-      # the menu. Each fixture still has to display its full boot marker.
-      if grep -Eqi 'Windo[wu]s' "$out/foreign-menu-observe.txt" 2>/dev/null \
-          && grep -Fqi 'Linux' "$out/foreign-menu-observe.txt" 2>/dev/null; then
-        cp -f "$image" "$out/foreign-boot-menu-$index.png"
-        cp -f "$out/foreign-menu-observe.txt" "$out/foreign-boot-menu-$index.txt"
-        return 0
-      fi
-      "$vm" status | grep -q '^running' || break
-      if [ -s "$out/foreign-menu-observe.txt" ] && disk_prompt "$out/foreign-menu-observe.txt"; then
-        break
-      fi
-      "$vm" keys spc
-      sleep 1
-    done
-    "$vm" stop
-  done
-  die "could not open the installed systemd-boot menu for $index"
+  local index=$1
+  cycle_step "boot-menu-$index"
+  "$vm" boot-target --2d --no-tpm
+  # The firmware font's lowercase w can read as u. Require both entries
+  # before sending anything, then prove each selection by its own marker.
+  wait_screen "foreign-boot-menu-$index" 'Windo[wu]s.*Linux|Linux.*Windo[wu]s' 20 0.2 \
+    || die "could not open the installed systemd-boot menu for $index"
 }
 
 # Prepared-alongside reuses the foreign ESP, so the production helper creates
