@@ -1,6 +1,7 @@
 //! A paired Mac asks the workspace directly. No restored store or seeded attempt.
 mod continuation;
 mod graph;
+mod limits;
 
 use super::{
     Host, Member, PersonServices, Reply, ScriptedProvider, balance, call, close, context,
@@ -145,6 +146,10 @@ async fn setup(host: &Host) -> (Mac, Member, Arc<ScriptedProvider>) {
 }
 
 async fn limit(host: &Host, owner: &Member, micros: u64) {
+    set_limit(host, owner, Some(micros)).await;
+}
+
+async fn set_limit(host: &Host, owner: &Member, micros: Option<u64>) {
     let update = RemoteActionTarget::workspace_governance(host.workspace(), WORKSPACE_AGENT_UPDATE);
     let args = json!({"action":"set-agent-spend-limit","arguments":{"agent":"scout","limit_micros":micros}});
     call(owner, update, args).await;
@@ -375,18 +380,14 @@ fn fresh_small_profile() {
         let (mac, owner, script) = setup(&host).await;
         failed(&host, &mac, &owner, &script, scan(false)).await;
         let hash = failed_version(&host, &mac, &owner).await;
-        assert_eq!(
-            offer(&host, &mac, &owner).await["reason"],
-            "spendLimitRequired"
-        );
+        limits::unmetered(&offer(&host, &mac, &owner).await);
+        no_dispatch(&host, &script).await;
         close(owner).await;
         restart(&host, &script).await;
         let owner = mac.connect(&host).await;
         assert_eq!(failed_version(&host, &mac, &owner).await, hash);
-        assert_eq!(
-            offer(&host, &mac, &owner).await["reason"],
-            "spendLimitRequired"
-        );
+        limits::unmetered(&offer(&host, &mac, &owner).await);
+        no_dispatch(&host, &script).await;
         limit(&host, &owner, 50_000_000).await;
         let offered = offer(&host, &mac, &owner).await;
         let decision = approval(&offered);
