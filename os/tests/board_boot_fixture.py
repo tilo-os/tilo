@@ -14,16 +14,28 @@ from test_development_boot import SEAL, synthetic_uki
 import hardware_profile
 
 
+def pi_500_trees(root):
+    """Only the D0 tree ships in the kernel. The UKI gets the derived tree."""
+    base = root / "d0.dtb"
+    out = root / "500.dtb"
+    subprocess.run(["dtc", "-q", "-O", "dtb", "-o", base, Path(__file__).with_name("pi-5-d0.dts")], check=True)
+    subprocess.run(["bash", Path(__file__).resolve().parents[1] / "dev/pi-500-tree.sh", base, out], check=True)
+    assert subprocess.check_output(["fdtget", "-t", "s", out, "/", "model"]).strip() == b"Raspberry Pi 500"
+    return {"raspberry-pi-5-d0": base.read_bytes(), "raspberry-pi-500": out.read_bytes()}
+
+
 def write_layer(root, boards):
+    trees = pi_500_trees(root) if "raspberry-pi-500" in boards else {}
     blobs = root / "blobs/sha256"
     blobs.mkdir(parents=True)
     with tarfile.open(root / "kernel.tar", "w") as archive:
         for board in boards:
             name = hardware_profile.load_definition(board)["devicetree"]
-            tree = struct.pack(">II", 0xd00dfeed, 40) + hashlib.sha256(name.encode()).digest()
-            entry = tarfile.TarInfo(f"usr/lib/modules/7.2/dtb/{name}")
-            entry.size = len(tree)
-            archive.addfile(entry, io.BytesIO(tree))
+            tree = trees.get(board) or struct.pack(">II", 0xd00dfeed, 40) + hashlib.sha256(name.encode()).digest()
+            if board != "raspberry-pi-500":
+                entry = tarfile.TarInfo(f"usr/lib/modules/7.2/dtb/{name}")
+                entry.size = len(tree)
+                archive.addfile(entry, io.BytesIO(tree))
             uki = synthetic_uki("aarch64", extra_sections=[(b".dtb", tree), (b".uname", b"7.2\0")])
             (root / f"{board}.efi").write_bytes(uki)
     digest = hashlib.sha256((root / "kernel.tar").read_bytes()).hexdigest()
