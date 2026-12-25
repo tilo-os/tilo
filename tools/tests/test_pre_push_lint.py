@@ -655,6 +655,18 @@ class PrePushLintTests(unittest.TestCase):
         self.assertEqual(self.calls(), [], retry.stderr)
         self.assertIn("reusing the clippy pass for patch ", retry.stderr)
 
+    def test_a_release_port_must_pass_on_its_own_toolchain(self):
+        self.write("native/src/lib.rs", LIB.format(answer=67))
+        self.commit("feat: answer 67")
+        for branch in ("main", "release/one", "release/two"):
+            ref = f"refs/heads/{branch}"
+            first = self.push(ref=ref)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertTrue(self.calls(), f"{branch} reused another branch's pass")
+            retry = self.push(ref=ref)
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertEqual(self.calls(), [], retry.stderr)
+
     def test_a_push_to_main_says_nothing_of_branches(self):
         self.write("native/src/lib.rs", LIB.format(answer=68))
         self.commit("feat: answer 68")

@@ -455,6 +455,9 @@ class Push(NamedTuple):
     # Pushes to main that main's own head, as the remote reported it when the push began, is not
     # part of: the remote refuses them whatever the lint says.
     behind: list[str] = []
+    # A cherry-pick can leave a patch unchanged but target an older compiler
+    # or SDK. Only share passes within the same release line.
+    releases: tuple[str, ...] = ()
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess:
@@ -531,6 +534,7 @@ def pushed(root: Path, lines: Iterable[str], remote: str = "origin") -> Push:
     tips: list[str] = []
     unnamed: list[str] = []
     behind: list[str] = []
+    releases: set[str] = set()
     for line in lines:
         parts = line.split()
         if len(parts) != 4:
@@ -543,6 +547,8 @@ def pushed(root: Path, lines: Iterable[str], remote: str = "origin") -> Push:
         if remote_ref != MAIN_REF:
             start = branch_start(root, remote, remote_ref, head, remote_oid)
             if start is not None:
+                if remote_ref.startswith("refs/heads/release/"):
+                    releases.add(remote_ref)
                 comparisons.append((start, head))
                 tips.append(head)
                 files |= diff(root, start, head)
@@ -560,7 +566,7 @@ def pushed(root: Path, lines: Iterable[str], remote: str = "origin") -> Push:
         comparisons.append((start, head))
         tips.append(head)
         files |= changed
-    return Push(files, comparisons, tips, unnamed, behind)
+    return Push(files, comparisons, tips, unnamed, behind, tuple(sorted(releases)))
 
 
 def rust_changes(files: set[str]) -> set[str]:
@@ -1334,6 +1340,8 @@ def catalogue_range(root: Path, push: Push) -> int:
         # Whether the packages were left to the whole-tree check is part of what a pass stands
         # for: a patch remembered from a machine that judged them is not one to skip them on.
         mode = " packages-left" if leave_packages else ""
+        if push.releases:
+            mode += " " + " ".join(push.releases)
         key = (hashlib.sha256(f"catalogue {patch}{mode}".encode()).hexdigest()
                if patch else None)
         if key is not None and passed_before(root, key) is not None:
@@ -2232,6 +2240,7 @@ def own_key(root: Path, push: Push, selection: Selection,
     # give a package, the features workspace-unify gives it, and the commits to compare, none of
     # which is the push's to decide.
     parts = [f"run {run.label}" for run in runs]
+    parts.extend(f"release {ref}" for ref in push.releases)
     patches = []
     # The dependants are main's: a crate main adds that builds on a package the push changes is
     # among them after a rebase, and keyed by them, the same change linted again from scratch.
