@@ -90,6 +90,45 @@ pub struct Touches {
     invoked_heads: Vec<automerge::ChangeHash>,
 }
 
+/// A draft's versions after a shared reading. Only the draft advances this cursor.
+/// A document on another branch is read from its own beginning.
+#[derive(Default)]
+pub struct DraftVersions {
+    start: Vec<automerge::ChangeHash>,
+    extra: Touches,
+}
+
+impl DraftVersions {
+    /// Follow the draft from the last reading common to it and the store.
+    pub fn read(&mut self, base: Option<&Touches>, doc: &Automerge, doc_id: &str) {
+        let start = base
+            .filter(|read| read.heads.iter().all(|head| doc.has_change(head)))
+            .map_or(&[][..], |read| read.heads.as_slice());
+        if self.start != start || self.extra.heads.iter().any(|head| !doc.has_change(head)) {
+            self.start = start.to_vec();
+            self.extra = Touches {
+                heads: self.start.clone(),
+                invoked_heads: self.start.clone(),
+                ..Touches::default()
+            };
+        }
+        self.extra.read(doc, doc_id);
+    }
+
+    /// The versions in the same store reading passed to the last read, then the draft's.
+    pub fn versions_of<'a>(
+        &'a self,
+        base: Option<&'a Touches>,
+        id: &str,
+    ) -> impl Iterator<Item = &'a Version> {
+        base.filter(|read| read.heads == self.start)
+            .and_then(|read| read.versions_of(id))
+            .into_iter()
+            .flatten()
+            .chain(self.extra.versions_of(id).into_iter().flatten())
+    }
+}
+
 /// A change an invocation made, as one step of its invoker's: what an undo of theirs takes
 /// back, and an undo they made, which a redo takes back in turn.
 #[derive(Clone, Debug)]

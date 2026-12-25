@@ -281,6 +281,13 @@ pub struct CompiledDeclarations {
     rules: Arc<BTreeMap<String, tilo_actions::surface::ReaderRule>>,
 }
 
+type Histories = Arc<std::sync::Mutex<HashMap<String, collab_types::history::Touches>>>;
+
+struct DraftHistory {
+    base: Histories,
+    versions: std::sync::Mutex<HashMap<String, collab_types::history::DraftVersions>>,
+}
+
 /// The resource store. See the module docs.
 pub struct Store {
     /// The workspace whose resources this store keeps: what a record's derived founding and steps
@@ -336,14 +343,10 @@ pub struct Store {
     made_from: HashMap<String, BTreeSet<String>>,
     /// The inverse, so replacing or saving one document visits only its own sources.
     sources: HashMap<String, BTreeSet<String>>,
-    /// Per document, the versions of each resource in it and the steps of whoever invoked them
-    /// ([`Self::steps`]), read as far as its changes go. A
-    /// staged copy of the store ([`Self::stage`]) reads into the same one: a document's changes
-    /// make the same versions whoever reads them, so a draft reads only the changes it adds, not
-    /// every change the document took since it was made, and the store taking those changes in
-    /// reads nothing again. What a stage read and the store never took in is let go when a
-    /// document is next read ([`collab_types::history::Touches::read`]).
-    touches: std::sync::Arc<std::sync::Mutex<HashMap<String, collab_types::history::Touches>>>,
+    /// Full history readings belong to this store alone, including during undo.
+    touches: Histories,
+    /// For timestamp reflection a draft can read the live prefix without moving its cursor.
+    draft_history: Option<DraftHistory>,
     /// Per resource, the time of the latest change that made a resource in it or removed one
     /// from it: a change of it too, which its [`UPDATED`] reflects without reading the
     /// history of what it holds.
@@ -464,7 +467,8 @@ impl Store {
             groups: HashMap::new(),
             made_from: HashMap::new(),
             sources: HashMap::new(),
-            touches: std::sync::Arc::default(),
+            touches: Histories::default(),
+            draft_history: None,
             nested_at: HashMap::new(),
             live: BTreeMap::new(),
             live_revision: 0,
@@ -546,7 +550,10 @@ impl Store {
             rules: Arc::clone(&self.rules),
             reader: self.reader.clone(),
             drafting: self.drafting.clone(),
-            touches: std::sync::Arc::clone(&self.touches),
+            draft_history: (!scope.undo).then(|| DraftHistory {
+                base: Arc::clone(&self.touches),
+                versions: std::sync::Mutex::default(),
+            }),
             merged: std::sync::Arc::clone(&self.merged),
             called: Some(BTreeSet::new()),
             calls: self.calls.clone(),
@@ -1268,23 +1275,44 @@ impl Store {
     /// it says. Reading them reads only the changes the documents took since they were last read.
     fn reflected(&self, doc_id: &str, readers: &str, kind: &str, id: &str) -> Vec<(String, Cell)> {
         let mut touches = self
-            .touches
+            .draft_history
+            .as_ref()
+            .map_or(&self.touches, |draft| &draft.base)
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut drafts = self.draft_history.as_ref().map(|draft| {
+            draft
+                .versions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         let mut made: Option<&collab_types::history::Version> = None;
         let mut last: Option<&collab_types::history::Version> = None;
         let mut changed: BTreeMap<&str, &collab_types::history::Version> = BTreeMap::new();
         let content = content_id(readers, kind, id);
         for doc in [doc_id, content.as_str()] {
             if let Some(held) = self.docs.get(doc) {
-                touches.entry(doc.to_owned()).or_default().read(held, doc);
+                if let Some(drafts) = &mut drafts {
+                    drafts
+                        .entry(doc.to_owned())
+                        .or_default()
+                        .read(touches.get(doc), held, doc);
+                } else {
+                    touches.entry(doc.to_owned()).or_default().read(held, doc);
+                }
             }
         }
         for (doc, of_fields) in [(doc_id, true), (content.as_str(), false)] {
-            let Some(versions) = touches.get(doc).and_then(|held| held.versions_of(id)) else {
-                continue;
-            };
-            for version in versions {
+            let base = touches.get(doc);
+            let draft = drafts.as_ref().and_then(|rows| rows.get(doc));
+            let original = base
+                .filter(|_| draft.is_none())
+                .and_then(|read| read.versions_of(id));
+            for version in original.into_iter().flatten().chain(
+                draft
+                    .into_iter()
+                    .flat_map(|read| read.versions_of(base, id)),
+            ) {
                 if version
                     .stamp
                     .as_ref()
@@ -1331,6 +1359,7 @@ impl Store {
             .into_iter()
             .map(|(field, version)| (format!("{CHANGED}{field}"), at(version)))
             .collect();
+        drop(drafts);
         drop(touches);
         let mut out = Vec::new();
         if let Some(made) = made {

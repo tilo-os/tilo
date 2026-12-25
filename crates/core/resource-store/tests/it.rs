@@ -4740,6 +4740,68 @@ mod store {
         );
     }
 
+    #[test]
+    fn checking_and_abandoning_a_batch_leaves_live_versions_in_place() {
+        use collab_types::store::wire::Command;
+        use tilo_resource_store::{CREATED, UPDATED, wire};
+
+        let edit = |title: &str, at: &str| Command::Put {
+            kind: ISSUE.into(),
+            id: "a".into(),
+            resource: resource("board", "a0", title, "open"),
+            stamp: Stamp {
+                at: at.into(),
+                ..stamp("write", title)
+            },
+        };
+        let mut live = issues();
+        let mut peer = issues();
+        let created = "2026-01-01T10:00:00Z";
+        let initial = wire::draft(&mut live, edit("Original", created)).unwrap();
+        send(&initial, &mut live);
+        send(&initial, &mut peer);
+        let before = live.versions(ISSUE, "a");
+        let abandoned = wire::draft(
+            &mut live,
+            Command::Batch(vec![
+                edit("Discard", "2026-01-01T11:00:00Z"),
+                edit("Discard too", "2026-01-01T12:00:00Z"),
+            ]),
+        )
+        .unwrap();
+        live.check_batch(&abandoned, [0; 32]).unwrap();
+        let (after, samples) = tilo_actions::profiling::observe(|| live.versions(ISSUE, "a"));
+        assert_eq!(before, after);
+        assert!(
+            samples
+                .iter()
+                .all(|sample| sample.phase != "history.change.read")
+        );
+        assert_eq!(
+            live.index().get(ISSUE, "a").unwrap().scalar("title"),
+            Value::from("Original")
+        );
+
+        let updated = "2026-01-01T14:00:00Z";
+        let kept = wire::draft(
+            &mut live,
+            Command::Batch(vec![
+                edit("Second", "2026-01-01T13:00:00Z"),
+                edit("Final", updated),
+            ]),
+        )
+        .unwrap();
+        live.check_batch(&kept, [0; 32]).unwrap();
+        send(&kept, &mut live);
+        send(&kept, &mut peer);
+        assert_eq!(live.versions(ISSUE, "a"), peer.versions(ISSUE, "a"));
+        let row = live.index().get(ISSUE, "a").unwrap();
+        assert_eq!(row.fields, peer.index().get(ISSUE, "a").unwrap().fields);
+        assert_eq!(row.scalar("title"), Value::from("Final"));
+        assert_eq!(row.scalar(CREATED), Value::from(created));
+        assert_eq!(row.scalar(UPDATED), Value::from(updated));
+    }
+
     /// A stamp of `verb` in `invocation`, written at `moment`.
     fn stamp_at(verb: &str, invocation: &str, moment: u64) -> Stamp {
         Stamp {
