@@ -1142,9 +1142,7 @@ impl Ceremony {
             .unwrap_or_default();
         let (Some(identity_dir), Some(system)) = (&self.identity_dir, &self.session.identity)
         else {
-            self.fail_nearby(crate::nearby::NearbyFailure::new(
-                crate::nearby::NearbyCause::Unavailable,
-            ));
+            self.fail_nearby(crate::nearby::NearbyFailure::Unavailable);
             return;
         };
         let line = typed.trim();
@@ -1609,8 +1607,7 @@ impl Ceremony {
             }
             Some(crate::nearby::NearbyEvent::Failed(failure)) => {
                 self.nearby = None;
-                self.nearby_failure = Some(failure.clone());
-                self.error = Some(failure.message());
+                self.fail_nearby(failure);
             }
         }
 

@@ -16,8 +16,7 @@ onboarding-finish = Weiter zum Desktop
 
 # Koppeln mit einem Gerät in der Nähe: was fehlschlug und was als Nächstes zu tun ist
 onboarding-nearby-failed-title = Dieser Rechner wurde nicht hinzugefügt
-onboarding-nearby-unknown = Versuch es erneut. Wähle auf deinem anderen Gerät erneut „Ein Gerät hinzufügen“ für einen neuen Code.
-onboarding-nearby-detail = Details: { $detail }
+onboarding-nearby-unknown = Lass beide Geräte online. Wähle auf dem anderen Gerät „Ein Gerät hinzufügen“ für einen neuen Code.
 onboarding-nearby-wrong-title = Diesen Code kann dieser Computer nicht verwenden
 onboarding-nearby-wrong = Gib den vollständigen Code von deinem anderen Gerät ein. Er beginnt mit tilo1.
 onboarding-nearby-used-title = Dieser Code wurde schon verwendet

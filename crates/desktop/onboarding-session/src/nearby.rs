@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::{t, t_args};
+use crate::t;
 use tilo_device_identity::IdentityPaths;
 use tilo_device_identity::login::{Place, Ticket};
 
@@ -33,7 +33,7 @@ const DAEMON_START_WITHIN: Duration = Duration::from_secs(15);
 
 /// Why adding this computer stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NearbyCause {
+pub enum NearbyFailure {
     /// The code is not one this computer can use: mistyped, or not a ticket.
     Wrong,
     /// The code was already spent.
@@ -52,119 +52,66 @@ pub enum NearbyCause {
     Unknown,
 }
 
-fn cause_keys(cause: NearbyCause) -> (&'static str, &'static str) {
+fn cause_keys(cause: NearbyFailure) -> (&'static str, &'static str) {
     match cause {
-        NearbyCause::Wrong => ("onboarding-nearby-wrong-title", "onboarding-nearby-wrong"),
-        NearbyCause::Used => ("onboarding-nearby-used-title", "onboarding-nearby-used"),
-        NearbyCause::Expired => (
+        NearbyFailure::Wrong => ("onboarding-nearby-wrong-title", "onboarding-nearby-wrong"),
+        NearbyFailure::Used => ("onboarding-nearby-used-title", "onboarding-nearby-used"),
+        NearbyFailure::Expired => (
             "onboarding-nearby-expired-title",
             "onboarding-nearby-expired",
         ),
-        NearbyCause::Unreached => (
+        NearbyFailure::Unreached => (
             "onboarding-nearby-unreachable-title",
             "onboarding-nearby-unreachable",
         ),
-        NearbyCause::Storage => (
+        NearbyFailure::Storage => (
             "onboarding-nearby-storage-title",
             "onboarding-nearby-storage",
         ),
-        NearbyCause::NotStarted => (
+        NearbyFailure::NotStarted => (
             "onboarding-nearby-not-started-title",
             "onboarding-nearby-not-started",
         ),
-        NearbyCause::Unavailable => (
+        NearbyFailure::Unavailable => (
             "onboarding-nearby-unavailable-title",
             "onboarding-nearby-unavailable",
         ),
-        NearbyCause::Unknown => (
+        NearbyFailure::Unknown => (
             "onboarding-nearby-failed-title",
             "onboarding-nearby-unknown",
         ),
     }
 }
 
-/// Why adding this computer stopped, and this computer's own words when it
-/// was not one of the reasons a person can act on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NearbyFailure {
-    pub cause: NearbyCause,
-    pub detail: Option<String>,
-}
-
 impl NearbyFailure {
-    pub fn new(cause: NearbyCause) -> Self {
-        Self {
-            cause,
-            detail: None,
-        }
+    /// What went wrong, in plain words.
+    pub fn title(self) -> String {
+        t(cause_keys(self).0)
     }
 
-    /// What went wrong, in plain words: the banner's title.
-    pub fn title(&self) -> String {
-        t(cause_keys(self.cause).0)
-    }
-
-    /// What to do next, followed by this computer's own words when it gave
-    /// any a person could act on.
-    pub fn message(&self) -> String {
-        let next = t(cause_keys(self.cause).1);
-        match &self.detail {
-            Some(detail) => format!(
-                "{next} {}",
-                t_args(
-                    "onboarding-nearby-detail",
-                    &[("detail", detail.clone().into())]
-                )
-            ),
-            None => next,
-        }
-    }
-
-    fn unavailable(error: impl std::fmt::Display) -> Self {
-        Self {
-            cause: NearbyCause::Unavailable,
-            detail: Some(error.to_string()),
-        }
-    }
-
-    fn storage(error: impl std::fmt::Display) -> Self {
-        Self {
-            cause: NearbyCause::Storage,
-            detail: Some(error.to_string()),
-        }
-    }
-
-    fn not_started(error: impl std::fmt::Display) -> Self {
-        Self {
-            cause: NearbyCause::NotStarted,
-            detail: Some(error.to_string()),
-        }
+    /// What the person can do next.
+    pub fn message(self) -> String {
+        t(cause_keys(self).1)
     }
 }
 
-/// The daemon's refusal, read as one of the reasons a person can act on. The
-/// details are kept only where nothing more is known: the designed reasons
-/// say what to do without the daemon's machinery.
-fn refused(error: &anyhow::Error) -> NearbyFailure {
-    let said = format!("{error:#}");
-    let cause = if said.contains("was used already") {
-        NearbyCause::Used
+/// A refusal can include the sign-in request. Keep only the reason setup
+/// can act on, so neither the banner nor the published page repeats a code.
+fn refused(said: &str) -> NearbyFailure {
+    if said.contains("was used already") {
+        NearbyFailure::Used
     } else if said.contains("ran out") {
-        NearbyCause::Expired
+        NearbyFailure::Expired
     } else if said.contains("is not the ticket's secret") || said.contains("not a Tilo ticket") {
-        NearbyCause::Wrong
+        NearbyFailure::Wrong
     } else if said.contains("can't be reached from here") || said.contains("did not take it") {
-        NearbyCause::Unreached
+        NearbyFailure::Unreached
     } else if said.contains("reaching Tilo on this computer") || said.contains("didn't start") {
-        NearbyCause::NotStarted
+        NearbyFailure::NotStarted
     } else if said.contains("serves no workspace") {
-        NearbyCause::Unavailable
+        NearbyFailure::Unavailable
     } else {
-        NearbyCause::Unknown
-    };
-    NearbyFailure {
-        cause,
-        detail: (cause == NearbyCause::Unknown).then_some(said),
+        NearbyFailure::Unknown
     }
 }
 
@@ -218,7 +165,7 @@ impl NearbyJoin {
                 let _ = sender.send(event);
                 wake.wake_by_ref();
             })
-            .map_err(NearbyFailure::not_started)?;
+            .map_err(|_| NearbyFailure::NotStarted)?;
         Ok(Self { outcome, cancelled })
     }
 
@@ -229,9 +176,7 @@ impl NearbyJoin {
             Ok(event) => event,
             Err(mpsc::TryRecvError::Empty) => NearbyEvent::Idle,
             // The thread ended without an outcome, which only a panic does.
-            Err(mpsc::TryRecvError::Disconnected) => {
-                NearbyEvent::Failed(NearbyFailure::new(NearbyCause::Unknown))
-            }
+            Err(mpsc::TryRecvError::Disconnected) => NearbyEvent::Failed(NearbyFailure::Unknown),
         }
     }
 }
@@ -243,7 +188,7 @@ impl Drop for NearbyJoin {
 }
 
 fn parse_ticket(code: &str) -> Result<Ticket, NearbyFailure> {
-    Ticket::parse(code).map_err(|_| NearbyFailure::new(NearbyCause::Wrong))
+    Ticket::parse(code).map_err(|_| NearbyFailure::Wrong)
 }
 
 /// Redeem `ticket` on this computer's daemon and take the certificate it files
@@ -258,16 +203,16 @@ fn join(
     // The daemon makes this computer's device key as it starts and keeps it: the login below is
     // the daemon's, and it certifies the key the daemon made.
     // The login directory, made private when this computer has none yet.
-    Place::here(paths.clone()).map_err(NearbyFailure::unavailable)?;
+    Place::here(paths.clone()).map_err(|_| NearbyFailure::Unavailable)?;
     // The daemon logs this computer in whether a person's certificate names it already or not,
     // as `tilo login` has it do.
     ensure_daemon()?;
     let who = tilo_api::daemon::who::log_in(&ticket.encode(), AGENT, label)
-        .map_err(|error| refused(&anyhow::anyhow!(error)))?;
+        .map_err(|error| refused(&error))?;
     let cert = who
         .home
         .map(|home| home.cert)
-        .ok_or_else(|| NearbyFailure::storage("the daemon answered no certificate"))?;
+        .ok_or(NearbyFailure::Storage)?;
     taken_up(&cert, identity_dir, paths, cancelled)
 }
 
@@ -282,21 +227,18 @@ fn taken_up(
     // Setup gave the attempt up: the certificate stays filed for a later daemon to
     // take up, and nothing is written into this account's identity here.
     if cancelled.load(Ordering::Acquire) {
-        return Err(NearbyFailure::new(NearbyCause::Unknown));
+        return Err(NearbyFailure::Unknown);
     }
     // What a daemon starting with this certificate does for itself, done here so the
     // identity is this account's before the desktop opens.
     let now = tilo_clock::unix_now_ns();
     tilo_device_identity::persist::install_device_cert(paths, cert, now)
-        .map_err(NearbyFailure::storage)?;
+        .map_err(|_| NearbyFailure::Storage)?;
     tilo_identity::provisioning::complete_enrolled_device(identity_dir, paths, now)
-        .map_err(NearbyFailure::storage)?;
+        .map_err(|_| NearbyFailure::Storage)?;
     let active = tilo_identity::store::resolve_active_identity(identity_dir)
-        .ok_or_else(|| NearbyFailure::storage("the identity record was not written"))?;
-    crate::identity::existing_identity_at(&active).map_err(|why| NearbyFailure {
-        cause: NearbyCause::Unknown,
-        detail: Some(why),
-    })
+        .ok_or(NearbyFailure::Storage)?;
+    crate::identity::existing_identity_at(&active).map_err(|_| NearbyFailure::Storage)
 }
 
 /// Wait for this computer's daemon to answer at its native endpoint, its service
@@ -304,7 +246,7 @@ fn taken_up(
 fn ensure_daemon() -> Result<(), NearbyFailure> {
     tilo_api::daemon::this_computer()
         .and_then(|place| place.wait_for_native(DAEMON_START_WITHIN))
-        .map_err(NearbyFailure::not_started)
+        .map_err(|_| NearbyFailure::NotStarted)
 }
 
 #[cfg(test)]
@@ -470,45 +412,35 @@ pub(crate) mod tests {
             let NearbyEvent::Failed(failure) = wait_for_outcome(&mut join) else {
                 panic!("an unreached code adds nothing");
             };
-            assert_eq!(failure.cause, NearbyCause::Unreached);
+            assert_eq!(failure, NearbyFailure::Unreached);
             assert!(failure.message().contains("connected"), "{}", failure.message());
         }
     }
 
     #[test]
     fn every_reason_a_person_can_act_on_has_its_own_words() {
-        let general = NearbyFailure::new(NearbyCause::Unknown).title();
+        let general = NearbyFailure::Unknown.title();
         let specific = [
-            NearbyCause::Wrong,
-            NearbyCause::Used,
-            NearbyCause::Expired,
-            NearbyCause::Unreached,
-            NearbyCause::Storage,
-            NearbyCause::NotStarted,
-            NearbyCause::Unavailable,
+            NearbyFailure::Wrong,
+            NearbyFailure::Used,
+            NearbyFailure::Expired,
+            NearbyFailure::Unreached,
+            NearbyFailure::Storage,
+            NearbyFailure::NotStarted,
+            NearbyFailure::Unavailable,
         ];
         let mut titles = std::collections::BTreeSet::new();
         for cause in specific {
-            let title = NearbyFailure::new(cause).title();
+            let title = cause.title();
             assert_ne!(title, general, "{cause:?} is reported generically");
             assert!(
                 titles.insert(title),
                 "{cause:?} shares another cause's title"
             );
         }
-        // The daemon's own words are kept only where nothing more is known.
-        let expired = refused(&anyhow::anyhow!(
-            "Your device didn't take this ticket: this ticket ran out: ask for a new one."
-        ));
-        assert_eq!(expired.cause, NearbyCause::Expired);
-        assert_eq!(expired.detail, None);
-        let unknown = refused(&anyhow::anyhow!("something else entirely"));
-        assert_eq!(unknown.cause, NearbyCause::Unknown);
-        assert_eq!(unknown.detail.as_deref(), Some("something else entirely"));
-        assert!(
-            unknown.message().contains("something else entirely"),
-            "the words stay available: {}",
-            unknown.message()
+        assert_eq!(
+            refused("Your device didn't take this ticket: this ticket ran out: ask for a new one."),
+            NearbyFailure::Expired
         );
     }
 }

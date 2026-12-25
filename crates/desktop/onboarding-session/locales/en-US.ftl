@@ -16,8 +16,7 @@ onboarding-finish = Continue to desktop
 
 # Adding this computer with a code: what failed and what to do next
 onboarding-nearby-failed-title = This computer was not added
-onboarding-nearby-unknown = Try again. On your other device, choose “Add a device” again for a new code.
-onboarding-nearby-detail = Details: { $detail }
+onboarding-nearby-unknown = Keep both devices online. On your other device, choose “Add a device” for a new code.
 onboarding-nearby-wrong-title = That code is not one this computer can use
 onboarding-nearby-wrong = Enter the entire code from your other device, starting with tilo1.
 onboarding-nearby-used-title = That code was already used
