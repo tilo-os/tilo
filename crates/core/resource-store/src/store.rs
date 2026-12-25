@@ -3172,17 +3172,15 @@ impl Store {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // The documents that hold what `within` names, and the documents of their content: each
         // keeps its resources in the order of their newest version.
-        let mut docs: Vec<(&str, Option<(&str, &str)>)> = Vec::new();
-        for doc_id in self.index.documents() {
-            if !self.index.readers(doc_id).is_some_and(may_read) {
-                continue;
-            }
-            // `within` itself, by its own changes: what was made in it or removed from it is
-            // a resource of the page, or a removed one, below.
-            if let Some(kind) = self.index.kind_of(within, doc_id)
-                && let Some(readers) = self.index.readers(doc_id)
-            {
-                let content = content_id(readers, &kind, within);
+        let mut recent = self
+            .recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut docs = Vec::new();
+        let mut positions = Vec::new();
+        for (doc_id, readers, root) in self.index.history_documents(within, &prefix, may_read) {
+            if let Some(kind) = root {
+                let content = content_id(readers, kind, within);
                 let mut last: Option<collab_types::history::Version> = None;
                 for doc in [doc_id, content.as_str()] {
                     let Some(held) = self.docs.get(doc) else {
@@ -3199,25 +3197,14 @@ impl Store {
                     }
                 }
                 if let Some(last) = last {
-                    newest.push((kind, within.to_owned(), last));
+                    newest.push((kind.to_owned(), within.to_owned(), last));
                 }
             }
-            docs.push((doc_id, None));
-        }
-        for (doc_id, _) in &docs {
-            if let Some(doc) = self.docs.get(doc_id) {
-                touches
-                    .entry((*doc_id).to_owned())
-                    .or_default()
-                    .read(doc, doc_id);
+            if let Some(order) = recent.first(doc_id, &self.docs, &mut touches) {
+                positions.push((order, docs.len()));
+                docs.push(doc_id);
             }
         }
-        // What was written in a resource's content, in a document of its own: the documents in
-        // the order of their newest version, each joining the walk once the page reaches it.
-        let mut recent = self
-            .recent
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut contents = recent.read(&self.docs, &mut touches).peekable();
         // The resource a content document holds the content of, when the page lists it.
         let lists = |kind: &str, id: &str| {
@@ -3232,18 +3219,10 @@ impl Store {
         // merged, each read only as far as the page goes.
         let mut found = Vec::new();
         {
-            let mut walks: Vec<_> = docs
-                .iter()
-                .filter_map(|(doc_id, content)| {
-                    let held = touches.get(*doc_id)?;
-                    Some((*doc_id, *content, held.by_newest().peekable()))
-                })
-                .collect();
-            let mut next: std::collections::BinaryHeap<((u64, u64), usize)> = walks
-                .iter_mut()
-                .enumerate()
-                .filter_map(|(at, (_, _, walk))| walk.peek().map(|(order, _, _)| (*order, at)))
-                .collect();
+            // Keep the original document position for ties. Only open a walk when
+            // its first row reaches this page, even for thousands of one-row documents.
+            let mut walks = HashMap::new();
+            let mut next = std::collections::BinaryHeap::from(positions);
             let mut seen = BTreeSet::new();
             while seen.len() <= limit {
                 // Each content document as recent as the walk has come to joins it.
@@ -3263,16 +3242,23 @@ impl Store {
                         continue;
                     };
                     if let Some((order, _, _)) = walk.peek() {
-                        next.push((*order, walks.len()));
+                        next.push((*order, docs.len()));
                     }
-                    walks.push((content, Some((kind, id)), walk));
+                    walks.insert(docs.len(), (Some((kind, id)), walk));
+                    docs.push(content);
                 }
                 let Some((_, at)) = next.pop() else {
                     break;
                 };
-                let Some((doc_id, content, walk)) = walks.get_mut(at) else {
+                let Some(doc_id) = docs.get(at) else {
                     continue;
                 };
+                let Some(held) = touches.get(*doc_id) else {
+                    continue;
+                };
+                let (content, walk) = walks
+                    .entry(at)
+                    .or_insert_with(|| (None, held.by_newest().peekable()));
                 let Some((_, id, kind)) = walk.next() else {
                     continue;
                 };

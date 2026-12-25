@@ -2032,6 +2032,57 @@ mod store {
         assert!(rows.contains(&("board/a".to_owned(), "reply".to_owned())));
     }
 
+    #[test]
+    fn newest_reorders_warm_documents_after_edits_and_rollback_for_each_reader() {
+        let mut store = issues();
+        let stamp = |moment| Stamp {
+            moment,
+            ..Stamp::default()
+        };
+        let page = |store: &Store, allow: bool| {
+            let (rows, more) = store.newest("board", 2, &|set| allow || set == MEMBERS);
+            assert!(more);
+            rows.into_iter().map(|(_, id, _)| id).collect::<Vec<_>>()
+        };
+        for i in 1..=64 {
+            let holder = format!("board/{i}");
+            store
+                .put(
+                    ISSUE,
+                    &format!("{holder}/item"),
+                    resource(&holder, "a", "Item", "open"),
+                    &stamp(i),
+                )
+                .unwrap();
+        }
+        store
+            .put(
+                ISSUE,
+                "board/hidden",
+                read_by("limited", "board", "b", "Item", "open"),
+                &stamp(65),
+            )
+            .unwrap();
+        assert_eq!(page(&store, true), ["board/hidden", "board/64/item"]);
+        let original = page(&store, false);
+        assert_eq!(original, ["board/64/item", "board/63/item"]);
+        let id = "board/1/item";
+        let doc = store.index().get(ISSUE, id).unwrap().doc.clone();
+        let before = store.document(&doc).unwrap().get_heads();
+        store
+            .put(
+                ISSUE,
+                id,
+                resource("board/1", "a", "Updated", "done"),
+                &stamp(66),
+            )
+            .unwrap();
+        assert_eq!(page(&store, false), [id, "board/64/item"]);
+        store.take_back(&doc, &before).unwrap();
+        assert_eq!(page(&store, false), original);
+        assert_eq!(page(&store, true), ["board/hidden", "board/64/item"]);
+    }
+
     /// A call that made many resources stamps each with its argument: the page of the newest
     /// versions says who made them, by the call they signed, and not again with what for each,
     /// while each resource's own versions keep it.

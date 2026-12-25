@@ -1236,6 +1236,31 @@ impl Index {
         self.docs.keys().map(String::as_str)
     }
 
+    /// Read each document's placement and reader set together, in document order.
+    /// The root itself is listed separately from the page of its descendants.
+    pub(crate) fn history_documents<'a>(
+        &'a self,
+        root: &'a str,
+        prefix: &'a str,
+        may_read: &'a dyn Fn(&str) -> bool,
+    ) -> impl Iterator<Item = (&'a str, &'a str, Option<&'a str>)> {
+        self.docs.iter().filter_map(move |(doc, held)| {
+            if !may_read(&held.readers) {
+                return None;
+            }
+            // Removed rows are resolved separately. A moved row can only be listed
+            // from its current placement, so skip histories with no current match.
+            let mut child = false;
+            for (kind, id) in &held.resources {
+                if id == root {
+                    return Some((doc.as_str(), held.readers.as_str(), Some(kind.as_str())));
+                }
+                child |= id.starts_with(prefix);
+            }
+            child.then_some((doc.as_str(), held.readers.as_str(), None))
+        })
+    }
+
     /// Who may read `doc`.
     #[must_use]
     pub fn readers(&self, doc: &str) -> Option<&str> {

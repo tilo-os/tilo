@@ -25,6 +25,9 @@ pub(super) struct Recent {
     /// Every document in memory is to be placed: a store that never read the order, or a
     /// staged copy of one, whose documents came with it unplaced.
     unplaced: bool,
+    /// The first place in each resource document's walk, until its next write.
+    /// Only the order is shared across queries. Each reader selects documents anew.
+    first: HashMap<String, At>,
     at: HashMap<String, At>,
     by_newest: BTreeSet<(Reverse<At>, String)>,
 }
@@ -34,6 +37,7 @@ impl Default for Recent {
         Self {
             written: BTreeSet::new(),
             unplaced: true,
+            first: HashMap::new(),
             at: HashMap::new(),
             by_newest: BTreeSet::new(),
         }
@@ -44,9 +48,28 @@ impl Recent {
     /// The document `doc` was written, read in or let go: it is placed again when the order is
     /// next read.
     pub(super) fn written(&mut self, doc: &str) {
+        self.first.remove(doc);
         if !self.unplaced && content_resource(doc).is_some() {
             self.written.insert(doc.to_owned());
         }
+    }
+
+    /// A page needs only the position of a document until it reaches that document.
+    pub(super) fn first(
+        &mut self,
+        id: &str,
+        docs: &super::layered::Layered<Arc<Automerge>>,
+        touches: &mut HashMap<String, Touches>,
+    ) -> Option<At> {
+        if let Some(at) = self.first.get(id) {
+            return Some(*at);
+        }
+        if let Some(doc) = docs.get(id) {
+            touches.entry(id.to_owned()).or_default().read(doc, id);
+        }
+        let (at, _, _) = touches.get(id)?.by_newest().next()?;
+        self.first.insert(id.to_owned(), at);
+        Some(at)
     }
 
     /// Places every document written since the order was last read, reading the changes each
