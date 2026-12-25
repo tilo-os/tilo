@@ -176,6 +176,8 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
             "friendlyarm,nanopc-t6-lts" => ("FriendlyELEC", "NanoPC-T6 LTS"),
             "hardkernel,odroid-m2" => ("Hardkernel", "ODROID-M2"),
             "armsom,sige7" => ("ArmSoM", "Sige7"),
+            "pine64,quartz64-a" => ("PINE64", "Quartz64 Model A"),
+            "pine64,quartz64-b" => ("PINE64", "Quartz64 Model B"),
             "radxa,rock-3c" => ("Radxa", "ROCK 3C"),
             "radxa,zero-3e" => ("Radxa", "ZERO 3E"),
             "radxa,zero-3w" => ("Radxa", "ZERO 3W"),

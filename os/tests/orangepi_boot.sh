@@ -45,7 +45,7 @@ stage_loader() {
 
 # Same SoC, different wiring. Reject a mismatched image before installation
 # and a mismatched loader at export.
-boards=(orangepi-5-plus orangepi-5 orangepi-5-max orangepi-5-ultra nanopi-r6c nanopi-r6s nanopc-t6 nanopc-t6-lts odroid-m2 armsom-sige7 rock-3c radxa-zero-3e radxa-zero-3w rock-5a rock-5b rock-5b-plus rock-5t rock-5c rock-5-itx cm3588-nas coolpi-4b indiedroid-nova orangepi-3b-v1-1 orangepi-3b-v2-1)
+boards=(orangepi-5-plus orangepi-5 orangepi-5-max orangepi-5-ultra nanopi-r6c nanopi-r6s nanopc-t6 nanopc-t6-lts odroid-m2 armsom-sige7 quartz64-a quartz64-b rock-3c radxa-zero-3e radxa-zero-3w rock-5a rock-5b rock-5b-plus rock-5t rock-5c rock-5-itx cm3588-nas coolpi-4b indiedroid-nova orangepi-3b-v1-1 orangepi-3b-v2-1)
 board=${boards[0]}
 esp="$raw@@16777216"
 python3 -I os/tests/board_boot_fixture.py "$work" "$esp" "${boards[@]}"
@@ -67,17 +67,23 @@ grep -Fq 'wrong loader' "$work/log"
 for board in "${boards[@]}"; do
   printf '%s\n' "$board" > "$work/board"
   mcopy -o -i "$esp" "$work/$board.efi" "::$uki"
-  if [[ $board == orangepi-5-ultra ]]; then
-    stage_loader orangepi-5-max
+  case "$board" in
+    orangepi-5-ultra) wrong=orangepi-5-max ;;
+    quartz64-b) wrong=quartz64-a ;;
+    *) wrong= ;;
+  esac
+  if [[ -n $wrong ]]; then
+    stage_loader "$wrong"
     if export_disk "$work/bad" 2>"$work/log"; then
-      echo "accepted a Max loader on Orange Pi 5 Ultra" >&2
+      echo "accepted a $wrong loader on $board" >&2
       exit 1
     fi
     grep -Fq 'wrong loader' "$work/log"
   fi
-  # A correct shared loader cannot compensate for the wrong Linux tree.
+  # A correct loader cannot compensate for the wrong Linux tree.
   tree=rk3588-$board.dtb
   case "$board" in
+    quartz64-b) sibling=quartz64-a; tree=rk3566-$board.dtb ;;
     radxa-zero-3w) sibling=radxa-zero-3e; tree=rk3566-$board.dtb ;;
     nanopc-t6-lts) sibling=nanopc-t6 ;;
     rock-5b-plus|rock-5t) sibling=rock-5b ;;

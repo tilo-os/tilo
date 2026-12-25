@@ -315,6 +315,7 @@ a 16 GiB disk. Set `board` to the profile in the matching table.
   with at least 4 GB of RAM. On Pi 5, confirm the processor revision first.
   On CM4, use the official IO Board and a Lite module without eMMC.
 - [Orange Pi 3B](#orange-pi-3b). Check the v1.1 or v2.1 marking on the board.
+- [PINE64 Quartz64 Model A and Model B](#pine64-quartz64). Check the model letter before writing a card.
 - [Radxa ROCK 3C, ZERO 3E and ZERO 3W](#radxa-rock-3c-zero-3e-and-zero-3w). Check the letters printed on the board.
 - [Orange Pi 5, Radxa ROCK 5, NanoPi R6C and R6S, NanoPC-T6, ODROID-M2 and ArmSoM Sige7](#rockchip-rk3588-family).
   Match the suffix exactly. The Orange Pi 5B and ROCK 5B+ are different boards.
@@ -990,6 +991,29 @@ recovery with the original card. On v2.1 also verify Wi-Fi. Before using this di
 work, qualify cold boot and an authenticated update and rollback on the
 board, checking that the hardware profile, identity and data survive.
 
+## PINE64 Quartz64
+
+Read the model letter on the board. Both models use the RK3566, but the
+bootloader and Linux device tree differ. If the marking is hard to read,
+compare the connectors with the photos from PINE64.
+
+| Board | How to tell them apart | Profile | Kernel tree under `rockchip/` |
+| --- | --- | --- | --- |
+| [Model A](https://pine64.org/devices/quartz64_model_a/) | Full-size PCIe slot | `quartz64-a` | `rk3566-quartz64-a.dtb` |
+| [Model B](https://pine64.org/devices/quartz64_model_b/) | M.2 slot | `quartz64-b` | `rk3566-quartz64-b.dtb` |
+
+Use the [Model A guide](https://tilo.so/docs/install/#disk=quartz64-a)
+or the [Model B guide](https://tilo.so/docs/install/#disk=quartz64-b).
+Write the development disk to a spare microSD card of at least 32 GB.
+Keep the original boot media for recovery. If another system starts,
+check the board and boot source before trying again. Leave eMMC and
+SPI flash intact.
+
+Physical boot and recovery are unverified. Test HDMI, a USB keyboard and
+wired Ethernet first. For serial diagnostics use UART2 at 1500000 8N1.
+Check a cold start and recovery with the original media before relying on
+the board.
+
 ## Radxa ROCK 3C, ZERO 3E and ZERO 3W
 
 Check the printed model before downloading. All three use an RK3566.
@@ -1430,6 +1454,7 @@ line makes a stuck CPU panic.
 
 Choose the exact profile from the Raspberry Pi table above, the
 [Orange Pi 3B table](#orange-pi-3b), the
+[Quartz64 table](#pine64-quartz64), the
 [Radxa RK3566 table](#radxa-rock-3c-zero-3e-and-zero-3w) or the
 [RK3588 table](#rockchip-rk3588-family).
 Use a spare card of at least

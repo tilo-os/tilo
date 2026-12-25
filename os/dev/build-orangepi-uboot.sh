@@ -32,6 +32,7 @@ check_fit() {
   local fit=$1 selected compatible expected_board
   case "$board" in
     orangepi-5*) expected_board=xunlong,$board ;;
+    quartz64-a|quartz64-b) expected_board=pine64,$board ;;
     rock-3c|rock-5a|rock-5c|rock-5-itx) expected_board=radxa,$board ;;
     nanopi-r6c|nanopi-r6s) expected_board=friendlyarm,$board ;;
     odroid-m2) expected_board=hardkernel,odroid-m2 ;;
