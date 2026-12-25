@@ -360,12 +360,49 @@ const submitTarget = analysis('analyze-once');
 const strictCall = () => ({invocation: globalThis.crypto.randomUUID(), strict: true});
 const offered = {state: 'fullOffered', version: 3, generation: '9007199254740993', recordedAtMs: 1700000000123,
   offerId: 'cd'.repeat(32), expiresAtMs: Number.MAX_SAFE_INTEGER, parts: 3, enabledSources: ['calendar', 'notes'],
-  model: 'Example', destination: 'Example provider', dayLimitMicros: 1_000_000, maxCalls: 6};
-const approval = {version: 3, approval: 'learnFromCurrentSavedVersionOnce',
+  model: 'Example', destination: 'Example provider', dayLimitMicros: 1_000_000, maxCalls: 7,
+  approval: 'learnFromSavedContextOnce', notesScope: 'mixedSavedExcerpts'};
+const approval = {version: 3, approval: 'learnFromSavedContextOnce',
   offerId: offered.offerId, expiresAtMs: offered.expiresAtMs};
 const readOffer = (entry, options = strictCall()) => entry.invoke(offerTarget, {version: 3}, options);
 const learn = (entry, args = approval, options = strictCall()) => entry.invoke(submitTarget, args, options);
 const learned = {state: 'learned', facts: 4};
+
+test('a finished first-profile failure requires its own disclosure and approval', async () => {
+  const retry = {...approval, approval: 'retryFailedSavedContextOnce'};
+  const noNotes = {...offered, enabledSources: ['calendar']};
+  delete noNotes.notesScope;
+  for (const [view, decision, wrong] of [
+    [{...offered, parts: 1, approval: retry.approval}, retry, approval],
+    [offered, approval, retry],
+    [{...noNotes, approval: retry.approval}, retry, approval],
+    [noNotes, approval, retry],
+  ]) {
+    const {entry, sent} = await analysisSession(({Invoke}) =>
+      receipt(Invoke.invocation, completed(Invoke.target.address.action === 'analysis-offer' ? view : learned)));
+    assert.deepEqual((await readOffer(entry)).output.value, view);
+    await assert.rejects(learn(entry, wrong));
+    assert.equal(sent.length, 1);
+    assert.deepEqual((await learn(entry, decision)).output.value, learned);
+    await assert.rejects(learn(entry, decision));
+    assert.equal(sent.length, 2);
+  }
+  const legacy = {...noNotes, maxCalls: 6};
+  delete legacy.approval;
+  const missing = {...offered};
+  delete missing.approval;
+  for (const invalid of [legacy, missing, {...noNotes, enabledSources: ['notes']},
+    {...noNotes, notesScope: 'mixedSavedExcerpts'}, {...offered, notesScope: null},
+    {...offered, notesScope: 'directOnly'}, {...offered, maxCalls: 6, approval: retry.approval},
+    ...[null, 'retry', 'learnFromCurrentSavedVersionOnce', 'retryFailedProfileOnce']
+      .map(approval => ({...offered, approval}))]) {
+    const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(invalid)));
+    await assert.rejects(readOffer(entry));
+    await assert.rejects(learn(entry, retry));
+    await assert.rejects(learn(entry));
+    assert.equal(sent.length, 1);
+  }
+});
 
 test('analysis follows the native UUID through every receipt and strips unrelated output', async () => {
   const calls = [];
@@ -779,7 +816,10 @@ test('analysis refuses old grants, retry fields and automatic upgrades even for 
     await assert.rejects(learn(entry, {...approval, approval: choice}));
     await assert.rejects(learn(entry, {...approval, version}));
   }
-  for (const extra of [{retryId: 'other'}, {holdIntro: true}, {maxCalls: 6}, {generation: offered.generation}]) {
+  for (const old of ['learnFromCurrentSavedVersionOnce', 'retryFailedProfileOnce']) {
+    await assert.rejects(learn(entry, {...approval, approval: old}));
+  }
+  for (const extra of [{retryId: 'other'}, {holdIntro: true}, {maxCalls: 7}, {notesScope: offered.notesScope}, {generation: offered.generation}]) {
     await assert.rejects(learn(entry, {...approval, ...extra}));
   }
   assert.equal(sent.length, 1);
@@ -801,7 +841,7 @@ test('analysis requires the exact call limit and positive durable fact count, ne
   const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(value)));
   const summary = {state: 'ready', summary: 'Example'};
   for (value of [summary, {...offered, state: 'currentOffered'}, {...offered, state: 'offered'},
-    ...[undefined, 0, 5, 7, '6'].map(maxCalls => ({...offered, maxCalls})), {...learned, summary: 'extra'},
+    ...[undefined, 0, 5, 6, 8, '7'].map(maxCalls => ({...offered, maxCalls})), {...learned, summary: 'extra'},
     ...[undefined, 0, -1, 1.5, '1', 2 ** 32].map(facts => ({state: 'learned', facts}))]) {
     await assert.rejects(readOffer(entry));
     await assert.rejects(learn(entry));

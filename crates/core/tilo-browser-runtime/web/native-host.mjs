@@ -110,7 +110,7 @@ const sources = new Set(['profile', 'contacts', 'calendar', 'reminders', 'messag
 const fields = (value, names) => value != null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 const offerFields = ['state', 'version', 'generation', 'recordedAtMs', 'offerId', 'expiresAtMs',
-  'parts', 'enabledSources', 'model', 'destination', 'dayLimitMicros', 'maxCalls'];
+  'parts', 'enabledSources', 'model', 'destination', 'dayLimitMicros', 'maxCalls', 'approval'];
 const approvalFields = ['version', 'offerId', 'expiresAtMs', 'approval'];
 const validOffer = value => typeof value.offerId === 'string' && /^[0-9a-f]{64}$/.test(value.offerId) &&
   Number.isSafeInteger(value.expiresAtMs) && value.expiresAtMs > Date.now();
@@ -133,15 +133,20 @@ function analysisValue(value, submit) {
     case 'consumed': return fields(value, ['state']);
     case 'learned': return fields(value, ['state', 'facts']) &&
       Number.isInteger(value.facts) && value.facts > 0 && value.facts <= 0xffffffff;
-    case 'fullOffered':
-      return fields(value, offerFields) && validOffer(value) && currentRecord(value) && value.maxCalls === 6 &&
+    case 'fullOffered': {
+      if (!Array.isArray(value.enabledSources) || !value.enabledSources.length) return false;
+      const notes = value.enabledSources.includes('notes');
+      return fields(value, notes ? [...offerFields, 'notesScope'] : offerFields) &&
+        (!notes || value.notesScope === 'mixedSavedExcerpts') &&
+        (value.approval === 'learnFromSavedContextOnce' || value.approval === 'retryFailedSavedContextOnce') &&
+        validOffer(value) && currentRecord(value) && value.maxCalls === 7 &&
         Number.isInteger(value.parts) && value.parts > 0 && value.parts <= 0xffffffff &&
         Number.isSafeInteger(value.dayLimitMicros) && value.dayLimitMicros > 0 &&
         typeof value.model === 'string' && value.model.trim().length > 0 &&
         typeof value.destination === 'string' && value.destination.trim().length > 0 &&
-        Array.isArray(value.enabledSources) && value.enabledSources.length > 0 &&
         value.enabledSources.every(source => sources.has(source)) &&
         new Set(value.enabledSources).size === value.enabledSources.length;
+    }
     default: return false;
   }
 }
@@ -179,7 +184,7 @@ function analysisDevice(peer, entry) {
         entry.device.analysisFullVersion !== 3) throw fail();
     if (readback ? args != null && !fields(args, [])
       : !fields(args, submit ? approvalFields : ['version']) || args.version !== 3) throw fail();
-    if (submit && (spent || !offer || args.approval !== 'learnFromCurrentSavedVersionOnce' || !validOffer(args) ||
+    if (submit && (spent || !offer || args.approval !== offer.approval || !validOffer(args) ||
         args.offerId !== offer.id || args.expiresAtMs !== offer.expires)) throw fail();
 
     // Disarm before dispatch, including a disconnect before the first receipt.
@@ -226,7 +231,7 @@ function analysisDevice(peer, entry) {
       }
       if (value.state === 'fullOffered') {
         if (submit || refused.has(value.offerId)) throw fail();
-        if (!spent) offer = {id: value.offerId, expires: value.expiresAtMs};
+        if (!spent) offer = {id: value.offerId, expires: value.expiresAtMs, approval: value.approval};
       }
       return {invocation, state: 'succeeded', output: {value}};
     } catch {
