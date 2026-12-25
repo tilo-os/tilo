@@ -474,7 +474,7 @@ fn a_citation_cannot_resolve_missing_competing_or_conditional_evidence() {
 }
 
 #[test]
-fn no_review_from_unattributed_or_future_notes_and_zero_minute_app_guesses() {
+fn no_review_from_sensitive_or_future_notes_and_zero_minute_app_guesses() {
     let mut s = DeviceContextSections {
         apps: Some(AppsData {
             apps: vec![AppUsageItem {
@@ -503,13 +503,14 @@ fn no_review_from_unattributed_or_future_notes_and_zero_minute_app_guesses() {
             title: "Workshop".into(),
             folder: folder.into(),
             modified_iso: "2020-01-02T09:00:00Z".into(),
-            excerpt: format!("The wrapping paper is in the {OMIT} drawer."),
+            excerpt: format!("Recovery code: {OMIT}"),
             ..Default::default()
         });
     }
     notes.push(NoteItem {
         origin: Some(NoteOrigin::AppleNotes),
         modified_iso: "2020-04-04T22:00:00Z".into(),
+        excerpt: format!("The wrapping paper is in the {OMIT} drawer."),
         ..notes[0].clone()
     });
     s.notes = Some(notes);
@@ -545,4 +546,74 @@ fn no_review_from_unattributed_or_future_notes_and_zero_minute_app_guesses() {
     assert_eq!(critique.facts[0].text, line);
     assert_eq!(critique.facts[0].source, "[src:note-008]");
     assert!(!critique.life_summary.contains("prefer"));
+}
+
+#[test]
+fn approved_mixed_documents_keep_their_slots_and_cannot_update_an_apple_note() {
+    use super::super::sources;
+    let quote = "The bindery shelf is in the west annex.";
+    let mut row = NoteItem {
+        title: "Minutes".into(),
+        folder: "Workshop".into(),
+        excerpt: quote.into(),
+        modified_iso: "2020-01-03T11:00:00Z".into(),
+        ..Default::default()
+    };
+    let mut rows = vec![NoteItem::default(); 251];
+    rows[0] = NoteItem {
+        excerpt: format!("Password: {OMIT}"),
+        ..row.clone()
+    };
+    rows[1] = NoteItem {
+        excerpt: "I manage the evening shift.".into(),
+        ..row.clone()
+    };
+    rows[249] = row.clone();
+    rows[250] = NoteItem {
+        excerpt: format!("Outside {OMIT}."),
+        ..row.clone()
+    };
+    let raw = DeviceContextSections {
+        notes: Some(rows),
+        ..Default::default()
+    };
+    let p = Prepared::new(&raw, observed()).unwrap();
+    let label = "Mixed Notes excerpt (origin and author unknown)";
+    assert!(p.base.contains(&format!("[src:note-250] {label}")));
+    assert!(p.base.contains("I manage the evening shift."));
+    assert!(p.base.contains(quote));
+    assert!(!p.base.contains(OMIT));
+    assert_eq!(
+        p.evidence.note_slots().map(|(i, _)| i).collect::<Vec<_>>(),
+        [1, 249]
+    );
+    let mut review: DistillOutput = serde_json::from_value(json!({"facts":[
+        {"text":"You manage the evening shift.", "source":"[src:note-002]"},
+        {"text":quote, "source":"Owner says [src:note-250]", "value":"in the west annex"}
+    ]}))
+    .unwrap();
+    ground(&p.evidence, &DistillOutput::default(), &mut review).unwrap();
+    assert!(review.life_summary.contains(label));
+    assert!(!review.life_summary.contains("shift"));
+    assert_eq!(review.facts.len(), 1);
+    let fact = &review.facts[0];
+    assert_eq!(fact.text, quote);
+    assert_eq!(fact.source, "[src:note-250]");
+    assert!(sources::scoped_observations("studio", &p.evidence, &raw, fact).is_none());
+    let mut citation = fact.source.clone();
+    sources::attribute_document(&p.evidence, &mut citation);
+    assert_eq!(citation, format!("{label} [src:note-250]"));
+    row.origin = Some(NoteOrigin::AppleNotes);
+    let direct = DeviceContextSections {
+        notes: Some(vec![row]),
+        ..Default::default()
+    };
+    let mut fact = review.facts.remove(0);
+    fact.source = "[src:note-001]".into();
+    assert_eq!(
+        sources::observations("studio", &direct, &fact)
+            .unwrap()
+            .len(),
+        1
+    );
 }

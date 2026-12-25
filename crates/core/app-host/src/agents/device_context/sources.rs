@@ -322,6 +322,12 @@ pub(super) fn scoped_observations(
             if !note.profile_excerpt(tilo_clock::unix_now_ms_i64()) {
                 return Some(Vec::new());
             }
+            // The approved review may keep a grounded quotation with its
+            // attribution. An import has no editable document identity and
+            // must never update a direct note with the same folder and title.
+            if note.origin.is_none() {
+                return None;
+            }
             note.excerpt.clone()
         }
         "file" => {

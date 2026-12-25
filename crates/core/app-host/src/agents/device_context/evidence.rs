@@ -41,9 +41,9 @@ fn field(text: &str) -> String {
 }
 
 fn approved_note(note: &NoteItem, observed: i64) -> NoteItem {
-    // A readable passage does not identify a personal memory. This saved
-    // approval also only covers the original direct collector.
-    if note.origin != Some(NoteOrigin::AppleNotes) || !note.profile_excerpt(observed) {
+    // The enabled Notes collection includes imports. Preserve the signed
+    // position and actual origin. Neither establishes who wrote a passage.
+    if !note.profile_excerpt(observed) {
         return NoteItem::default();
     }
     NoteItem {
@@ -320,9 +320,15 @@ pub(super) fn ground_profile(
                     },
                     ..Default::default()
                 };
-                if let Some(text) = sources::reviewed_note(sections, id, &claim) {
+                if let Some(("note", index)) = sources::slot(id)
+                    && let Some(note) = sections.notes.as_ref().and_then(|rows| rows.get(index))
+                    // An ordinary upload can inform the analysis, but has no
+                    // explicit saved-copy grant to retain imported quotations.
+                    && (upload.is_none() || note.origin.is_some())
+                    && let Some(text) = sources::reviewed_note(sections, id, &claim)
+                {
                     claim.text = text;
-                    selected.push(("Apple Notes excerpts (author unknown)", claim));
+                    selected.push((NoteOrigin::attribution(note.origin), claim));
                 } else if let Some(upload) = upload
                     && id.starts_with("src:file-")
                     && shareable(sentence)
