@@ -1046,6 +1046,16 @@ def main(argv: list[str] | None = None) -> int:
         if unknown:
             parser.error(f"no such group in {MANIFEST}: {', '.join(unknown)}")
         selected = [suite for name in args.group for suite in groups[name].suites]
+        # report() names a failing unittest as path::case. The file is the
+        # runnable unit across shell, Python and Node. Consume t's selection
+        # here so nested runners never interpret it as their own filter.
+        names = os.environ.pop("T_TESTS", "").splitlines()
+        if names:
+            requested = {name.partition("::")[0] for name in names}
+            outside = requested.difference(selected)
+            if outside:
+                parser.error(f"not in the selected suite groups: {', '.join(sorted(outside))}")
+            selected = [suite for suite in selected if suite in requested]
     else:
         # An empty selection is an error, never "everything": the workflow passes
         # the selector's list, and an empty list there means selection broke.
