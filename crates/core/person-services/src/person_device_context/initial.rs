@@ -313,7 +313,7 @@ impl PersonServices {
             })
             .filter_map(|d| {
                 let mut sections = self.committed_sections(person, &state, &d.device_id).ok()?;
-                for &source in super::ContextSource::ALL.iter() {
+                for source in super::ContextSource::ALL {
                     if independent.contains(&source) || !d.enabled_sources.contains(&source) {
                         super::clear_section_field(&mut sections, source);
                     }

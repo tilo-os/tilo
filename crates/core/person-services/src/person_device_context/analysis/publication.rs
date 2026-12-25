@@ -96,8 +96,8 @@ impl TryFrom<Fields> for Publication {
         };
         Ok(Self {
             generation,
-            analysis_once,
             isolated_seeds,
+            analysis_once,
         })
     }
 }

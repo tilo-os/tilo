@@ -319,9 +319,6 @@ pub(super) fn retains_section(first: &DeviceContextSections, next: &DeviceContex
             _ => false,
         }
     }
-    if for_section_fields!(same) {
-        return true;
-    }
     // A provenance tag cannot release a held record on an otherwise
     // identical scan. It remains part of every real receipt and digest.
     fn contents(sections: &DeviceContextSections) -> serde_json::Result<serde_json::Value> {
@@ -338,6 +335,9 @@ pub(super) fn retains_section(first: &DeviceContextSections, next: &DeviceContex
             }
         }
         Ok(value)
+    }
+    if for_section_fields!(same) {
+        return true;
     }
     let (Ok(first), Ok(next)) = (contents(first), contents(next)) else {
         // If the comparison is uncertain, keep the input isolated.

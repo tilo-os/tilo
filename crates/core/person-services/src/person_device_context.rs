@@ -185,6 +185,24 @@ impl DeviceContextStore {
         self.receipts.remove(device_id);
     }
 
+    fn retire_graph_seeds(&mut self, old: &DeviceSummary) {
+        if self
+            .devices
+            .get(&old.device_id)
+            .is_some_and(|new| new.content_hash == old.content_hash)
+        {
+            return;
+        }
+        let sources = if old.present_sources.is_empty() {
+            &ContextSource::ALL[..]
+        } else {
+            &old.present_sources
+        };
+        self.publication
+            .isolated_seeds
+            .extend(sources.iter().copied());
+    }
+
     fn retire_review(&self, next: &mut Self, changed: bool) {
         // Replacing even an identical upload's receipt breaks the approved binding.
         if !self.single_review()
@@ -2021,18 +2039,8 @@ impl PersonServices {
             next.publication.generation = current.publication.generation.saturating_add(1);
             next.review_attempts.clear();
             for (id, old) in &current.devices {
-                if current.isolated(old)
-                    && next
-                        .devices
-                        .get(id)
-                        .is_none_or(|new| new.content_hash != old.content_hash)
-                {
-                    let retired = &mut next.publication.isolated_seeds;
-                    if old.present_sources.is_empty() {
-                        retired.extend(ContextSource::ALL.iter().copied());
-                    } else {
-                        retired.extend(old.present_sources.iter().copied());
-                    }
+                if current.isolated(old) {
+                    next.retire_graph_seeds(old);
                 }
                 let (present, enabled) = next
                     .devices
