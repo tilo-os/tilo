@@ -19,17 +19,27 @@
     },
     {
       "id": "open",
-      "said": "Open Speed Test before anything is measured, letting it use the internet when it asks",
+      "requires": ["server"],
+      "said": "Open the signed Speed Test app with no measurements or internet prompt",
       "ops": [
         { "theme": false },
-        { "launch": { "answer": "Allow" } },
+        { "launch": true },
         { "wait_for": "actions" },
-        { "wait_for": "Ready to test" },
+        { "focused": "so.tilo.speed-test" },
+        { "wait_for": { "shown": "Ready to test" } },
+        { "must_not": ["Speed Test wants to use the internet", "Allow"] },
+        {
+          "read": {
+            "record": { "app": "so.tilo.speed-test" },
+            "is": { "fields.results.count": 0, "fields.runs.count": 0 }
+          }
+        },
         { "targets": true }
       ]
     },
     {
       "id": "run",
+      "requires": ["open"],
       "said": "Start the test: it measures, and the result stands with its numbers",
       "ops": [
         { "press": { "tl": "Run speed test" } },
@@ -39,7 +49,7 @@
         {
           "read": {
             "record": { "app": "so.tilo.speed-test" },
-            "is": { "results#len": 1 }
+            "is": { "fields.results.count": 1, "fields.results.items.0.fields.server": "Cloudflare at FRA" }
           }
         }
       ],
@@ -47,17 +57,25 @@
     },
     {
       "id": "stop",
+      "requires": ["run"],
       "said": "Stop a second test in flight: nothing of it is kept, and the dial goes back to ready",
       "ops": [
         { "press": { "tl": "Run speed test" } },
         { "wait_for": "Stop the test" },
         { "press": { "tl": "Stop the test" } },
-        { "wait_for": "Ready to test" }
+        { "wait_for": { "shown": "Ready to test" } },
+        {
+          "read": {
+            "record": { "app": "so.tilo.speed-test" },
+            "is": { "fields.results.count": 1, "fields.runs.count": 0 }
+          }
+        }
       ],
       "budget_ms": 30000
     },
     {
       "id": "dark",
+      "requires": ["open"],
       "said": "The same dial in the dark theme",
       "ops": [{ "theme": true }, { "wait_for": "Ready to test" }],
       "dark": true

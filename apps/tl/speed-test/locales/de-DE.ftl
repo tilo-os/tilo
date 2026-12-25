@@ -192,6 +192,9 @@ d-m7rzekuz = Upload-Stufe
 
 d-m7rzekuz-run = Lauf
 
+d-w3fnaobp = Upload messen
+    .doc = Misst die Uploadrate und zählt die gesendeten Bytes zum Gesamtvolumen dieses Laufs.
+
 d-y5lrri6f = Fehlertext
     .w-failed = { $stage } fehlgeschlagen: { $status_text }
     .w-failed-the-server-refused-the-request = { $stage } fehlgeschlagen: der Server hat die Anfrage abgelehnt (HTTP { $status })

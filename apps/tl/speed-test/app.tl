@@ -242,18 +242,35 @@ action download_stage(run: Run) -> Bool uses web {
 
 /// Uploads a run's bytes and records what the whole run measured. A refusal fails the stage.
 action upload_stage(st: SpeedTest, run: Run) uses web {
+    if measure_upload(run) {
+        record(
+            st,
+            run.ping,
+            run.jitter,
+            run.download,
+            run.live,
+            run.server,
+            device.host_info.hostname,
+        )
+    }
+}
+
+/// Measures the upload rate and adds the bytes sent to this run's total.
+action measure_upload(run: Run) -> Bool uses web {
+    if run.phase != "upload" {
+        return false
+    }
     let server = server_address()
     let answer = web.post("{server}/__up", bytes: upload_bytes())
     if not answer.ok {
         run.phase = "error"
         run.error = trouble_of(answer, "Upload test")
-        return
+        return false
     }
-    let measured = mbps(upload_bytes(), answer.duration_ms.to_float())
-    run.live = measured
+    run.live = mbps(upload_bytes(), answer.duration_ms.to_float())
     run.bytes += upload_bytes()
     run.phase = "complete"
-    record(st, run.ping, run.jitter, run.download, measured, run.server, device.host_info.hostname)
+    true
 }
 
 /// Records a finished measurement, newest first, and lets the oldest go beyond what the

@@ -358,6 +358,11 @@ mod cases {
             let download: f64 = kept[0].1.parse().expect("a number");
             assert!((300.0..2500.0).contains(&download), "{kept:?}");
             assert!((number(&s.run_field("bytes")) - 12_000_000.0).abs() < f64::EPSILON, "ten down, two up");
+
+            let requests = s.services.asked().len();
+            s.call("upload_stage", vec![Value::resource(&s.root), s.run()]);
+            assert_eq!(s.services.asked().len(), requests, "a finished run sends nothing more");
+            assert_eq!(s.results(), kept, "a late upload cannot record a second result");
         }
 
         phase a_measurement_is_recorded_newest_first_and_the_twentieth_lets_the_oldest_go;
@@ -602,12 +607,18 @@ mod cases {
 
         phase a_server_that_stops_answering_ends_the_run_without_a_measurement;
         {
-            let s = Speed::new();
-            s.start();
-            *s.services.offline.borrow_mut() = true;
-            s.poll();
-            assert_eq!(said(&s.run_field("phase")), "error");
-            assert!(s.results().is_empty(), "nothing was measured");
+            for stage in ["download", "upload"] {
+                let s = Speed::new();
+                s.start();
+                if stage == "upload" {
+                    s.poll();
+                }
+                assert_eq!(said(&s.run_field("phase")), stage);
+                *s.services.offline.borrow_mut() = true;
+                s.poll();
+                assert_eq!(said(&s.run_field("phase")), "error");
+                assert!(s.results().is_empty(), "nothing was measured");
+            }
         }
 
         phase the_ready_page_centres_the_test_and_names_the_server_once;
