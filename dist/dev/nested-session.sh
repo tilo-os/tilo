@@ -857,8 +857,11 @@ install_order=
 if ((${#install_tapps[@]})); then
     install_order=$(python3 -I "$repo_root/tools/apps/tapp_install_order.py" --ids "${install_tapps[@]}") \
         || die "cannot read the manifests of the packages to install"
+    # Bash folds adjacent tabs in IFS. A runtime package leaves both runtime columns empty,
+    # so use a non-whitespace separator to keep its path in the fourth column.
+    install_order=${install_order//$'\t'/$'\x1f'}
 fi
-while IFS=$'\t' read -r pkg_id pkg_runtime pkg_entry tapp; do
+while IFS=$'\x1f' read -r pkg_id pkg_runtime pkg_entry tapp; do
     [[ -n $tapp ]] || continue
     [[ -f $tapp ]] || die "no package $tapp"
     name=$(basename "$tapp")
@@ -883,9 +886,7 @@ while IFS=$'\t' read -r pkg_id pkg_runtime pkg_entry tapp; do
         continue
     fi
     say "installing $name"
-    # A package can pin a language runtime this session has no package of: the Discord
-    # bridge's bun, which only an image stages. Its windows still open; its program, which no
-    # walk starts, is refused when it starts, naming the runtime.
+    # An app can be installed before its runtime. The launcher checks it when the app starts.
     "$bin/app" --offline-store "$TILO_APPS_DATA_DIR" install "$tapp" --allow-self-signed --force \
         --ignore-missing-runtime >/dev/null
     printf '%s\n' "$handed_key" > "$stamps/handed-$name"
