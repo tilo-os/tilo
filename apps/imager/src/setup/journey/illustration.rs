@@ -7,7 +7,26 @@ use vello::peniko::Fill;
 
 use std::ops::Range;
 
+#[derive(Clone, Copy)]
+pub(super) enum DiskSpace {
+    Existing,
+    Tilo,
+    Unallocated,
+}
+
+impl DiskSpace {
+    fn color(self, theme: &Theme) -> vello::peniko::Color {
+        let palette = &theme.tokens.colors;
+        match self {
+            Self::Existing => with_alpha_scaled(palette.text_primary, 0.46),
+            Self::Tilo => palette.semantic.info,
+            Self::Unallocated => with_alpha_scaled(palette.text_primary, 0.12),
+        }
+    }
+}
+
 enum Picture {
+    Key(DiskSpace),
     Workspace,
     Drive {
         partitions: Vec<Range<f64>>,
@@ -21,6 +40,13 @@ pub(super) struct SetupArt {
 }
 
 impl SetupArt {
+    pub(super) fn key(space: DiskSpace) -> Self {
+        Self {
+            rect: Rect::ZERO,
+            picture: Picture::Key(space),
+        }
+    }
+
     pub(super) fn workspace() -> Self {
         Self {
             rect: Rect::ZERO,
@@ -72,14 +98,16 @@ impl Widget for SetupArt {
         _: &Theme,
         nodes: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
+        let (width, height) = match self.picture {
+            Picture::Key(_) => (Dimension::length(10.0), 10.0),
+            Picture::Workspace => (Dimension::percent(1.0), 120.0),
+            Picture::Drive { .. } => (Dimension::percent(1.0), 16.0),
+        };
         tree.widget_leaf(
             Style {
                 size: Size {
-                    width: Dimension::percent(1.0),
-                    height: Dimension::length(match self.picture {
-                        Picture::Workspace => 120.0,
-                        Picture::Drive { .. } => 16.0,
-                    }),
+                    width,
+                    height: Dimension::length(height),
                 },
                 flex_shrink: 0.0,
                 ..Style::default()
@@ -93,9 +121,17 @@ impl Widget for SetupArt {
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::DrawCtx<'_>) {
         let (scene, transform, _, theme, _) = ctx.parts();
+        if let Picture::Key(space) = self.picture {
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                space.color(theme),
+                None,
+                &Circle::new(self.rect.center(), self.rect.width() / 2.),
+            );
+            return;
+        }
         if let Picture::Drive { partitions, tilo } = &self.picture {
-            let palette = &theme.tokens.colors;
-            let base = palette.text_primary;
             let mut segment = |span: &Range<f64>, ink| {
                 let x = |fraction| self.rect.x0 + self.rect.width() * fraction;
                 let start = x(span.start);
@@ -105,12 +141,12 @@ impl Widget for SetupArt {
                     scene.fill(Fill::NonZero, transform, ink, None, &shape);
                 }
             };
-            segment(&(0.0..1.0), with_alpha_scaled(base, 0.09));
+            segment(&(0.0..1.0), DiskSpace::Unallocated.color(theme));
             for partition in partitions {
-                segment(partition, with_alpha_scaled(base, 0.46));
+                segment(partition, DiskSpace::Existing.color(theme));
             }
             if let Some(span) = tilo {
-                segment(span, palette.semantic.info);
+                segment(span, DiskSpace::Tilo.color(theme));
             }
             return;
         }

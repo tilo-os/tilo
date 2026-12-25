@@ -256,7 +256,6 @@ fn open_disk_details(app: &mut TestHost, viewport: (u32, u32)) -> (f64, f64) {
     app.with_widget::<InstallerPreview, _>(|preview| {
         assert!(control(preview, "installer.storage.capacity").is_some());
         assert!(control(preview, "installer.storage.before").is_some());
-        assert!(control(preview, "installer.storage.unallocated").is_some());
     })
     .unwrap();
     (point.x, point.y)
@@ -376,6 +375,16 @@ fn storage_at_compact_widths_can_return_to_a_fit_without_resizing() {
             .get_rect()
     };
     let track = app.view(slider);
+    let unallocated = |preview: &mut InstallerPreview| {
+        control(preview, "installer.storage.unallocated")
+            .unwrap()
+            .accessibility()
+            .unwrap()
+            .name
+            .unwrap()
+    };
+    let at_limit = sized(1 << 30, Units::Binary);
+    assert_eq!(app.view(unallocated), at_limit);
     app.act([InstallerPreviewEffect::SetStorageSize { gib: 40 }]);
     assert!(!app.view(resizing));
     paint_app(
@@ -385,7 +394,9 @@ fn storage_at_compact_widths_can_return_to_a_fit_without_resizing() {
         viewport,
         "light",
     );
+    assert_eq!(app.view(unallocated), sized(10 << 30, Units::Binary));
     app.click("installer.storage.keep");
+    assert_eq!(app.view(unallocated), at_limit);
     assert!(!app.view(resizing));
     assert_eq!(app.view(|preview| preview.storage.selected()), limit);
     app.act([InstallerPreviewEffect::SetStorageSize { gib: 64 }]);

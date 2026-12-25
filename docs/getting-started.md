@@ -199,6 +199,11 @@ a **Base size** of 64 GiB plus up to 42 GiB for setup needs up to 106 GiB
 on disk. After your first sign-in, the setup space becomes available for
 your files.
 
+The bar shows the proposed layout of the whole disk. **Existing partitions**
+includes your current system and any recovery partitions. **Unallocated**
+shows the space left outside all partitions after setup. This space may be
+spread across several gaps. Free space inside your current system is separate.
+
 Setup suggests a smaller base size if that lets you keep your existing
 partitions unchanged. If you increase the size, check the description
 below the slider. It shows which partition would shrink and its size
