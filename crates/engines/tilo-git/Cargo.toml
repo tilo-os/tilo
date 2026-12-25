@@ -13,7 +13,7 @@ tilo-paths = { path = "../../platform/tilo-paths" }
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "cred"] }
+git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2", "cred"] }
 reqwest = { workspace = true, features = ["blocking"] }
 tilo-net = { path = "../../platform/tilo-net", features = ["blocking"] }
 russh = { version = "0.65.1", default-features = false, features = ["ring", "flate2"] }

@@ -34,7 +34,7 @@ fn failure(message: &str) -> git2::Error {
     )
 }
 
-fn factory(remote: &git2::Remote<'_>) -> Result<Transport, git2::Error> {
+fn factory<'remote>(remote: &'remote git2::Remote<'_>) -> Result<Transport<'remote>, git2::Error> {
     let config = crate::transport::current_config()?;
     if config.get_bool("http.sslVerify").ok() == Some(false) {
         return Err(failure(

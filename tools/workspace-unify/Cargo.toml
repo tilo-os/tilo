@@ -347,7 +347,7 @@ doc = false
 "gimli-0_32_3" = { package = "gimli", version = "^0.32.3", default-features = false, features = ["read", "read-core"] }
 "gimli-0_33_0" = { package = "gimli", version = "^0.33.0", default-features = false, features = ["read", "read-core", "std", "write"] }
 "gio-sys-0_21_5" = { package = "gio-sys", version = "^0.21.5", default-features = false, features = [] }
-"git2-0_21_0" = { package = "git2", version = "^0.21.0", default-features = false, features = ["cred", "vendored-libgit2"] }
+"git2-0_22_0" = { package = "git2", version = "^0.22.0", default-features = false, features = ["cred", "vendored-libgit2"] }
 "glib-0_21_5" = { package = "glib", version = "^0.21.5", default-features = false, features = ["default", "gio", "gio-sys"] }
 "glib-sys-0_21_5" = { package = "glib-sys", version = "^0.21.5", default-features = false, features = [] }
 "glidesort-0_1_2" = { package = "glidesort", version = "^0.1.2", default-features = false, features = [] }
@@ -538,7 +538,7 @@ doc = false
 "libcrux-secrets-0_0_6" = { package = "libcrux-secrets", version = "^0.0.6", default-features = false, features = [] }
 "libcrux-sha3-0_0_10" = { package = "libcrux-sha3", version = "^0.0.10", default-features = false, features = [] }
 "libcrux-traits-0_0_8" = { package = "libcrux-traits", version = "^0.0.8", default-features = false, features = [] }
-"libgit2-sys-0_18_5_1_9_4" = { package = "libgit2-sys", version = "^0.18.5", default-features = false, features = ["vendored"] }
+"libgit2-sys-0_19_0_2_0_0" = { package = "libgit2-sys", version = "^0.19.0", default-features = false, features = ["vendored"] }
 "libloading-0_8_9" = { package = "libloading", version = "^0.8.9", default-features = false, features = [] }
 "libloading-0_9_0" = { package = "libloading", version = "^0.9.0", default-features = false, features = ["default", "std"] }
 "libm-0_2_16" = { package = "libm", version = "^0.2.16", default-features = false, features = ["arch", "default"] }
@@ -2853,7 +2853,7 @@ doc = false
 "gimli-0_32_3" = { package = "gimli", version = "^0.32.3", default-features = false, features = ["read", "read-core"] }
 "gimli-0_33_0" = { package = "gimli", version = "^0.33.0", default-features = false, features = ["read", "read-core", "std", "write"] }
 "gio-sys-0_21_5" = { package = "gio-sys", version = "^0.21.5", default-features = false, features = [] }
-"git2-0_21_0" = { package = "git2", version = "^0.21.0", default-features = false, features = ["cred", "vendored-libgit2"] }
+"git2-0_22_0" = { package = "git2", version = "^0.22.0", default-features = false, features = ["cred", "vendored-libgit2"] }
 "glib-0_21_5" = { package = "glib", version = "^0.21.5", default-features = false, features = ["default", "gio", "gio-sys"] }
 "glib-sys-0_21_5" = { package = "glib-sys", version = "^0.21.5", default-features = false, features = [] }
 "glidesort-0_1_2" = { package = "glidesort", version = "^0.1.2", default-features = false, features = [] }
@@ -3044,7 +3044,7 @@ doc = false
 "libcrux-secrets-0_0_6" = { package = "libcrux-secrets", version = "^0.0.6", default-features = false, features = [] }
 "libcrux-sha3-0_0_10" = { package = "libcrux-sha3", version = "^0.0.10", default-features = false, features = [] }
 "libcrux-traits-0_0_8" = { package = "libcrux-traits", version = "^0.0.8", default-features = false, features = [] }
-"libgit2-sys-0_18_5_1_9_4" = { package = "libgit2-sys", version = "^0.18.5", default-features = false, features = ["vendored"] }
+"libgit2-sys-0_19_0_2_0_0" = { package = "libgit2-sys", version = "^0.19.0", default-features = false, features = ["vendored"] }
 "libloading-0_8_9" = { package = "libloading", version = "^0.8.9", default-features = false, features = [] }
 "libloading-0_9_0" = { package = "libloading", version = "^0.9.0", default-features = false, features = ["default", "std"] }
 "libm-0_2_16" = { package = "libm", version = "^0.2.16", default-features = false, features = ["arch", "default"] }

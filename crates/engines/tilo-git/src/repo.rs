@@ -118,7 +118,9 @@ fn classify_worktree(status: Status) -> Option<(ChangeArea, ChangeKind)> {
 
 fn read_status(repo: &Repository, model: &mut RepoModel, diffs: &mut DiffMap) {
     let mut opts = StatusOptions::new();
-    opts.include_untracked(true)
+    // Both status and workdir diffs can refresh stale index entries. Loading a view is read-only.
+    opts.update_index(false)
+        .include_untracked(true)
         .recurse_untracked_dirs(true)
         .renames_head_to_index(true)
         .renames_index_to_workdir(true);
@@ -165,7 +167,8 @@ fn read_status(repo: &Repository, model: &mut RepoModel, diffs: &mut DiffMap) {
 
 fn collect_worktree_diffs(repo: &Repository, model: &mut RepoModel, diffs: &mut DiffMap) {
     let mut opts = DiffOptions::new();
-    opts.include_untracked(true)
+    opts.update_index(false)
+        .include_untracked(true)
         .recurse_untracked_dirs(true)
         .show_untracked_content(true)
         .context_lines(3);
@@ -368,7 +371,7 @@ fn read_branches(repo: &Repository, model: &mut RepoModel) {
         return;
     };
     for (branch, btype) in branches.flatten() {
-        let Some(name) = branch.name().ok().flatten() else {
+        let Ok(name) = branch.name() else {
             continue;
         };
         let is_remote = btype == BranchType::Remote;
@@ -377,12 +380,10 @@ fn read_branches(repo: &Repository, model: &mut RepoModel) {
             .target()
             .map(|o| short_id(&o.to_string()))
             .unwrap_or_default();
-        let upstream = branch.upstream().ok().and_then(|u| {
-            u.name()
-                .ok()
-                .flatten()
-                .map(std::string::ToString::to_string)
-        });
+        let upstream = branch
+            .upstream()
+            .ok()
+            .and_then(|u| u.name().ok().map(str::to_owned));
         let (ahead, behind) = upstream_delta(repo, &branch);
         model.branches.push(Branch {
             name: name.to_string(),
@@ -416,7 +417,7 @@ fn read_tags(repo: &Repository, model: &mut RepoModel) {
     let Ok(names) = repo.tag_names(None) else {
         return;
     };
-    for name in names.iter().filter_map(|name| name.ok().flatten()) {
+    for name in names.iter().flatten() {
         let full = format!("refs/tags/{name}");
         let target = repo
             .revparse_single(&full)
@@ -462,7 +463,7 @@ fn read_stashes(repo: &Repository, model: &mut RepoModel) {
 
 fn read_remotes(repo: &Repository, model: &mut RepoModel) {
     let Ok(names) = repo.remotes() else { return };
-    for name in names.iter().filter_map(|name| name.ok().flatten()) {
+    for name in names.iter().flatten() {
         if let Ok(remote) = repo.find_remote(name) {
             model.remotes.push(Remote {
                 name: name.to_string(),
@@ -600,7 +601,7 @@ pub fn apply_hunk(path: &Path, file: &str, hunk_index: usize, unstage: bool) -> 
     }
 
     let mut opts = DiffOptions::new();
-    opts.pathspec(file).context_lines(3);
+    opts.pathspec(file)?.context_lines(3).update_index(false);
 
     let (diff, location, reverse) = if unstage {
         // Index against HEAD; reverse the hunk so applying it to the index undoes that hunk's
@@ -678,7 +679,7 @@ pub fn discard_file(path: &Path, file: &str) -> anyhow::Result<()> {
         return Ok(());
     }
     let mut co = git2::build::CheckoutBuilder::new();
-    co.path(rel).force();
+    co.path(rel)?.force();
     repo.checkout_index(None, Some(&mut co))
         .with_context(|| format!("git restore {file}"))?;
     Ok(())
@@ -694,7 +695,10 @@ pub fn discard_hunk(path: &Path, file: &str, hunk_index: usize) -> anyhow::Resul
     // Reverse the index→workdir diff so applying a hunk to the working tree undoes that hunk's
     // edit; hunks keep top-to-bottom order, matching the diff the UI shows.
     let mut opts = DiffOptions::new();
-    opts.pathspec(file).context_lines(3).reverse(true);
+    opts.pathspec(file)?
+        .context_lines(3)
+        .update_index(false)
+        .reverse(true);
     let diff = repo
         .diff_index_to_workdir(None, Some(&mut opts))
         .context("diff index..workdir for discard")?;
@@ -994,7 +998,7 @@ pub fn commit_file_diff(path: &Path, commit: &str, file: &str) -> anyhow::Result
     };
     let mut opts = DiffOptions::new();
     opts.context_lines(3);
-    opts.pathspec(file);
+    opts.pathspec(file)?;
     let diff = repo
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&new_tree), Some(&mut opts))
         .context("diff the commit's file against its parent")?;
@@ -1073,7 +1077,7 @@ pub fn fetch(path: &Path, remote_name: Option<&str>) -> anyhow::Result<String> {
     let refspecs: Vec<String> = remote
         .fetch_refspecs()?
         .iter()
-        .filter_map(|refspec| refspec.ok().flatten())
+        .flatten()
         .map(std::string::ToString::to_string)
         .collect();
     crate::transport::with_context(repo.config()?, || {
@@ -1181,7 +1185,7 @@ fn resolve_remote(repo: &Repository, want: Option<&str>) -> anyhow::Result<Strin
     let names = repo.remotes()?;
     let all: Vec<String> = names
         .iter()
-        .filter_map(|name| name.ok().flatten())
+        .flatten()
         .map(std::string::ToString::to_string)
         .collect();
     if let Some(w) = want {
@@ -1288,7 +1292,7 @@ pub fn list_worktrees(path: &Path) -> anyhow::Result<Vec<crate::model::Worktree>
         vec![describe(&repo, "main".into())?]
     };
     for name in &repo.worktrees()? {
-        let name = name?.context("worktree name is not UTF-8")?;
+        let name = name.context("worktree name is not UTF-8")?;
         let worktree = repo.find_worktree(name)?;
         worktree.validate()?;
         rows.push(describe(
