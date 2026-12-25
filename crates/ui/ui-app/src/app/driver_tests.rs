@@ -731,9 +731,10 @@ fn select_all_on_a_russian_source_selects_the_field() {
 fn submitting_field() -> (Driver, Rc<std::cell::RefCell<Vec<String>>>) {
     let submitted = Rc::new(std::cell::RefCell::new(Vec::new()));
     let sink = Rc::clone(&submitted);
-    let field = TextInput::local()
+    let mut field = TextInput::local()
         .with_id("field")
         .on_submit(move |text| sink.borrow_mut().push(text.to_owned()));
+    field.set_submit_name(Some("Send".into()));
     let mut driver = Driver::new_with_controlled_inputs(
         State::new(),
         Box::new(field),
