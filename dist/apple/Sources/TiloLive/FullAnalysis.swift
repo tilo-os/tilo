@@ -18,7 +18,7 @@ package struct FullAnalysisReview: Equatable, Sendable, CustomReflectable, Custo
 
 package enum FullAnalysisResult: Equatable, Sendable {
     case offered(FullAnalysisReview)
-    case held, consumed
+    case held, consumed, notStarted, spendLimitRequired
     case learned(facts: Int)
 }
 
@@ -30,6 +30,11 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
 
     var description: String { "Private learning reply" }
     var customMirror: Mirror { Mirror(self, children: []) }
+
+    private enum Hold: String, Decodable {
+        case unverifiedUpload, deltaUpload, changed, unavailable, paused, withdrawn
+        case alreadyAttempted, budget, incomplete, expired, spendLimitRequired
+    }
 
     private struct Key: CodingKey, ExpressibleByStringLiteral {
         let stringValue: String
@@ -58,7 +63,8 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
             let sources = try fields.decode([String].self, forKey: "enabledSources")
             let model = try text("model"), destination = try text("destination")
             let limit = try fields.decode(UInt64.self, forKey: "dayLimitMicros")
-            guard try fields.decode(Int.self, forKey: "version") == 3,
+            guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  try fields.decode(Int.self, forKey: "version") == 3,
                   try fields.decode(Int.self, forKey: "maxCalls") == 6,
                   let number = UInt64(generation), number > 0, String(number) == generation,
                   recorded > 0, recorded < expiry, expiry <= bound, limit > 0, limit <= bound,
@@ -69,12 +75,15 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
                 expiresAtMs: expiry, parts: parts, enabledSources: sources, model: model,
                 destination: destination, dayLimitMicros: limit))
         case ("held", 2):
-            _ = try text("reason")
-            self = .result(.held)
+            let reason = try fields.decode(Hold.self, forKey: "reason")
+            self = .result(reason == .spendLimitRequired ? .spendLimitRequired : .held)
+        case ("notStarted", 2):
+            guard try fields.decode(Hold.self, forKey: "reason") != .alreadyAttempted else { throw invalid }
+            self = .result(.notStarted)
         case ("consumed", 1): self = .result(.consumed)
         case ("learned", 2):
             let count = try fields.decode(Int.self, forKey: "facts")
-            guard count > 0, count <= bound else { throw invalid }
+            guard count > 0, count <= UInt32.max else { throw invalid }
             self = .result(.learned(facts: count))
         default: throw invalid
         }
@@ -110,7 +119,8 @@ extension TiloEngine {
             fullAnalysis.offer = (person, workspace, id, review)
             return .offered(review)
         case .result(let result):
-            if result != .held { fullAnalysis.submitted = true }
+            guard result != .notStarted else { throw Problem.noAnswer }
+            if result != .held && result != .spendLimitRequired { fullAnalysis.submitted = true }
             return result
         }
     }
@@ -128,6 +138,9 @@ extension TiloEngine {
             protected: ("offerId", offer.id), reviewOwner: (person, workspace), as: FullAnalysisReply.self)
         try Task.checkCancellation()
         guard fullAnalysis.request == request, case .result(let result) = reply else { throw Problem.noAnswer }
+        // Only a correlated denial before the host claimed this invocation
+        // permits a fresh choice. The old offer was discarded before dispatch.
+        if result == .notStarted { fullAnalysis.submitted = false }
         return result
     }
 }

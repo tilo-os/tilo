@@ -463,7 +463,7 @@ final class MacOnboardingTests: XCTestCase {
       briefingReady:true,introHeld:records.held,lifeSummary:'Print exhibition'});
     window.writes = []; window.sent = []; window.reads = 0;
     const offer = {state:'fullOffered',version:3,generation:'7',recordedAtMs:Date.now()-400000,
-      offerId:'opaque-offer',expiresAtMs:Date.now()+60000,parts:3,enabledSources:['calendar','notes'],
+      offerId:'ab'.repeat(32),expiresAtMs:Date.now()+60000,parts:3,enabledSources:['calendar','notes'],
       model:'Cedar',destination:'Example provider',dayLimitMicros:1000000,maxCalls:6};
     const device = {person,workspace,analysisFullVersion:records.full,ownWorkspace:async()=>({id:workspace,name:'Press'}),
       async invoke({provider,address:{resource,action}}, args, options) {

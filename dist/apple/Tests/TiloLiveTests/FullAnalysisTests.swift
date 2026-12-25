@@ -164,6 +164,8 @@ final class FullAnalysisTests: XCTestCase {
             "{state:'ready',summary:'previous'}", "{state:'learned',facts:0}",
             "{state:'learned',facts:0.7}", "{state:'learned',facts:1,summary:'extra'}",
             "{state:'learned',facts:Number.MAX_SAFE_INTEGER+1}", "{state:'consumed',facts:1}",
+            "{state:'notStarted',reason:'changed'}", "{state:'held',reason:'invented'}",
+            "{state:'learned',facts:4294967296}", "{...offer,offerId:'short'}",
         ] {
             try await run("value = " + invalid)
             await rejected { try await self.read() }
@@ -192,6 +194,23 @@ final class FullAnalysisTests: XCTestCase {
         await rejected { try await self.read() }
         let calls = try await run("return calls.join(',')")
         XCTAssertEqual(calls, "analysis-offer,analyze-once,analysis-offer")
+    }
+
+    func testOnlyAProvedPreclaimRefusalAllowsAnotherChoice() async throws {
+        let denied = try await offer()
+        try await run("value = {state:'notStarted',reason:'changed'}")
+        let outcome = try await submit(denied)
+        XCTAssertEqual(outcome, .notStarted)
+        await rejected { try await self.submit(denied) }
+        try await run("offer.offerId = 'c'.repeat(64); value = offer")
+        let fresh = try await offer()
+        await rejected { try await self.submit(denied) }
+        try await run("value = {state:'notStarted',reason:'alreadyAttempted'}")
+        await rejected { try await self.submit(fresh) }
+        try await run("value = offer")
+        await rejected { try await self.read() }
+        let calls = try await run("return calls.join(',')")
+        XCTAssertEqual(calls, "analysis-offer,analyze-once,analysis-offer,analyze-once,analysis-offer")
     }
 
     func testDifferentDeviceAfterSuspensionCannotSupplyReceipt() async throws {

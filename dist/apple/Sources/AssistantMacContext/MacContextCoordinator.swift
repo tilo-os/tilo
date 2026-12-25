@@ -142,10 +142,14 @@ struct MacContextScope: Equatable {
         return recorded == 0 || count == recorded
     }
 
-    func confirmLearning(in defaults: UserDefaults) {
+    func clearAttempt(in defaults: UserDefaults) {
         defaults.removeObject(forKey: preference + ".learningFacts")
-        defaults.set(true, forKey: preference + ".oneOff")
         defaults.removeObject(forKey: preference + ".learning")
+    }
+
+    func confirmLearning(in defaults: UserDefaults) {
+        defaults.set(true, forKey: preference + ".oneOff")
+        clearAttempt(in: defaults)
     }
 
     // This Mac can remember dismissing the empty scan prompt or pressing
@@ -1205,7 +1209,8 @@ public final class MacContextCoordinator {
             learningOffer = offer
             publish { $0.learning = .offered(offer.displayed) }
         case .consumed: publish { $0.learning = .consumed }
-        case .held: publish { $0.learning = .held }
+        case .held, .spendLimitRequired: publish { $0.learning = .held }
+        case .notStarted: unavailable()
         case .learned: publish { $0.learning = .uncertain }
         }
         return true
@@ -1242,6 +1247,14 @@ public final class MacContextCoordinator {
         }
         let reply = try? await scope.learning(using: engine, approval: offer.value)
         guard current == scope, statusRevision == revision else { return }
+        if reply == .notStarted {
+            // Nothing was claimed. Check can read a new offer, but cannot
+            // carry this press over to that offer or repeat a submission.
+            scope.clearAttempt(in: defaults)
+            unavailable()
+            publish { $0.learning = .held }
+            return
+        }
         if case .learned(let count) = reply { scope.recordReceipt(count, in: defaults) }
         // An invocation receipt alone is not evidence that the facts survived.
         // On interruption the same read path is available on Check and restart.
