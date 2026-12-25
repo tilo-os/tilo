@@ -1446,14 +1446,11 @@ impl HostInner {
             given.push(Some(Value::resource(&target)));
             params.next();
         }
-        // What a person typed as one line, when the action takes an entry and the API was
-        // given it: the words it holds fill the parameters they name, and the entry takes the
-        // rest, so one line from a palette makes the same task as one from the app's entry.
-        // It is the call's only argument: a call that names its other parameters was given
-        // them, and reads its entry as the text it is, not as a line to fill the rest from.
+        // Any lone Text parameter can take an entry. Only actions a view offers for capture
+        // read a line into their other parameters. Ordinary calls take even empty text literally.
         let entry = action.params.iter().find(|param| param.entry);
         let entry_text = entry
-            .filter(|_| request.args.len() == 1)
+            .filter(|_| request.args.len() == 1 && package.meta.captures.contains(&action.name))
             .and_then(|param| request.args.get(&param.name))
             .and_then(Json::as_str);
         let mut computed = Vec::new();

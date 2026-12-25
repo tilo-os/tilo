@@ -664,6 +664,62 @@ async fn an_offered_review_reserves_capacity_and_recent_results_are_references_o
     host.end().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_a_reply_wait_after_the_worker_finished_offers_one_new_turn() {
+    let host = Host::new().await;
+    let id = host
+        .new_task(
+            "Schedule both readings",
+            json!({"assignee":{"agent":{"id":"scout","person":host.person}}}),
+        )
+        .await;
+    let at = triggered::published(TASKS, &id);
+    let initial = host.generation(&id).await;
+    let session = host
+        .worker(&id, "scout")
+        .await
+        .take(Some(&initial), Some("first"), &mut String::new())
+        .await
+        .unwrap();
+    host.act(&at, "wait", json!({"what":"approval","kind":"reply"}))
+        .await;
+    let outcome = session
+        .finish(
+            Outcome::Answered("Waiting for approval".into()),
+            1,
+            Duration::ZERO,
+        )
+        .await;
+    assert!(matches!(outcome, Outcome::Answered(_)), "{outcome:?}");
+    assert_ne!(
+        host.receipt("first").await.scalar("finished"),
+        collab_types::store::Value::Null
+    );
+    let task = || host.workspaces.store_held(&host.workspace, TASK, &id);
+    let before = task().await.unwrap();
+    assert_eq!(before.scalar("waiting_for").as_text(), Some("approval"));
+    assert_eq!(host.generation(&id).await, initial);
+
+    // Stop waiting sends the empty cause explicitly. No timer or automation ends this wait.
+    host.act(&at, "resume", json!({"cause":""})).await;
+    let after = task().await.unwrap();
+    assert_eq!(after.scalar("waiting_for").as_text(), Some(""));
+    assert_eq!(after.scalar("assignee"), before.scalar("assignee"));
+    assert_eq!(
+        after.scalar("resume_after_run"),
+        collab_types::store::Value::Null
+    );
+    let next = host.generation(&id).await;
+    assert_ne!(next, initial);
+    assert!(
+        host.try_act(&at, "resume", json!({"cause":""}))
+            .await
+            .is_err()
+    );
+    assert_eq!(host.generation(&id).await, next);
+    host.end().await;
+}
+
 /// A new cause may be ready before the worker that created a wait has
 /// reported its cost. It must see the remaining budget on the next run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
