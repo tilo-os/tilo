@@ -1,0 +1,5 @@
+### Verified Semantic Relations:
+- Paperwheel `depends_on` Ink calibration [src:note-001]
+### Read-Between-the-Lines Tensions & Operational Alerts:
+- [Silent Dependency] **Waiting 6d on Noel Ray (Messages)**: Me: Please check the ink. — principal spoke last on 2026-12-19. [src:msg-001]
+- [Personal Context] **Upcoming birthday: Ari Bell (in 8 days)**: Ari Bell's birthday (--01-02) is in 8 days [personal-friend]. [src:contact-001]

@@ -190,6 +190,44 @@ impl ProfileKnowledge {
         Some(id)
     }
 
+    /// Swift also creates mentioned endpoints absent from the model's entity
+    /// arrays. Only a cited, visible source may supply such a name. Relations
+    /// alone never admit a person past the human and disambiguation checks.
+    pub(super) fn relation_endpoint(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        refs: &[String],
+        mentions: &impl Fn(&str, &str) -> bool,
+    ) -> Option<String> {
+        if self.identities.rejected.contains(&fold_key(name)) {
+            return None;
+        }
+        if let Some(id) = self.endpoint(kind, name) {
+            // A previous relation's mentioned endpoint is not independent
+            // evidence for a new relation.
+            if self
+                .book
+                .entities
+                .get(&id)?
+                .attributes
+                .get("tier")
+                .is_some_and(|t| t == "mentioned")
+                && !refs.iter().any(|r| mentions(r, name))
+            {
+                return None;
+            }
+            return Some(id);
+        }
+        if kind == Kind::Person || name.trim().is_empty() || name.len() > 140 {
+            return None;
+        }
+        let source = refs.iter().find(|id| mentions(id, name))?;
+        let mut req = entity(kind, name, "", "", "");
+        req.attributes.insert("tier".into(), "mentioned".into());
+        self.admit(req, std::slice::from_ref(source))
+    }
+
     pub(super) fn put(
         &mut self,
         mut req: UpsertEntityRequest,
@@ -314,6 +352,7 @@ impl ProfileKnowledge {
         &mut self,
         mut p: wire::MasteredPerson,
         refs: &[String],
+        birthday: Option<(String, String)>,
     ) -> Result<(), String> {
         let name = &p.canonical_name;
         let existing = self.resolve(Kind::Person, name);
@@ -361,11 +400,17 @@ impl ProfileKnowledge {
             p.organization.clear();
         }
         let mut req = entity(Kind::Person, name, &p.sphere, "", &p.summary);
+        // A model date alone is not contact evidence.
+        if let Some((date, source)) = birthday
+            && (p.birthday.is_empty() || p.birthday == date)
+        {
+            req.attributes.insert("birthday".into(), date);
+            req.attributes.insert("birthday_source".into(), source);
+        }
         for (attr, value) in [
             ("role", &p.role),
             ("organization", &p.organization),
             ("language", &p.preferred_language),
-            ("birthday", &p.birthday),
             ("note", &p.disambiguation_note),
             ("tier", &p.tier),
         ] {

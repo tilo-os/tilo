@@ -545,7 +545,7 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, u64, u64) {
     )
 }
 
-fn parse_iso_day(raw: &str) -> Option<i64> {
+pub(crate) fn parse_iso_day(raw: &str) -> Option<i64> {
     let mut parts = raw.trim().get(..10)?.split('-');
     let (year, month, day): (i32, u32, u32) = (
         parts.next()?.parse().ok()?,

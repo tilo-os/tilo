@@ -1,5 +1,6 @@
 //! Single-pass, source-scoped projection for the profile model. No stored book,
 //! device reads, action credentials or model transport cross this boundary.
+mod alerts;
 mod format;
 mod identity;
 mod wire;
@@ -10,7 +11,7 @@ use super::index::KnowledgeIndex;
 use super::model::{DirtySet, KnowledgeBook, clean_one_line, fold_key};
 use super::{DistillationProjection, PersonServices, seed};
 use tilo_actions::remote::person_device_context::{
-    DeviceContextSections, SourceConflictRecord, Stage2SortSummaryRecord,
+    DeviceContextSections, SourceConflictRecord, Stage2SortSummaryRecord, ThreadDirectionRecord,
 };
 use tilo_actions::remote::person_knowledge::{
     AssertClaimRequest, ConfidenceLevel, ContradictionKind, EntityKind as Kind, EpistemicKind,
@@ -75,15 +76,35 @@ fn description(status: &str, summary: &str) -> String {
     }
 }
 
+fn relation_predicate(pred: &str) -> Predicate {
+    match (Predicate::parse(pred), pred) {
+        (Some(known), _) => known,
+        (None, "owns_goal" | "owns_project") => Predicate::Owns,
+        (None, "decides_on") => Predicate::Decided,
+        (None, "cofounder_of" | "investor_at") => Predicate::WorksAt,
+        // More specific profiler verbs retain their exact label on the
+        // edge. They never add new predicates to the durable action API.
+        (None, _) => Predicate::RelatesToConcept,
+    }
+}
+
+fn supported(predicate: Predicate, refs: &[String]) -> bool {
+    !matches!(predicate, Predicate::WorksAt | Predicate::UsesTool)
+        || refs
+            .iter()
+            .any(|id| !id.starts_with("src:note-") && id != "src:apps")
+}
+
 /// Call after resolving references against the current evidence. A note of
 /// unknown authorship or app activity alone cannot establish employment or
 /// a company's technology stack.
 #[must_use]
 pub fn supports_relation(predicate: &str, refs: &[String]) -> bool {
-    !matches!(predicate, "works_at" | "uses_tool")
-        || refs
-            .iter()
-            .any(|id| !id.starts_with("src:note-") && id != "src:apps")
+    let label = predicate
+        .trim()
+        .to_ascii_lowercase()
+        .replace([' ', '-'], "_");
+    supported(relation_predicate(&label), refs)
 }
 
 impl ProfileKnowledge {
@@ -172,6 +193,9 @@ impl ProfileKnowledge {
         mut self,
         reply: Tier1GraphSynthesisOutput,
         conflicts: &[SourceConflictRecord],
+        directions: &[ThreadDirectionRecord],
+        mentions: impl Fn(&str, &str) -> bool,
+        birthday: impl Fn(&str) -> Option<(String, String)>,
         audit: impl Fn(&[String], &str) -> Vec<String>,
     ) -> Result<String, String> {
         if reply.organizations.is_none()
@@ -208,7 +232,8 @@ impl ProfileKnowledge {
         }
         for person in reply.people.unwrap_or_default() {
             let refs = audit(&person.source_refs, &person.summary);
-            self.person(person, &refs)?;
+            let date = birthday(&person.canonical_name);
+            self.person(person, &refs, date)?;
         }
         for project in reply.projects.unwrap_or_default() {
             let refs = audit(&project.source_refs, &project.summary);
@@ -240,31 +265,53 @@ impl ProfileKnowledge {
         }
         for rel in reply.relations.unwrap_or_default() {
             let refs = audit(&rel.source_refs, &rel.evidence);
-            let pred = rel
-                .predicate
-                .trim()
-                .to_ascii_lowercase()
-                .replace([' ', '-'], "_");
-            if let Some(subject) =
-                self.endpoint(kind(&rel.subject_kind, Kind::Person), &rel.subject)
-                && let Some(object) =
-                    self.endpoint(kind(&rel.object_kind, Kind::Company), &rel.object)
-            {
-                self.link(&subject, &object, &pred, &refs, &rel)?;
-            }
+            self.relation(&rel, &refs, &mentions)?;
         }
-        // Do not let a long list of model hypotheses bury deterministic conflicts.
+        // Reserve room for the scoped deterministic alerts before hypotheses.
+        self.conflicts(conflicts, &audit);
+        self.operational_alerts(directions, &audit, &mentions)?;
+        let deterministic = self.alerts.len();
         for tension in reply
             .tensions
             .unwrap_or_default()
             .into_iter()
-            .take(18_usize.saturating_sub(conflicts.len()))
+            .take(18_usize.saturating_sub(deterministic))
         {
             let refs = audit(&tension.source_refs, &tension.detail);
             self.tension(tension, refs, false);
         }
-        self.conflicts(conflicts, &audit);
+        self.alerts.rotate_left(deterministic);
         Ok(self.format(true))
+    }
+
+    fn relation(
+        &mut self,
+        rel: &SemanticRelation,
+        refs: &[String],
+        mentions: &impl Fn(&str, &str) -> bool,
+    ) -> Result<(), String> {
+        let pred = rel
+            .predicate
+            .trim()
+            .to_ascii_lowercase()
+            .replace([' ', '-'], "_");
+        if !valid_link(&pred, refs) {
+            return Ok(());
+        }
+        if let Some(subject) = self.relation_endpoint(
+            kind(&rel.subject_kind, Kind::Person),
+            &rel.subject,
+            refs,
+            mentions,
+        ) && let Some(object) = self.relation_endpoint(
+            kind(&rel.object_kind, Kind::Company),
+            &rel.object,
+            refs,
+            mentions,
+        ) {
+            self.link(&subject, &object, &pred, refs, rel)?;
+        }
+        Ok(())
     }
 
     fn conflicts(
@@ -344,32 +391,14 @@ impl ProfileKnowledge {
         refs: &[String],
         rel: &SemanticRelation,
     ) -> Result<(), String> {
-        if subject == object
-            || refs.is_empty()
-            || !supports_relation(pred, refs)
-            || pred.is_empty()
-            || pred.len() > 40
-            || !pred.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-            || matches!(
-                pred,
-                "co_mentioned_with" | "mentioned_with" | "associated_with" | "connected_to"
-            )
-        {
+        let predicate = relation_predicate(pred);
+        if subject == object || !supported(predicate, refs) || refs.is_empty() {
             return Ok(());
         }
-        let predicate = match (Predicate::parse(pred), pred) {
-            (Some(known), _) => known,
-            (None, "owns_goal" | "owns_project") => Predicate::Owns,
-            (None, "decides_on") => Predicate::Decided,
-            (None, "cofounder_of" | "investor_at") => Predicate::WorksAt,
-            // More specific profiler verbs retain their exact label on the
-            // edge. They never add new predicates to the durable action API.
-            (None, _) => Predicate::RelatesToConcept,
-        };
         // The profiler displays two citations. Keep the corroborating
         // source visible even when the first two are Notes or apps.
         let mut refs = refs.to_vec();
-        refs.sort_by_key(|id| !supports_relation(pred, std::slice::from_ref(id)));
+        refs.sort_by_key(|id| !supported(predicate, std::slice::from_ref(id)));
         let request = AssertClaimRequest {
             subject: subject.to_owned(),
             predicate,
@@ -447,6 +476,18 @@ impl ProfileKnowledge {
             self.alerts.push((record.id, label));
         }
     }
+}
+
+fn valid_link(pred: &str, refs: &[String]) -> bool {
+    !refs.is_empty()
+        && !pred.is_empty()
+        && pred.len() <= 40
+        && pred.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        && !matches!(
+            pred,
+            "co_mentioned_with" | "mentioned_with" | "associated_with" | "connected_to"
+        )
+        && supported(relation_predicate(pred), refs)
 }
 
 fn kind(raw: &str, default: Kind) -> Kind {

@@ -1,0 +1,5 @@
+{
+  "people":[{"canonicalName":"Noel Ray","sphere":"core-team","sourceRefs":["src:msg-001"]},{"canonicalName":"Ari Bell","sphere":"personal-friend","sourceRefs":["src:contact-001"]}],
+  "projects":[{"canonicalName":"Paperwheel","sourceRefs":["src:note-001"]}],
+  "relations":[{"subject":"Paperwheel","subjectKind":"project","predicate":"depends_on","object":"Ink calibration","objectKind":"concept","sourceRefs":["src:note-001"]}]
+}

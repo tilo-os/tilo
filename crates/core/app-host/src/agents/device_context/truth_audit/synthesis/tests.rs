@@ -6,7 +6,7 @@ use crate::agents::device_context::build_distill_input;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tilo_actions::remote::person_device_context::{
-    AppUsageItem, AppsData, ContactItem, FileProjectItem, NoteItem, ProfileData,
+    AppUsageItem, AppsData, ContactItem, FileProjectItem, MessageThreadItem, NoteItem, ProfileData,
     SortedGoalSeedItem, SortedPersonItem, SortedProjectItem, SourceConflictRecord,
 };
 
@@ -200,10 +200,12 @@ fn employment_and_tool_links_need_more_than_notes_or_app_activity() {
     pass.input(&base);
     let reply = serde_json::from_value(json!({
         "people":[
-            {"canonicalName":"Eden Vale","role":"Reviewer","organization":"Unconfirmed Studio","sourceRefs":["src:note-001","src:mail-998"]},
+            {"canonicalName":"Eden Vale","role":"Reviewer","sphere":"founder","organization":"Unconfirmed Studio","summary":"See also [src:profile]","sourceRefs":["src:note-001","src:mail-998"]},
             {"canonicalName":"Eden Lake","role":"Editor","organization":"Larch Works","sourceRefs":["src:apps","src:note-001","src:contact-001"]}
         ],
         "relations":[
+            {"subject":"Eden Vale","predicate":"cofounder_of","object":"Larch Works","sourceRefs":["src:note-001"]},
+            {"subject":"Eden Vale","predicate":"Investor At","object":"Larch Works","sourceRefs":["src:note-001"],"evidence":"Unrelated [src:contact-001]"},
             {"subject":"Eden Vale","predicate":"Works At","object":"Larch Works","sourceRefs":["src:apps","src:note-001","src:mail-998"]},
             {"subject":"Larch Works","subjectKind":"organization","predicate":"uses_tool","object":"Paperwheel","objectKind":"project","sourceRefs":["src:apps"]},
             {"subject":"Eden Vale","predicate":"uses_tool","object":"Paperwheel","objectKind":"project","sourceRefs":["src:note-001","src:file-001"]}
@@ -213,6 +215,14 @@ fn employment_and_tool_links_need_more_than_notes_or_app_activity() {
     let master = plan.strip_prefix(&base).unwrap();
     assert!(!master.contains("Unconfirmed Studio"));
     assert!(!master.contains("Eden Vale `works_at`"));
+    assert!(!master.contains("`cofounder_of`") && !master.contains("`investor_at`"));
+    let refs = audit.relation_refs(&["src:note-001".into()], "Unrelated [src:profile]");
+    assert!(
+        !tilo_person_services::person_knowledge::synthesis::supports_relation(
+            "CoFounder-Of",
+            &refs
+        )
+    );
     assert!(!master.contains("Larch Works `uses_tool`"));
     assert!(master.contains("Editor @ Larch Works"));
     assert!(master.contains("Eden Lake `works_at` Larch Works [src:contact-001,src:apps]"));
@@ -304,6 +314,116 @@ fn an_omitted_source_cannot_supply_a_baseline_identifier_or_a_planning_citation(
         pass.planning_input(&evidence, reply),
         Err(AnalysisHold::Incomplete)
     );
+}
+
+// The reference ran on 2026-12-25. This instant fixes the same civil day
+// without reading the machine clock in the Rust projection.
+const DEC_25: i64 = 1_798_200_000_000;
+const DAY: i64 = 86_400_000;
+
+fn signals() -> DeviceContextSections {
+    DeviceContextSections {
+        profile: Some(ProfileData {
+            full_name: "Jo Wren".into(),
+            ..Default::default()
+        }),
+        contacts: Some(vec![ContactItem {
+            name: "Ari Bell".into(),
+            birthday: "--01-02".into(),
+            groups: vec!["Family".into()],
+            ..Default::default()
+        }]),
+        messages: Some(vec![MessageThreadItem {
+            contact_name: "Noel Ray".into(),
+            service: "Messages".into(),
+            message_count_30d: 17,
+            last_message_iso: "2026-12-19T13:00:00Z".into(),
+            recent_snippets: vec!["Me: Please check the ink.".into()],
+            ..Default::default()
+        }]),
+        notes: Some(vec![NoteItem {
+            title: "Studio".into(),
+            folder: "Notes".into(),
+            modified_iso: "2026-12-22T12:00:00Z".into(),
+            excerpt: "Paperwheel depends on Ink calibration.".into(),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    }
+}
+
+fn signals_master(sections: &DeviceContextSections, base: &str, now: i64, reply: &str) -> String {
+    let audit = DeterministicAudit::analyze(sections);
+    let sort = Stage2SortSummaryRecord {
+        updated_at_ms: now,
+        ..Default::default()
+    };
+    let pass = ProfileGraph::new(sections, &sort, &audit);
+    let _ = pass.input(base);
+    let plan = pass
+        .planning_input(base, serde_json::from_str(reply).unwrap())
+        .unwrap();
+    plan.strip_prefix(base)
+        .unwrap()
+        .split_once("\n\n=== STAGE 2")
+        .unwrap()
+        .0
+        .to_owned()
+}
+
+#[test]
+fn swift_mentioned_concept_and_deterministic_alerts_match_on_scoped_inputs() {
+    let sections = signals();
+    let base = build_distill_input("Fixture", &sections);
+    let reply = include_str!("signals.json");
+    let master = signals_master(&sections, &base, DEC_25, reply);
+    // Verbatim semantic relation and alert sections from the Swift builder.
+    let golden = include_str!("signals-master.txt");
+    assert!(master.ends_with(golden), "{master}");
+    let notes = "[src:note-001] Paperwheel depends on Ink calibration.";
+    let reduced = signals_master(&sections, notes, DEC_25, reply);
+    assert!(reduced.contains("`depends_on` Ink calibration"));
+    assert!(!reduced.contains("Waiting") && !reduced.contains("birthday"));
+    for (days, waiting, birthday) in [
+        (-23_i64, false, false),
+        (-22, false, true),
+        (-3, false, true),
+        (-2, true, true),
+        (8, true, true),
+        (9, true, false),
+        (39, true, false),
+        (40, false, false),
+    ] {
+        let now = DEC_25.saturating_add(days.saturating_mul(DAY));
+        let master = signals_master(&sections, &base, now, reply);
+        assert_eq!(master.contains("Waiting "), waiting, "{days}");
+        assert_eq!(master.contains("Upcoming birthday:"), birthday, "{days}");
+    }
+}
+
+#[test]
+fn an_uncited_or_clipped_name_and_model_only_dates_are_not_evidence() {
+    let mut sections = signals();
+    sections.notes.as_mut().unwrap().push(NoteItem {
+        title: "Other document".into(),
+        modified_iso: "2026-12-21T12:00:00Z".into(),
+        excerpt: "Missing ingredient".into(),
+        ..Default::default()
+    });
+    let base = build_distill_input("Fixture", &sections);
+    let reply = include_str!("signals.json");
+    let wrong = reply.replace("Ink calibration", "Missing ingredient");
+    let master = signals_master(&sections, &base, DEC_25, &wrong);
+    assert!(!master.contains("`depends_on`"));
+    let clipped = "[src:note-001] Paperwheel depends on Ink";
+    assert!(!signals_master(&sections, clipped, DEC_25, reply).contains("`depends_on`"));
+    let unverified = r#"{"people":[{"canonicalName":"Noel Ray","birthday":"12-26","sourceRefs":["src:note-001"]}]}"#;
+    let master = signals_master(&sections, &base, DEC_25, unverified);
+    assert!(!master.contains("12-26") && !master.contains("Upcoming birthday"));
+    let message = sections.messages.as_mut().unwrap().first_mut().unwrap();
+    message.recent_snippets = vec!["Noel: Please check the ink.".into()];
+    let inbound = build_distill_input("Fixture", &sections);
+    assert!(!signals_master(&sections, &inbound, DEC_25, reply).contains("Waiting "));
 }
 
 #[test]

@@ -1416,9 +1416,15 @@ impl DeterministicAudit {
         self.audit_relations(&mut company.relations);
     }
 
+    // Inline citations recover missing references. They cannot strengthen or
+    // replace an explicit selection, even if all its pointers are stale.
+    fn relation_refs(&self, explicit: &[String], evidence: &str) -> Vec<String> {
+        self.extract_valid_refs(explicit, if explicit.is_empty() { evidence } else { "" })
+    }
+
     fn audit_relations(&self, relations: &mut Vec<DistilledRelationItem>) {
         relations.retain_mut(|rel| {
-            let refs = self.extract_valid_refs(&rel.source_refs, &rel.explanation);
+            let refs = self.relation_refs(&rel.source_refs, &rel.explanation);
             let pred_low = rel.predicate.trim().to_ascii_lowercase();
             if !tilo_person_services::person_knowledge::synthesis::supports_relation(
                 &pred_low, &refs,
