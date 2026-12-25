@@ -313,7 +313,8 @@ fn hand_off_opens_assistant() {
 
 #[test]
 fn hand_off_opens_store() {
-    hand_off_to("Choose apps in the Store", "store");
+    let mut fixture = hand_off_to("Choose apps in the Store", "store");
+    fixture.until_published("so.tilo.store");
 }
 
 #[test]
