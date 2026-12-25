@@ -2,7 +2,7 @@
 //! answers on, over TLS, at whatever names it is given.
 //!
 //! ```text
-//! speed_double --name NAME [--name NAME ..] --https ADDRESS --write-certificate FILE
+//! speed_double --name NAME [--name NAME ..] --https ADDRESS --write-certificate FILE [--get-once JSON]
 //! ```
 //!
 //! It answers `GET /__down?bytes=N` with N bytes and says the location it stands for in
@@ -11,6 +11,10 @@
 //! the certificate it writes to the trust bundle of the stack that is rehearsed, so the app
 //! reaches it as it reaches the real one. The numbers it makes are loopback's, and they belong
 //! to a rehearsal, never to a measurement of anybody's connection.
+//!
+//! With `--get-once` the same TLS listener serves a walk's JSON replies keyed by path instead.
+//! Each is available just once. A later request gets HTTP 503 so reopening an app has to show
+//! what it kept.
 //!
 //! It prints where it serves as `mail_stand_in` does, then one JSON document:
 //! `{"https", "colo"}`.
@@ -26,10 +30,12 @@ use std::convert::Infallible;
 use std::io::{BufRead, BufReader, Read as _, Write as _};
 use std::net::TcpListener;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "usage: speed_double --name NAME [--name NAME ..] --https ADDRESS \
-     --write-certificate FILE";
+     --write-certificate FILE [--get-once JSON]";
+
+type Replies = Mutex<serde_json::Map<String, serde_json::Value>>;
 
 /// The location the stand-in says it answers from, as Cloudflare's header names it.
 const COLO: &str = "FRA";
@@ -52,6 +58,7 @@ fn main() -> ExitCode {
 fn stood_in() -> Result<Infallible, String> {
     let mut https = "127.0.0.1:443".to_owned();
     let mut names = Vec::new();
+    let mut replies = None;
     let mut certificate_file = None;
     let mut said = std::env::args().skip(1);
     while let Some(flag) = said.next() {
@@ -59,6 +66,11 @@ fn stood_in() -> Result<Infallible, String> {
         match flag.as_str() {
             "--https" => https = value,
             "--name" => names.push(value),
+            "--get-once" => {
+                let bodies =
+                    serde_json::from_str(&value).map_err(|why| format!("replies: {why}"))?;
+                replies = Some(Arc::new(Mutex::new(bodies)));
+            }
             "--write-certificate" => certificate_file = Some(value),
             _ => return Err(format!("unknown argument {flag}")),
         }
@@ -83,7 +95,8 @@ fn stood_in() -> Result<Infallible, String> {
     );
     for tcp in listener.incoming().flatten() {
         let tls = Arc::clone(&tls);
-        std::thread::spawn(move || answered(tcp, &tls));
+        let replies = replies.clone();
+        std::thread::spawn(move || answered(tcp, &tls, replies.as_deref()));
     }
     loop {
         std::thread::park();
@@ -91,7 +104,7 @@ fn stood_in() -> Result<Infallible, String> {
 }
 
 /// One https connection: read the request's head, answer what the test asks, and close.
-fn answered(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>) {
+fn answered(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>, replies: Option<&Replies>) {
     let Ok(connection) = rustls::ServerConnection::new(Arc::clone(tls)) else {
         return;
     };
@@ -106,6 +119,22 @@ fn answered(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>) {
         line.next().unwrap_or_default(),
         line.next().unwrap_or_default(),
     );
+    if let Some(replies) = replies {
+        let path = target.split('?').next().unwrap_or_default();
+        let body = if method == "GET" {
+            let Ok(mut available) = replies.lock() else {
+                return;
+            };
+            available.remove(path)
+        } else {
+            None
+        };
+        let status = if body.is_some() { 200 } else { 503 };
+        println!("{method} {path} {status}");
+        let body = body.unwrap_or_default().to_string();
+        respond(&mut stream, status, "application/json", body.as_bytes(), 0);
+        return;
+    }
     let length = head
         .lines()
         .find_map(|line| {
@@ -176,8 +205,13 @@ fn respond(
     zeros: u64,
 ) {
     let length = (body.len() as u64).saturating_add(zeros);
+    let reason = if status == 503 {
+        "Service Unavailable"
+    } else {
+        "OK"
+    };
     let head = format!(
-        "HTTP/1.1 {status} OK\r\nContent-Type: {content_type}\r\n\
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n\
 cf-meta-colo: {COLO}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
     );
     let _ = stream.write_all(head.as_bytes());

@@ -354,7 +354,7 @@ class TheStepsARunNames(unittest.TestCase):
         walked.discover = False
         walked.session = None
         walked.mail = None
-        walked.speed = None
+        walked.https = None
         walked.devices = None
         walked.switch_shell_theme = lambda dark: None
         walked.opens = lambda: {}

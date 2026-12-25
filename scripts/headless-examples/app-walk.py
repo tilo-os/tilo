@@ -179,7 +179,7 @@ ICLOUD_CALDAV = "127.0.0.1:443"
 # (crates/integrations/account-probe/examples/speed_double.rs): the endpoints Cloudflare's test
 # answers on, over TLS on the port an https request asks.
 SPEED_NAME = "speed.cloudflare.com"
-SPEED_HTTPS = "127.0.0.1:443"
+LOCAL_HTTPS = "127.0.0.1:443"
 MAIL_CA_BUNDLES = (
     "/etc/pki/tls/certs/ca-bundle.crt",
     "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
@@ -518,19 +518,22 @@ class ICloudDouble(LocalMailServer):
         return ["--caldav", ICLOUD_CALDAV]
 
 
-class SpeedDouble(LocalMailServer):
-    """The server a speed test measures against: Cloudflare's endpoints over TLS at the name the
-    app declares, staged as the mail provider is — the name in `/etc/hosts`, the certificate it
-    writes in the machine's trust bundles — so the app reaches it as it reaches the real one."""
+class LocalHttpsServer(LocalMailServer):
+    """The speed double's TLS listener, serving either the speed test or a walk's one-shot
+    replies at the names the app declares. Staged and removed like the mail provider."""
 
     program = "speed-double"
     program_env = "TILO_SPEED_DOUBLE"
-    names = [SPEED_NAME]
     serving_says = "speed double: HTTPS at"
+
+    def __init__(self, out: Path, names: list[str], replies: dict | None = None):
+        super().__init__(out)
+        self.names = names
+        self.replies = replies
 
     def stage(self) -> dict:
         if os.geteuid() != 0:
-            raise Failed("staging the speed test's server takes root: /etc/hosts, the trust "
+            raise Failed("staging the HTTPS server takes root: /etc/hosts, the trust "
                          "bundles and https on 443 (the walk's check runs as root)")
         self.name_itself()
         try:
@@ -539,12 +542,14 @@ class SpeedDouble(LocalMailServer):
         except BaseException:
             self.stop()
             raise
-        return {"https": f"https://{SPEED_NAME}", "https_listener": SPEED_HTTPS,
+        return {"https": f"https://{self.names[0]}", "https_listener": LOCAL_HTTPS,
                 "log": str(self.log)}
 
     def start(self) -> None:
-        argv = [str(self.binary()), "--https", SPEED_HTTPS,
+        argv = [str(self.binary()), "--https", LOCAL_HTTPS,
                 "--write-certificate", str(self.certificate)]
+        if self.replies is not None:
+            argv += ["--get-once", json.dumps(self.replies)]
         for name in self.names:
             argv += ["--name", name]
         with self.log.open("w") as said:
@@ -3012,7 +3017,7 @@ class Walk:
         # The stand-in mail server a step started, stopped when the walk ends.
         self.mail: LocalMailServer | None = None
         # The stand-in server a speed test measures against, staged the same way.
-        self.speed: LocalMailServer | None = None
+        self.https: LocalHttpsServer | None = None
         # The frames a step's window drew when its `window_frames` first ran.
         self.frames_seen: dict[str, int] = {}
         # What stood where the app's window is at each shot of the step: see `shot`.
@@ -5830,10 +5835,18 @@ class Walk:
         measures and completes. Staged as the mail provider is, with the machine's files put
         back when the walk ends. `{}`, or `{"restart": ...}` which nothing reads: a step after
         it restarts the session as `restart` does."""
-        if self.speed is not None:
-            raise Failed("a walk stages one speed server")
-        self.speed = SpeedDouble(self.out / "speed-double")
-        return self.speed.stage()
+        return self.local_https("speed-double", [SPEED_NAME])
+
+    def op_local_weather_server(self, value) -> dict:
+        """Serve the synthetic forecast and air quality once, then refuse further requests."""
+        names = ["api.open-meteo.com", "air-quality-api.open-meteo.com", "geocoding-api.open-meteo.com"]
+        return self.local_https("weather-double", names, value)
+
+    def local_https(self, directory, names, replies=None) -> dict:
+        if self.https is not None:
+            raise Failed("a walk stages one HTTPS server")
+        self.https = LocalHttpsServer(self.out / directory, names, replies)
+        return self.https.stage()
 
     def handler_read(self, value, prior):
         """Read the very document the file opened. The package alias offers
@@ -7298,9 +7311,9 @@ class Walk:
                 # goes with the walk, and the machine's own files are put back.
                 self.mail.stop()
                 self.mail = None
-            if self.speed is not None:
-                self.speed.stop()
-                self.speed = None
+            if self.https is not None:
+                self.https.stop()
+                self.https = None
             if any(step.get("failed") for step in self.steps):
                 try:
                     self.diagnose()
