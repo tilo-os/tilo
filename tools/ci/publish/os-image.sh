@@ -14,6 +14,9 @@
 #                                  keeps the OS image's local model catalog (the release's) in
 #                                  place of model-catalog-dev-ARCH's and names no commit, so it
 #                                  reads no Git (OUT/revision says development-loop)
+#   os-image.sh board-base ARCH IN OUT COMPILED
+#                                  shared development layers with the dev model catalog,
+#                                  dated by the OS image. Only the final board names a commit.
 #   os-image.sh dev-disk ARCH IN OUT COMPILED
 #                                  install the development loop's image in the same VM,
 #                                  keeping just the disk and install records in OUT
@@ -95,7 +98,7 @@ export_fragment() {
 # UKI seals the digest bootc computes from the first build's committed layers.
 # The second build replaces only the UKI. Disk installation verifies the seal.
 build_board() {
-  local board=$1 base=$2 image=$3 tool_base id cfs context
+  local board=$1 base=$2 image=$3 revision=$4 tool_base id cfs context
   tool_base=$(. os/base-snapshot.env && printf '%s' "${BASE_REF:-}")
   [[ $tool_base =~ ^registry\.tilo\.so/tilo/fedora-bootc@sha256:[0-9a-f]{64}$ ]] \
     || die 'os/base-snapshot.env must pin the Fedora tooling base by digest'
@@ -120,6 +123,7 @@ build_board() {
     --build-context "board-firmware=$firmware"
     --build-arg "BASE_IMAGE=$base" --build-arg "BASE_REF=$tool_base" --build-arg "RPMS_REF=$RPMS_REF"
     --build-arg "TILO_HARDWARE_PROFILE=$board" --build-arg "TILO_TARGET_IMGREF=$image"
+    --label "org.opencontainers.image.revision=$revision"
     --label "org.opencontainers.image.version=${image##*:}")
   podman build "${common[@]}" --build-arg "TILO_CFS_DIGEST=$(printf '0%.0s' $(seq 128))" \
     -t localhost/tilo-board:unsealed "$context"
@@ -226,7 +230,7 @@ phase() {
 trap 'phase end' EXIT
 
 case ${1:-} in
-  dev|dev-disk)
+  dev|dev-disk|board-base)
     arch=${2:?usage: os-image.sh dev ARCH IN OUT}
     in=${3:?}
     out=${4:?}
@@ -238,7 +242,9 @@ case ${1:-} in
       disk_out=$out
       out=$scratch/dev-layout
     fi
-    if [[ ${TILO_DEV_LOOP:-0} == 1 ]]; then
+    if [[ $1 == board-base ]]; then
+      revision=board-base
+    elif [[ ${TILO_DEV_LOOP:-0} == 1 ]]; then
       revision=development-loop
     else
       revision=$(git rev-parse --verify HEAD) || die 'the build names its commit: git = true'
@@ -273,9 +279,11 @@ case ${1:-} in
     # its base is dated by the OS image's clock, so nothing here reads Git and a commit that
     # changes none of its inputs gives the same image.
     catalog=/target/model-catalog/dev/$arch base_created= label=
-    if [[ ${TILO_DEV_LOOP:-0} == 1 ]]; then
+    # Sealed board images never enter the dev VM update channel. Keep the
+    # dev catalog, but let build-dev-image.sh use the OS base's own time.
+    if [[ $revision == development-loop ]]; then
       catalog=
-    else
+    elif [[ $revision != board-base ]]; then
       base_created=$(date -u -d "@$(git log -1 --format=%ct)" +%Y-%m-%dT%H:%M:%SZ)
       label="--label org.opencontainers.image.revision=$revision"
     fi
@@ -360,7 +368,7 @@ case ${1:-} in
     rpms_snapshot "$arch"
     # The board image's update origin: the tag os-board-publish.sh pushes it under.
     phase build
-    build_board "$board" localhost/tilo-vm:ci "registry.tilo.so/tilo/tilo-vm:main-${revision:0:7}-$board"
+    build_board "$board" localhost/tilo-vm:ci "registry.tilo.so/tilo/tilo-vm:main-${revision:0:7}-$board" "$revision"
     if [[ $1 == board-disk ]]; then
       # This disk installs directly from local storage. Hash that manifest
       # before installation without recompressing every layer for publication.
@@ -376,7 +384,9 @@ case ${1:-} in
       python3 -I tools/ci/os/oci_layers.py compose --copy "$out" "$in/oci" "$scratch/board-fragment"
       # The disk installs from local storage. Its seal must cover precisely
       # the layers of the image that goes to the development channel.
-      published=$(skopeo inspect --config "oci:$out/oci:tilo" | jq -ce '.rootfs.diff_ids')
+      published=$(skopeo inspect --config "oci:$out/oci:tilo" | jq -ce --arg revision "$revision" '
+        select(.config.Labels["org.opencontainers.image.revision"] == $revision) | .rootfs.diff_ids
+      ') || die "$board: exported image does not name commit $revision"
       [[ $published == "$board_layers" ]] || die "$board: exported layers differ from the sealed image"
       printf '%s\n' "$revision" > "$out/revision"
     fi
@@ -392,5 +402,5 @@ case ${1:-} in
     phase disk
     install_board_disk "$board" localhost/tilo-board:ci "$out/disk"
     ;;
-  *) die 'usage: os-image.sh dev|dev-disk ARCH IN OUT COMPILED | dev-packages ARCH BELOW OUT | board|board-disk BOARD IN OUT' ;;
+  *) die 'usage: os-image.sh dev|dev-disk|board-base ARCH IN OUT COMPILED | dev-packages ARCH BELOW OUT | board|board-disk BOARD IN OUT' ;;
 esac

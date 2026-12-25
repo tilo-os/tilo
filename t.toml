@@ -8816,14 +8816,13 @@ default = false
 name = "os-board-base-aarch64"
 # The packages step installs from the pinned RPM snapshot and supplies the resulting layers.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash tools/ci/publish/os-image.sh dev aarch64 /target/os/aarch64/image /target/publish/os-board-base/aarch64 /target/os/aarch64/compiled-dev"
+run = "bash tools/ci/publish/os-image.sh board-base aarch64 /target/os/aarch64/image /target/publish/os-board-base/aarch64 /target/os/aarch64/compiled-dev"
 needs = ["policy/dev-image-contract", "os-image-aarch64", "os-board-packages-aarch64", "os-compile-dev-aarch64", "env-runtime-dev-aarch64", "model-catalog-dev-aarch64", "signing-tools"]
 env = { TILO_DEV_PACKAGES = "/target/publish/os-board-packages/aarch64" }
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=aarch64", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/publish/os-board-base/aarch64/**"]
-git = true
 timeout_secs = 3600
 default = false
 
@@ -8936,7 +8935,7 @@ default = false
 
 [[check]]
 name = "os-apple-base-aarch64"
-run = "bash tools/ci/publish/os-image.sh dev aarch64 /target/os/aarch64/apple-image /target/os/aarch64/apple-base /target/os/aarch64/compiled-dev"
+run = "bash tools/ci/publish/os-image.sh board-base aarch64 /target/os/aarch64/apple-image /target/os/aarch64/apple-base /target/os/aarch64/compiled-dev"
 needs = ["policy/dev-image-contract", "os-apple-layers-aarch64", "os-apple-image-aarch64", "os-compile-dev-aarch64", "env-runtime-dev-aarch64", "model-catalog-dev-aarch64", "signing-tools"]
 env = { TILO_DEV_PACKAGES = "/target/os/aarch64/apple-packages" }
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
@@ -8944,7 +8943,6 @@ image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/o
 requires = ["arch=aarch64", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/os/aarch64/apple-base/**"]
-git = true
 timeout_secs = 3600
 default = false
 
