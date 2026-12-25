@@ -302,14 +302,16 @@ testing is possible. The release catalogue refuses these builds before signing.
    disk with that transport and a sealed copy of its expected identity.
 3. To rehearse a candidate before tagging, run these checks together in Bash.
    They share the installer disk and the independent Chromium build for each
-   architecture. Splitting the run repeats the cold Chromium build.
+   architecture. Unchanged Chromium inputs can reuse a finished build.
 
    ```bash
    t test medium/cycle-{aarch64,x86_64} medium/internal-cycle-{aarch64,x86_64} \
      release-catalog/imager release/internal-rehearsal-{aarch64,x86_64}
    ```
 
-   The internal cycles pull in both `medium/imager` jobs. The catalogue
+   The internal cycles export just the USB-free bundle from each verified
+   disk through `medium/internal-bundle`. To exercise compression and check
+   the download too, add `medium/imager-{aarch64,x86_64}`. The catalogue
    and release rehearsals use the candidate version from the Imager manifest.
    These checks publish nothing. For a single screen, start with
    `t test --input screens=destination imager-journey-screenshots` to see
