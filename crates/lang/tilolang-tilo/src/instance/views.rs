@@ -1489,7 +1489,7 @@ fn state_page(title: &str, message: Option<&str>) -> ui::Node {
 
 /// The item a tree of `node` says it selected, when a window draws its page for it beside the
 /// list: the resource of its selected row.
-fn in_place_of(node: &crate::runtime::UiNode) -> Option<ResourceRef> {
+pub(super) fn in_place_of(node: &crate::runtime::UiNode) -> Option<ResourceRef> {
     use crate::runtime::Value;
     fn walk(node: &crate::runtime::UiNode, out: &mut Option<crate::runtime::Value>) -> bool {
         if let Some(Value::List(items)) = node.props.get("selection")

@@ -1157,6 +1157,94 @@ fn a_workspace_held_by_one_version_of_chat_is_read_and_changed_by_that_version_w
     );
 }
 
+/// A send heard over presence can name a conversation in the sidebar. Its summary
+/// is visible, but the person has not opened the conversation to read it.
+#[test]
+fn a_send_heard_in_unread_leaves_the_conversation_unread() {
+    use crate::common::{StaticPlatform, ada, instance_call_as, open_live_window};
+    use tilolang_tilo::instance::Instance;
+
+    let (mut window, _end) = open_live_window(
+        APP,
+        StaticPlatform::with_loader(|host| {
+            crate::fixtures::load_packages(host, &[CHAT]);
+            0
+        }),
+    );
+    let host = window.host().unwrap();
+    let root = host.root_of(APP).unwrap();
+    window.open_with(
+        &tilo_render_protocol::patch::ResourceRef {
+            id: root.id_string(),
+            ty: root.ty.clone(),
+        },
+        &host.package(APP).unwrap().view_id("unread").unwrap(),
+    );
+    window.sync();
+    assert_eq!(window.detail_target(), Some(&root));
+    let direct = instance_call_as(
+        &window,
+        APP,
+        "ben",
+        "message_person",
+        vec![Value::resource(&root), Value::Actor(ada())],
+    );
+    let at = target(&direct);
+    let id = tilolang_tilo::naming::resource_id(APP, &at.id_string());
+    let unread = |window: &Instance| {
+        instance_call_as(window, APP, "ada", "unread_count", vec![direct.clone()])
+    };
+    let receive = |window: &mut Instance, body: &str| {
+        let message = instance_call_as(
+            window,
+            APP,
+            "ben",
+            "send",
+            vec![direct.clone(), rich(body), Value::none()],
+        );
+        assert!(item_of(&message).is_some());
+        window.sync();
+        assert!(window.shown_resources().contains(&id));
+        window.heard(&mut crate::marks::committed(APP, "Direct", &id, "send"));
+        window.sync();
+        unread(window)
+    };
+    for (body, count) in [("On my way", 1), ("By the door", 2)] {
+        assert_eq!(receive(&mut window, body), Value::Int(count));
+        let page = window.detail_tree().unwrap();
+        let rows = page.of_kind("ui.ListRow");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(text_prop(rows[0], "secondary").as_deref(), Some(body));
+    }
+
+    // Reading the conversation and going Back clears its mark without another send.
+    let open = |window: &mut Instance| {
+        window
+            .open_requests()
+            .borrow_mut()
+            .push(tilolang_tilo::OpenEffect::Open {
+                anchor: at.id_string(),
+            });
+        window.update();
+        window.sync();
+        assert_eq!(window.detail_target(), Some(&at));
+    };
+    open(&mut window);
+    window.close_detail();
+    window.sync();
+    assert_eq!(unread(&window), Value::Int(0));
+
+    // The same interaction in an open conversation is a change watched live.
+    open(&mut window);
+    assert_eq!(receive(&mut window, "Come in"), Value::Int(0));
+    window.close_detail();
+    window.sync();
+    // Chat counts from the first unread message by creation time. Give the
+    // later message its own instant on the fixture's otherwise fixed clock.
+    host.set_clock(|| "2026-11-23T09:01:00Z".to_owned());
+    assert_eq!(receive(&mut window, "Back outside"), Value::Int(1));
+}
+
 /// A conversation's first unread message is where its "New messages" divider stands: the
 /// transcript reads `first_unseen(c)`, a fact of the channel's messages and the person's seen
 /// state, and the list places the divider over that message's row. Once the person reads to the

@@ -10,6 +10,93 @@ use crate::fixtures::Replica;
 use crate::fixtures::call;
 use crate::legibility::{AGENT, NOTES_APP, Tidied, an_agent_tidies_notes_and_tasks, helper};
 
+/// The committed presence step the window hears after Ben's action.
+pub(crate) fn committed(
+    app: &str,
+    kind: &str,
+    id: &str,
+    action: &str,
+) -> tilo_actions::SemanticInteraction {
+    tilo_actions::SemanticInteraction {
+        version: tilo_actions::INTERACTION_VERSION,
+        invocation: tilo_actions::InvocationId::new(),
+        sequence: 1,
+        actor: tilo_actions::Acting::person("ben"),
+        phase: tilo_actions::InteractionPhase::Committed,
+        action: tilo_actions::InteractionAction {
+            id: action.into(),
+            label: action.into(),
+            app: None,
+            step: None,
+            creates: None,
+            did: None,
+        },
+        resource: tilo_actions::ActionResource {
+            id: id.to_owned(),
+            kind: format!("{app}.{kind}"),
+            label: kind.into(),
+        },
+        anchor: tilo_actions::InteractionAnchor::Resource,
+        group: None,
+    }
+}
+
+#[test]
+fn a_change_to_a_task_is_seen_on_its_row_or_while_open_in_place() {
+    use crate::common::{StaticPlatform, ada, instance_call_as, open_live_window};
+    use crate::tasks::{APP, PACKAGES, create};
+
+    let (mut window, _end) = open_live_window(
+        APP,
+        StaticPlatform::with_loader(|host| {
+            crate::fixtures::load_packages(host, PACKAGES);
+            0
+        }),
+    );
+    let host = window.host().unwrap();
+    let root = Value::resource(&host.root_of(APP).unwrap());
+    let task = instance_call_as(
+        &window,
+        APP,
+        "ada",
+        "new_task",
+        create(&root, "Book a haircut"),
+    );
+    let at = crate::fixtures::target(&task);
+    let id = tilolang_tilo::naming::resource_id(APP, &at.id_string());
+    let unseen = || !host.runtime().unseen(&ada(), &at).unwrap().is_empty();
+    window.sync();
+
+    // A change that names the row itself can be watched without opening it.
+    let _ = instance_call_as(&window, APP, "ben", "set_priority_high", vec![task.clone()]);
+    window.sync();
+    assert!(window.shown_resources().contains(&id));
+    assert!(unseen());
+    let mut step = committed(APP, "Task", &id, "set_priority_high");
+    step.anchor = tilo_actions::InteractionAnchor::ListItems {
+        ids: vec![at.item.clone().unwrap()],
+    };
+    window.heard(&mut step);
+    assert!(!unseen());
+
+    // Tasks opens the item in the list itself, without a separate detail level.
+    window
+        .open_requests()
+        .borrow_mut()
+        .push(tilolang_tilo::OpenEffect::Open {
+            anchor: at.id_string(),
+        });
+    window.update();
+    window.sync();
+    assert!(window.detail_target().is_none());
+    assert!(window.shown_targets().contains(&at));
+    let _ = instance_call_as(&window, APP, "ben", "set_priority_low", vec![task]);
+    window.sync();
+    assert!(unseen());
+    window.heard(&mut committed(APP, "Task", &id, "set_priority_low"));
+    assert!(!unseen());
+}
+
 /// Every row of the view's list, as the list builds them.
 fn rows(view: &mut ViewInstance) -> Vec<UiNode> {
     view.poll_patches().unwrap();

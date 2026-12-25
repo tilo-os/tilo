@@ -87,10 +87,26 @@ impl Instance {
 }
 
 impl Instance {
+    /// The page the person is reading. A list can open an item in place. Read
+    /// that from the current view: `Shown::in_place` also remembers an `on show`
+    /// that opened a separate detail, even after the person went Back.
+    fn reading(&self, target: &ResourceRef) -> bool {
+        if let Some(page) = self.detail_target().or_else(|| self.page_document()) {
+            return page.same(target);
+        }
+        let Some(root) = &self.root else {
+            return false;
+        };
+        let view = root.view.borrow();
+        let item = super::history::opened_row(view.tree())
+            .or_else(|| super::views::in_place_of(view.tree()));
+        item.as_ref().unwrap_or(&root.target).same(target)
+    }
+
     /// Take a step of someone's action on a resource of the app before the window shows it. A
     /// write of text names its field by the id its type declares, and says it renamed the resource
-    /// where history does ([`crate::runtime::did::renamed`]). A change that landed where the
-    /// window shows its resource was seen landing ([`crate::runtime::Runtime::seen_live`]).
+    /// where history does ([`crate::runtime::did::renamed`]). A change the person watched
+    /// land is seen ([`crate::runtime::Runtime::seen_live`]).
     pub fn heard(&self, interaction: &mut tilo_actions::SemanticInteraction) {
         let Some(app) = self.host() else {
             return;
@@ -126,8 +142,20 @@ impl Instance {
         else {
             return;
         };
-        if matches!(interaction.phase, tilo_actions::InteractionPhase::Committed)
-            && self.shown_resources().contains(&published)
+        if !matches!(interaction.phase, tilo_actions::InteractionPhase::Committed) {
+            return;
+        }
+        // A row can show a change anchored to its item or title. A step on a
+        // whole resource needs that resource open: a sidebar reference alone
+        // tells us nothing about whether the person read its contents.
+        if matches!(
+            interaction.anchor,
+            tilo_actions::InteractionAnchor::Resource
+        ) && !self.reading(&target)
+        {
+            return;
+        }
+        if self.shown_resources().contains(&published)
             && let Err(error) =
                 app.runtime()
                     .seen_live(app.viewer(), &target, &interaction.actor.by)

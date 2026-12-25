@@ -105,7 +105,7 @@ impl Instance {
 
 /// The item a list of `node` stands open into where its row stands (`std.list`'s open row): what the
 /// window shows of it is that item, so its history is the one the window's History shows.
-fn opened_row(node: &UiNode) -> Option<ResourceRef> {
+pub(super) fn opened_row(node: &UiNode) -> Option<ResourceRef> {
     if node.kind == "ui.VirtualList" {
         let open = match node.props.get("open") {
             Some(Value::Opt(Some(open))) => Some(&**open),
