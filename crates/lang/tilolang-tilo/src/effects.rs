@@ -597,17 +597,18 @@ impl Host {
         ask: &ReadAsk,
         reads: &dyn Fn(&ResourceRef) -> bool,
     ) -> Result<Json, String> {
-        self.read_with_sources(ask, reads, &|_| None)
+        self.read_with_sources(None, ask, reads, &|_| None)
     }
 
     fn read_with_sources(
         &self,
+        app: Option<&str>,
         ask: &ReadAsk,
         reads: &dyn Fn(&ResourceRef) -> bool,
         source: &SourceReader<'_>,
     ) -> Result<Json, String> {
         let before = self.store().content_failures();
-        let reply = self.project_resource(ask, reads, source)?;
+        let reply = self.project_resource(app, ask, reads, source)?;
         if self.store().content_failures() != before {
             return Err("The saved record content is unavailable.".to_owned());
         }
@@ -616,6 +617,7 @@ impl Host {
 
     fn project_resource(
         &self,
+        app: Option<&str>,
         ask: &ReadAsk,
         reads: &dyn Fn(&ResourceRef) -> bool,
         source: &SourceReader<'_>,
@@ -631,7 +633,7 @@ impl Host {
                         .to_owned(),
                 );
             }
-            return Ok(self.documents(reads));
+            return Ok(self.documents(app, reads));
         };
         let (app, at) = self.readable(item, reads)?;
         let package = self.loaded(app).ok_or_else(|| unknown(item))?;
@@ -881,11 +883,12 @@ impl Host {
         }))
     }
 
-    /// Every document of the workspace the reader may read, with its id, kind and title.
-    fn documents(&self, reads: &dyn Fn(&ResourceRef) -> bool) -> Json {
+    /// The readable documents of the package named by the call, or of the whole
+    /// workspace for an unscoped read. The first loaded package can be an import.
+    fn documents(&self, app: Option<&str>, reads: &dyn Fn(&ResourceRef) -> bool) -> Json {
         use crate::meta::MetaExt as _;
-        let records = self
-            .records()
+        let records = app
+            .map_or_else(|| self.records(), |app| self.records_of_app(app))
             .into_iter()
             .filter_map(|(package, type_name, doc)| {
                 let ty = package.meta.type_named(&type_name)?.id.clone();
@@ -901,9 +904,10 @@ impl Host {
             })
             .collect::<Vec<_>>();
         let kind = self
-            .packages()
-            .first()
-            .map(|package| package.meta.resource_type())
+            .find_in_packages(|package| {
+                app.is_none_or(|app| package.meta.app == app)
+                    .then(|| package.meta.resource_type())
+            })
             .unwrap_or_default();
         json!({ "kind": kind, "records": records })
     }
@@ -1125,16 +1129,18 @@ impl Host {
         args: &Json,
         reader: &tilolang_runtime::Actor,
     ) -> Result<Json, String> {
-        self.answer_read_with_sources(args, reader, |_| None)
+        self.answer_read_with_sources(None, args, reader, |_| None)
     }
 
-    /// Resolve provenance through the source record on the same workspace and policy.
+    /// A package read lists only that app's documents. A named item reads the
+    /// resource itself. Resolve provenance on the same workspace and policy.
     /// No source app is installed or started by this read.
     ///
     /// # Errors
     /// As for [`Self::answer_read`].
     pub fn answer_read_with_sources(
         &self,
+        app: Option<&str>,
         args: &Json,
         reader: &tilolang_runtime::Actor,
         open: impl Fn(&str) -> Option<Host>,
@@ -1142,7 +1148,7 @@ impl Host {
         let ask = ReadAsk::of_arguments(args)?;
         // Who reads what is the policy's now, whichever host answers the read.
         self.follow_members();
-        let content = self.read_with_sources(&ask, &self.reads_for(reader), &|probe| {
+        let content = self.read_with_sources(app, &ask, &self.reads_for(reader), &|probe| {
             let kind = self.store().record_kind(&probe.id_string())?;
             let (app, _) = kind.strip_prefix("tl.")?.rsplit_once('.')?;
             if self.loaded(app).is_some() {

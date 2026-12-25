@@ -859,9 +859,10 @@ impl Opened {
                     .map_err(|error| ApiError::InvalidArguments(error.to_string()))?
             };
             let sources = RefCell::new(std::collections::HashMap::<String, Host>::new());
+            let reader = Caller::from(invoker).reader();
             return self
                 .host
-                .answer_read_with_sources(&args, &Caller::from(invoker).reader(), |app| {
+                .answer_read_with_sources(Some(self.app()), &args, &reader, |app| {
                     if let Some(host) = sources.borrow().get(app) {
                         return Some(host.clone());
                     }

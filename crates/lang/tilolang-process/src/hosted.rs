@@ -4796,7 +4796,12 @@ impl Hosted {
         // The directory answers what a caller asks of the whole workspace, not of the rows a
         // window shows: it is built from every resource when it is asked, and surveyed with
         // them. The surface the broker holds is the window's, which is not the same set.
-        let resources = surface.resources(None);
+        let mut resources = surface.resources(None);
+        // Keep the app's documents and package together ahead of imports. A bounded
+        // directory read must reach the package even before the first document exists.
+        resources.sort_by_key(|resource| {
+            tilolang_tilo::publish::app_of(resource.id.as_str()) != Some(surface.app.as_str())
+        });
         let descriptors = tilo_actions::api::survey(&resources);
         self.directory.publish(&resources, &descriptors);
     }
@@ -6452,7 +6457,8 @@ impl Hosted {
             .instance
             .host()
             .ok_or_else(|| "the app has not started yet".to_owned())?;
-        let value = host.answer_read(&args, reader)?;
+        let value =
+            host.answer_read_with_sources(Some(&self.bundle.meta.app), &args, reader, |_| None)?;
         Ok(tilo_actions::ActionOutput {
             value: Some(value),
             resources: Vec::new(),
