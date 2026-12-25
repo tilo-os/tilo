@@ -471,9 +471,6 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         let cached = reused.is_some();
         let mut resolved = match reused {
             Some(resolved) => resolved,
-            None if names_files(&app_of(&parsed)) && parsed.action.is_none() => {
-                Arc::new(self.files_resolved(&parsed, types, end).await?)
-            }
             None => match self.resolve_listed(&parsed, types, end).await? {
                 Ok(resolved) => Arc::new(resolved),
                 Err(note) => {
@@ -1254,6 +1251,12 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         forms: Option<&dyn TypeNames>,
         reaching: usize,
     ) -> Result<Result<Resolved, String>, Unresolved> {
+        if names_files(&app_of(parsed))
+            && (parsed.action.is_none()
+                || (!super::is_device_resource(parsed) && !below_app(parsed).is_empty()))
+        {
+            return self.files_resolved(parsed, forms, reaching).await.map(Ok);
+        }
         match self.resolve_with(parsed, forms, reaching).await {
             Ok(resolved) => Ok(Ok(resolved)),
             Err(note) if note.is_note() => Ok(Err(note.to_string())),
@@ -1377,16 +1380,63 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         forms: Option<&dyn TypeNames>,
         reaching: usize,
     ) -> Result<Resolved, Unresolved> {
-        self.resolve_in(
-            parsed,
-            super::FILES_APP.to_owned(),
-            crate::remote::workspace_provider(self.workspace()),
-            true,
-            forms,
-            &mut super::Levels::new(),
-            reaching,
-        )
-        .await
+        let provider = crate::remote::workspace_provider(self.workspace());
+        let app_id = super::FILES_APP.to_owned();
+        let mut levels = super::Levels::new();
+        let entries = below_app(parsed);
+        if entries.is_empty() || super::is_device_resource(parsed) {
+            return self
+                .resolve_in(parsed, app_id, provider, true, forms, &mut levels, reaching)
+                .await;
+        }
+        // The workspace provider also lists installed apps. Its Files container publishes
+        // every entry by its full path, including the paths a listing escapes as one segment.
+        // Look there directly so a missing or hidden file never resolves to an app.
+        let root = format!("{}{app_id}", crate::remote::APPLICATION_RESOURCE_PREFIX);
+        let name = entries
+            .iter()
+            .map(super::Segment::written)
+            .collect::<Vec<_>>()
+            .join("/");
+        let find = |level: &Level| {
+            level
+                .whole_children()
+                .iter()
+                .find(|node| {
+                    matches!(node.resource_type.as_str(), FOUND_FILE | FOLDER_KIND)
+                        && node.label == name
+                })
+                .cloned()
+        };
+        let (entry, level) = match self.named(&provider, &root, &name).await? {
+            Some(level) => (find(&level), level),
+            None => {
+                self.level_holding(&provider, &root, &mut levels, |level| Ok(find(level)))
+                    .await?
+            }
+        };
+        let node = entry.ok_or_else(|| {
+            Unresolved::Said(format!("not_found: no {name} in {}", app_of(parsed)))
+        })?;
+        let here = self.level_near(&provider, &node.id, &mut levels).await?;
+        let mut path = app_of(parsed).to_lowercase();
+        for segment in entries {
+            path.push('/');
+            path.push_str(&super::path_name(&segment.written()));
+        }
+        Ok(Resolved {
+            app_id,
+            provider,
+            path,
+            node: Some(node.clone()),
+            actions: node.actions.clone(),
+            children: here.children,
+            chain: vec![node],
+            levels,
+            revision: level.revision,
+            offered_by: std::collections::HashMap::new(),
+            unread: Vec::new(),
+        })
     }
 
     /// The app's other documents, where it keeps one per file (a PDF each): a row each, by the

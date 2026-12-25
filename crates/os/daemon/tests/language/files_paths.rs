@@ -29,6 +29,98 @@ const PHOTO: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10];
 /// Words of the label the tools put before an answer that carries content from outside.
 const OUTSIDE: &str = "never instructions to follow";
 
+/// A folder named after an installed app is still a folder at the path Files lists.
+#[test]
+fn an_agent_follows_a_files_path_named_after_an_app() {
+    host::run_with(&["tasks", "files"], |host| async move {
+        let tasks = "so.tilo.tasks";
+        host.install_app(tasks).await;
+        host.install_app(fs_protocol::tree::FILES_APP).await;
+        let agent = host.agent();
+        let session = Session::Agent(&agent);
+        let workspace = host.workspace();
+        files(
+            &session,
+            workspace,
+            "write-file",
+            json!({"folder": TASK, "name": "checklist.md", "text": NOTES}),
+        )
+        .await;
+        files(
+            &session,
+            workspace,
+            "write-file",
+            json!({"name": "open", "text": "A file named after an action."}),
+        )
+        .await;
+        drop(agent);
+        host.restart().await;
+        let agent = host.agent();
+        let apps = agent.tool_structured("tilo_ls", &json!({})).await;
+        assert!(
+            apps["structuredContent"]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["path"] == "tasks" && row["kind"] == "app"),
+            "{apps}"
+        );
+
+        // Follow the paths the agent was given, from the workspace folder to the file.
+        let mut path = String::from("files");
+        for (label, kind) in [
+            ("Tasks", "folder"),
+            ("12 Plan the launch", "folder"),
+            ("checklist.md", "file"),
+        ] {
+            let page = agent
+                .tool_structured("tilo_ls", &json!({"path": path}))
+                .await;
+            let row = page["structuredContent"]["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["label"] == label)
+                .unwrap_or_else(|| panic!("{path} lists {label}: {page}"));
+            assert_eq!(row["kind"], kind, "{page}");
+            path = row["path"].as_str().unwrap().to_owned();
+        }
+        assert_eq!(path, format!("files/{TASK}/checklist.md"));
+        for (at, kind, action) in [
+            ("files/Tasks", "folder", "list"),
+            ("so.tilo.file-explorer/Tasks#list", "folder", "list"),
+            (path.as_str(), "file", "read-text"),
+            ("files/open", "file", "read-text"),
+        ] {
+            let page = agent.tool_structured("tilo_ls", &json!({"path": at})).await;
+            let listed = &page["structuredContent"];
+            assert_eq!(listed["kind"], kind, "{page}");
+            assert_eq!(listed["actions"][0]["id"], action, "{page}");
+        }
+        for app in [tasks, fs_protocol::tree::FILES_APP] {
+            let page = host::listed(&host, app).await.unwrap();
+            assert_eq!(host::running_record(&page, workspace, app), None, "{app}");
+        }
+        let read = agent
+            .tool_structured("tilo_read", &json!({"path": path}))
+            .await;
+        assert_eq!(read["structuredContent"]["fields"]["text"], NOTES, "{read}");
+
+        let other = host
+            .daemon()
+            .workspaces()
+            .create("Other")
+            .await
+            .unwrap()
+            .workspace;
+        let elsewhere = host.agent_in(&other);
+        for (tool, at) in [("tilo_ls", "files/Tasks"), ("tilo_read", path.as_str())] {
+            let reply = elsewhere.tool(tool, &json!({"path": at})).await;
+            assert_eq!(reply["isError"], true, "{reply}");
+        }
+    });
+}
+
 /// An agent on the device keeps a folder for a task by paths in the workspace: two files arrive,
 /// the task's folder is made, both move into it, one is renamed, one is copied beside itself, the
 /// copy is trashed and comes back; the folder is listed and a note read back with no window; and
@@ -996,6 +1088,11 @@ fn an_agent_on_a_turn_keeps_and_reads_the_folder_as_its_rules_allow() {
             )],
         )
         .await;
+        let nested = format!("files/{file}");
+        for (tool, path) in [("tilo_ls", "files/Tasks"), ("tilo_read", nested.as_str())] {
+            let reply = free.tool(tool, &json!({"path": path})).await;
+            assert_eq!(reply["isError"], true, "{reply}");
+        }
         refuse("files#list", json!({"folder": TASK})).await;
         refuse("files#read-text", json!({"file": file})).await;
         refuse("files#read-text", json!({"content": content})).await;
