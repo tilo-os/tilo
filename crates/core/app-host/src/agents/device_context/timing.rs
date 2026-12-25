@@ -140,6 +140,33 @@ fn unconditional_tail(after: &str) -> bool {
         || (tail.starts_with("whether ") && tail.contains(" or "))
 }
 
+/// Keep time qualifiers out of a literal value. The review's clock check
+/// deliberately treats a hyphen and a digit as a possible date. In a field
+/// such as a room name that can be an identifier, so require a real date.
+pub(super) fn time_qualified(text: &str) -> bool {
+    let mut previous = String::new();
+    for token in text.split_whitespace() {
+        let word = token.trim_matches(|c: char| !c.is_alphanumeric());
+        if word.contains('-') && word.chars().any(char::is_numeric) {
+            if word.parse::<jiff::civil::Date>().is_ok() || word.parse::<Timestamp>().is_ok() {
+                return true;
+            }
+        } else if has_other_time(word)
+            || (matches!(previous.as_str(), "in" | "during" | "for" | "im" | "für")
+                && word.len() == 4
+                && word.bytes().all(|c| c.is_ascii_digit()))
+            || matches!(
+                word.to_lowercase().as_str(),
+                "januar" | "februar" | "märz" | "mai" | "juni" | "juli" | "oktober" | "dezember"
+            )
+        {
+            return true;
+        }
+        previous = word.to_lowercase();
+    }
+    false
+}
+
 fn has_other_time(text: &str) -> bool {
     let mut hour = false;
     text.split_whitespace().any(|word| {

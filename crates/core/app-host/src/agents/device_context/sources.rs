@@ -184,24 +184,30 @@ fn statements(mut text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Keep qualifiers either side of the value. A model's optional value
-/// cannot change the identity of an unambiguous literal assignment.
+/// A dated qualification belongs in the property key. A complete field
+/// value can have spaces, but a review cannot silently absorb a period of
+/// validity into that value. Keep the existing single-token identifiers
+/// (which can themselves look like dates) intact.
+fn field_value(value: &str) -> bool {
+    !value.is_empty()
+        && (!value.contains(char::is_whitespace) || !super::timing::time_qualified(value))
+}
+
+/// Keep qualifiers either side of the value. With no hint, a literal
+/// assignment still supplies the whole value up to the sentence boundary.
 fn property<'a>(text: &'a str, hint: &str) -> Option<(&'a str, &'a str)> {
     let statement = text.trim_end_matches('.');
     if let Some(value) = [": ", " = ", " is "]
         .iter()
         .find_map(|sep| statement.split_once(sep).map(|(_, v)| v.trim()))
-        .filter(|v| !v.is_empty() && !v.contains(char::is_whitespace))
+        .filter(|v| !v.contains(char::is_whitespace) || hint.is_empty())
     {
         let left = statement.strip_suffix(value)?;
-        return left
-            .chars()
-            .any(char::is_alphanumeric)
+        return (field_value(value) && left.chars().any(char::is_alphanumeric))
             .then_some((left, ""));
     }
-    let value = hint;
-    let (left, right) = statement.split_once(value)?;
-    if value.is_empty() || right.contains(value) || !left.chars().any(char::is_alphanumeric) {
+    let (left, right) = statement.split_once(hint)?;
+    if hint.is_empty() || right.contains(hint) || !left.chars().any(char::is_alphanumeric) {
         return None;
     }
     Some((left, right))
@@ -270,7 +276,7 @@ pub(super) fn observations(
                     .trim_end_matches('.')
                     .strip_prefix(left)
                     .and_then(|rest| rest.strip_suffix(right))
-                    .is_some_and(|other| !other.is_empty() && !other.contains(char::is_whitespace))
+                    .is_some_and(field_value)
                 && truth_audit::completion_passage(&body, line)
         });
         let property = serde_json::json!([device, kind, name, left.trim(), right.trim()]);
@@ -681,6 +687,79 @@ mod tests {
         }
         let repeated = check("Version: 1.2.3. Version: 1.2.3.", line);
         assert_eq!(repeated[0].text.as_deref(), Some(line));
+    }
+
+    #[test]
+    fn multiword_values_disagree_only_within_the_same_qualified_property() {
+        let read = |body: &str, quote: &str, hint: &str| {
+            let sections = DeviceContextSections {
+                notes: Some(vec![NoteItem {
+                    title: "Work spaces".into(),
+                    modified_iso: "2025-01-03T08:00:00Z".into(),
+                    excerpt: body.into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            };
+            observations(
+                "desk",
+                &sections,
+                &DistilledFact {
+                    text: quote.into(),
+                    source: "[src:note-001]".into(),
+                    value: hint.into(),
+                },
+            )
+            .unwrap_or_default()
+        };
+        let january = "Room: Upper Hall in January.";
+        let february = "Room: Lower Hall in February.";
+        let both = format!("{january} {february}");
+        let first = read(&both, january, "Upper Hall");
+        let later = read(&both, february, "Lower Hall");
+        assert_eq!(first[0].text.as_deref(), Some(january));
+        assert_eq!(later[0].text.as_deref(), Some(february));
+        assert_ne!(first[0].observation.key, later[0].observation.key);
+        let same_period = format!("Room: Lower Hall in January. {january}");
+        let conflict = read(&same_period, january, "Upper Hall");
+        assert_eq!(conflict[0].observation, first[0].observation);
+        assert!(conflict[0].text.is_none());
+
+        let current = "Room: Upper Hall.";
+        let body = format!("{february} {current} Room: Not assigned. Room: Lower Hall?");
+        assert_eq!(
+            read(&body, current, "Upper Hall")[0].text.as_deref(),
+            Some(current)
+        );
+        for period in ["in 2025", "on 2025-01-03", "im Januar"] {
+            let dated = format!("{current} Room: Lower Hall {period}.");
+            assert_eq!(
+                read(&dated, current, "Upper Hall")[0].text.as_deref(),
+                Some(current)
+            );
+        }
+        for other in ["Floor A-12", "Room 1024", "West"] {
+            let body = format!("{current} Room: {other}.");
+            assert!(read(&body, current, "Upper Hall")[0].text.is_none());
+        }
+        assert!(read(january, current, "Upper Hall").is_empty());
+        assert!(read("Example: “Room: Upper Hall.”", current, "Upper Hall").is_empty());
+        assert!(read("Room: Lower Hall.", current, "Upper Hall").is_empty());
+
+        // Repetition and an unrelated field can occur in the same quote.
+        let grouped = "Room: Upper Hall. Desk = Second Row.";
+        let accepted = read(&format!("{grouped} {current}"), grouped, "");
+        assert_eq!(accepted.len(), 2);
+        assert_eq!(accepted[0].text.as_deref(), Some(current));
+        assert_eq!(accepted[1].text.as_deref(), Some("Desk = Second Row."));
+        assert_eq!(
+            accepted[0].observation,
+            read(current, current, "Upper Hall")[0].observation
+        );
+        let mixed = "Room: Upper Hall. Room: Annex. Desk = Second Row.";
+        let disputed = read(mixed, mixed, "");
+        assert!(disputed[0].text.is_none() && disputed[1].text.is_none());
+        assert_eq!(disputed[2].text, accepted[1].text);
     }
 
     fn saved(sections: &DeviceContextSections, refs: &[String]) -> AcceptedPassages {
