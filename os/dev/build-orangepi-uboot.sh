@@ -141,11 +141,12 @@ rm -rf "$work"
 mkdir -p "$work"
 tar -xzf "$src/u-boot-v2026.07.tar.gz" -C "$work"
 tar -xzf "$src/arm-trusted-firmware-v2.14.0.tar.gz" -C "$work"
-# Small assembler guests expose 16 CPUs even below 1 GiB. Budget 128 MiB
-# per compiler so the parallel host tools and pylibfdt can finish together.
+# Small assembler guests expose 16 CPUs even below 1 GiB. Budget 192 MiB
+# per job. With 926 MiB usable, seven jobs exhausted memory building
+# pylibfdt alongside the host tools. Four fit the smaller guest budget.
 # shellcheck source=_common.sh
 source "$(dirname "$0")/_common.sh"
-jobs="$(cargo_build_jobs 0.125)"
+jobs="$(cargo_build_jobs 0.1875)"
 printf 'Building Rockchip firmware with %s parallel jobs\n' "$jobs"
 make -C "$work/arm-trusted-firmware-2.14.0" CROSS_COMPILE="$tfa_cross" PLAT="$plat" -j"$jobs" bl31
 export BL31="$work/arm-trusted-firmware-2.14.0/build/$plat/release/bl31/bl31.elf"
