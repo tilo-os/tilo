@@ -548,6 +548,7 @@ public enum EngineScript {
           const accounts = provider === 'tilo.accounts';
           const review = provider === 'so.tilo.assistant' && resource === 'assistant.context';
           const learning = review && (action === 'analysis-offer' || action === 'analyze-once');
+          const originCheck = learning && action === 'analysis-offer' && argument?.checkNoteOrigin === 'appleNotes';
           // Pin support at admission. A change during this page cannot turn
           // a private status check into a generic, uncorrelated read.
           const briefing = review && owner && action === 'status' && fullReview;
@@ -560,7 +561,7 @@ public enum EngineScript {
           if (learning) {
             if (!owner || !fullReview || device.analysisFullVersion !== 3 || argument?.version !== 3) return unknown(provider, action);
             const count = Object.keys(argument).length;
-            if (action === 'analysis-offer' ? count !== 1 || hidden != null :
+            if (action === 'analysis-offer' ? count !== (originCheck ? 2 : 1) || hidden != null :
                 count !== 3 || !['learnFromSavedContextOnce', 'retryFailedSavedContextOnce'].includes(argument.approval) ||
                 !Number.isSafeInteger(argument.expiresAtMs) || argument.expiresAtMs <= Date.now() ||
                 hidden?.field !== 'offerId' || !secret.trim()) return unknown(provider, action);
@@ -601,8 +602,9 @@ public enum EngineScript {
                   !value ||
                   // Older v3 peers can pass a learning decision through as status.
                   // Reject its top-level keys before the extensible status decoder drops them.
-                  (briefing && ['state', 'reason', 'facts', 'offerId', 'approval', 'notesScope', 'maxCalls']
+                  (briefing && ['state', 'reason', 'facts', 'offerId', 'approval', 'notesScope', 'maxCalls', 'noteOrigin', 'checkNoteOrigin']
                     .some(key => Object.hasOwn(value, key))) ||
+                  (learning && (value.state === 'noteOriginSupported') !== originCheck) ||
                   (learning && value.state === 'fullOffered' && (action !== 'analysis-offer' || value.version !== 3 ||
                     value.maxCalls !== 7 || !Number.isSafeInteger(value.recordedAtMs) ||
                     !Number.isSafeInteger(value.expiresAtMs) || !Number.isSafeInteger(value.parts) ||

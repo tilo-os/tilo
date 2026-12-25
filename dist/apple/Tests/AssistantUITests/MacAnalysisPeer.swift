@@ -33,7 +33,8 @@ enum MacAnalysisPeer {
     const session = {
       id:1, joinWorkspace(){}, subscribe(){}, dispose(){}, releaseAction(){return unknown()},
       analysisFullVersion:records.full,
-      analysisAdmitted:(w,p,h) => w === workspace && p === person && h === '01',
+      ...(!records.oldWasm && {analysisNoteOrigin:true}),
+      analysisAdmitted:(w,p,h) => !records.retired && w === workspace && p === person && h === '01',
       snapshot:() => JSON.stringify({phase:'ready',deviceId:'dd',health:{version:1,
         admission:{phase:'ready'},transport:{phase:'connected',authenticated:true}}}),
       async actionMessage(w, p, message, destination) {
@@ -62,6 +63,17 @@ enum MacAnalysisPeer {
         const creation = target.provider === 'tilo.workspace' && action === 'create' &&
           resource === 'workspace.permissions:' + workspace + '/agents';
         const reply = await device.invoke(creation ? {address:{resource:'chat.agent',action:'create-agent'}} : target, args);
+        if (action === 'analysis-offer' && args?.checkNoteOrigin) {
+          if (records.retireDuringProbe) records.retired = true;
+          if (records.probeTimeout) {
+            const now = Date.now();
+            Date.now = () => now + 85000;
+          }
+          if (records.foreignProbe || records.observeProbe) {
+            pending.set(invocation,{action,output:reply.output,wrong:records.foreignProbe});
+            return JSON.stringify({Receipt:{invocation,status:'Accepted'}});
+          }
+        }
         if (resource === 'assistant.context' && (action === 'analyze-once' || action === 'status')) {
           if (action === 'analyze-once' && records.late) {
             const now = Date.now();

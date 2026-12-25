@@ -309,6 +309,8 @@ final class MacOnboardingTests: XCTestCase {
     }
 
     func testFreshApprovalLearnsOnceFinishesAndOpensMainAfterRestart() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set("notebook", forKey: "TiloMacContextDeviceId")
         let visit = try open("{held:true,stopped:true,full:3}")
         let records: String
         do {
@@ -330,6 +332,16 @@ final class MacOnboardingTests: XCTestCase {
                 """)
             XCTAssertTrue(observations.contains("observe:analyze-once,observe:status"))
             XCTAssertTrue(observations.contains("observe:status,finish-intro,observe:status"))
+            // A later explicit scan is independent of the spent learning decision.
+            let scope = try XCTUnwrap(MacContextScope(personID: String(repeating: "7d", count: 32), workspaceID: "press",
+                deviceID: "notebook", site: "https://tilo.test", route: visit.engine.state))
+            XCTAssertNil(scope.attempt(in: defaults))
+            XCTAssertTrue(visit.engine.fullAnalysis.submitted)
+            let support = try await scope.noteOriginSupport(explicit: true, sources: [.notes], using: visit.engine,
+                                                            in: defaults, verifyPrimary: { true })
+            XCTAssertNotNil(support)
+            XCTAssertTrue(visit.engine.fullAnalysis.submitted)
+            try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once", "distill", "finish-intro"])
             records = try await visit.run("return JSON.stringify(records)")
         }
         try await checkRestart(records)
@@ -565,36 +577,45 @@ final class MacOnboardingTests: XCTestCase {
 
     func testExplicitNoteTransferRequiresCurrentSignedHostSupport() async throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        for scenario in ["full:2", "full:3,oldHost:true", "full:3,expired:true", "full:3,refused:true",
-                         "full:3,moveAfterProbe:true", "full:3,mixAfterProbe:true", "full:3"] {
+        let beforeCollection = ["oldPeer", "oldWasm", "oldHost", "legacyHold", "limitMissing", "offerInstead",
+                                "retireDuringProbe", "foreignProbe", "probeTimeout", "newPrimary"]
+        let beforeSend = ["moveAfterProbe", "retireAfterProbe", "mixAfterProbe", "partialAfterProbe", "invalidInventory", "staleSummary"]
+        for scenario in beforeCollection + beforeSend + ["refused", "firstScan", "observeProbe", "retireBetweenBatches"] {
             snapshot.forget()
             defaults.removePersistentDomain(forName: suite)
-            let visit = try open("{held:false,\(scenario)}")
+            let visit = try open("{held:false,full:\(scenario == "oldPeer" ? 2 : 3),\(scenario):true}")
             defer { visit.close() }
             try await visit.chooseModel()
-            await visit.drive.until("current owner") { visit.model.macContext.isBriefingReady }
+            await visit.drive.until("current owner") { visit.model.macContext.allowsLocalContext }
             let scope = try XCTUnwrap(MacContextScope(personID: String(repeating: "7d", count: 32), workspaceID: "press",
                 deviceID: "notebook", site: "https://tilo.test", route: visit.engine.state))
-            func probe(_ explicit: Bool, _ sources: Set<MacContextSource>) async -> TiloEngine.NoteOriginSupport? {
-                await scope.noteOriginSupport(explicit: explicit, sources: sources, using: visit.engine, in: defaults)
+            func probe(_ explicit: Bool, _ sources: Set<MacContextSource>) async throws -> TiloEngine.NoteOriginSupport? {
+                try await scope.noteOriginSupport(explicit: explicit, sources: sources, using: visit.engine,
+                                                  in: defaults, verifyPrimary: { scenario != "newPrimary" })
             }
-            let background = await probe(false, [.notes]), disabled = await probe(true, [.reminders])
+            let background = try await probe(false, [.notes]), disabled = try await probe(true, [.reminders])
             XCTAssertNil(background)
             XCTAssertNil(disabled)
             scope.rememberAttempt(["notebook": "earlier"], in: defaults)
-            let uncertain = await probe(true, [.notes])
-            XCTAssertNil(uncertain)
+            do { _ = try await probe(true, [.notes]); XCTFail("Uncertain attempt allowed collection") }
+            catch TiloEngine.Problem.noAnswer {}
             scope.clearAttempt(in: defaults)
             let before = try await visit.run("return wire.filter(a => a === 'analysis-offer').join(',')")
             XCTAssertEqual(before, "")
-            let support = await probe(true, [.notes])
-            if scenario == "full:2" || scenario == "full:3,oldHost:true" || scenario == "full:3,expired:true" {
-                XCTAssertNil(support)
+            let support: TiloEngine.NoteOriginSupport
+            do {
+                let result = try await probe(true, [.notes])
+                support = try XCTUnwrap(result, scenario)
+                XCTAssertFalse(beforeCollection.contains(scenario), scenario)
+            } catch TiloEngine.Problem.noAnswer {
+                XCTAssertTrue(beforeCollection.contains(scenario), scenario)
+                let probes = try await visit.run("return wire.filter(a => a === 'analysis-offer').join(',')")
+                XCTAssertEqual(probes, ["oldPeer", "oldWasm"].contains(scenario) ? "" : "analysis-offer", scenario)
                 try await visit.assertWrites(["create-agent", "set-assignments"])
                 continue
             }
-            XCTAssertNotNil(support)
             XCTAssertNil(visit.engine.fullAnalysis.offer)
+            XCTAssertFalse(visit.engine.fullAnalysis.submitted)
             var note = DeviceNotePayload(title: "Workshop", folder: "Studio", modifiedIso: "2026-01-05T12:00:00Z",
                 excerpt: "Proof sheets are stored in the violet drawer.")
             note.origin = .appleNotes
@@ -602,26 +623,35 @@ final class MacOnboardingTests: XCTestCase {
             sections.notes = [note]
             sections.reminders = [DeviceReminderPayload(title: "Trim sheets", list: "Studio")]
             let enabled = ["notes", "reminders"]
-            let payload = SyncDeviceContextPayload(deviceId: "notebook", deviceName: "Notebook", platform: "macos",
+            var payload = SyncDeviceContextPayload(deviceId: "notebook", deviceName: "Notebook", platform: "macos",
                 osVersion: "", contentHash: MacContextScraper.computeContentHash(sections: sections, enabledSources: enabled),
                 enabledSources: enabled, clearDisabled: true, sections: sections)
+            if scenario == "retireBetweenBatches" {
+                payload.sections.reminders?[0].notesExcerpt = String(repeating: "a", count: 300_000)
+                payload.sections.notes?[0].excerpt = String(repeating: "b", count: 300_000)
+                payload.contentHash = MacContextScraper.computeContentHash(sections: payload.sections, enabledSources: enabled)
+            }
             do { _ = try await visit.engine.syncDeviceContext(payload); XCTFail("Unbound provenance") } catch {}
             try await visit.assertWrites(["create-agent", "set-assignments"])
-            try await visit.run("records.move = records.moveAfterProbe; records.mixedStatus = records.mixAfterProbe")
+            try await visit.run("""
+                records.move = records.moveAfterProbe; records.mixedStatus = records.mixAfterProbe
+                records.retired = records.retireAfterProbe; records.afterProbe = true
+                """)
             do {
                 _ = try await visit.engine.syncDeviceContext(payload, noteOriginSupport: support)
-                XCTAssertEqual(scenario, "full:3")
-            } catch { XCTAssertNotEqual(scenario, "full:3") }
-            if scenario == "full:3,moveAfterProbe:true" || scenario == "full:3,mixAfterProbe:true" {
-                try await visit.assertWrites(["create-agent", "set-assignments"])
-                continue
-            }
-            let wire = try await visit.run("return records.received")
-            XCTAssertEqual(wire, "appleNotes:3d3f7cb65f8dd77f9d8ed1866cbaddfe3fb69a2ac82c72393fb9b64ed0569e87")
+                XCTAssertTrue(["firstScan", "observeProbe"].contains(scenario), scenario)
+            } catch { XCTAssertTrue(beforeSend.contains(scenario) || ["refused", "retireBetweenBatches"].contains(scenario), scenario) }
             do {
                 _ = try await visit.engine.syncDeviceContext(payload, noteOriginSupport: support)
                 XCTFail("Reused obsolete support")
             } catch {}
+            if beforeSend.contains(scenario) {
+                try await visit.assertWrites(["create-agent", "set-assignments"])
+                continue
+            }
+            let wire = try await visit.run("return records.received")
+            XCTAssertEqual(wire, scenario == "retireBetweenBatches" ? "reminders:uploading" :
+                "appleNotes:3d3f7cb65f8dd77f9d8ed1866cbaddfe3fb69a2ac82c72393fb9b64ed0569e87")
             try await visit.assertWrites(["create-agent", "set-assignments", "sync"])
         }
     }
@@ -767,6 +797,12 @@ final class MacOnboardingTests: XCTestCase {
           if (records.full !== 3 || records.oldHost || args.version !== 3) return unknown();
           const receipt = done;
           if (action === 'analysis-offer') {
+            if (args.checkNoteOrigin === 'appleNotes' && Object.keys(args).length === 2) {
+              if (records.legacyHold) return receipt({state:'held',reason:'unverifiedUpload'});
+              if (records.limitMissing) return receipt({state:'held',reason:'spendLimitRequired'});
+              if (records.offerInstead) return receipt(offer);
+              return receipt({state:'noteOriginSupported',version:3,noteOrigin:'appleNotes'});
+            }
             if (records.legacyOffer || records.legacyRetry) {
               const old = {...offer,maxCalls:6};
               delete old.notesScope;
@@ -798,13 +834,23 @@ final class MacOnboardingTests: XCTestCase {
           return receipt({state:'learned',facts:factCount});
         }
         case 'assistant.context sync':
+          if (records.retireBetweenBatches && args.sections.reminders && !args.sections.notes) {
+            records.received = 'reminders:' + args.contentHash;
+            records.retired = true;
+            return done(context());
+          }
           records.received = args.sections.notes[0].origin + ':' + args.contentHash;
           if (records.refused) return unknown();
           return done(context());
         case 'assistant.context status': {
           reads++;
           if (records.corrected) return unknown();
+          if (records.firstScan) return done({devices:[],hasContext:false,distillationPending:false,
+            briefingReady:false,introHeld:false,lifeSummary:''});
           const status = context();
+          if (records.afterProbe && records.partialAfterProbe) delete status.introHeld;
+          if (records.afterProbe && records.invalidInventory) status.hasContext = false;
+          if (records.afterProbe && records.staleSummary) status.devices[0].distilledHash = 'older';
           status.devices[0].enabledSources = offer.enabledSources;
           if (records.changed) Object.assign(status.devices[0], {contentHash:'v5',distilledHash:'v5'});
           if (records.stale) status.devices[0].distilledHash = 'v3';

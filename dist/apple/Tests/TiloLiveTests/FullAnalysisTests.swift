@@ -52,7 +52,8 @@ final class FullAnalysisTests: XCTestCase {
           }
           if (args.version !== 3) throw Error('wrong version');
           if (action === 'analysis-offer') {
-            if (Object.keys(args).length !== 1) throw Error('unexpected offer fields');
+            if (Object.keys(args).length !== 1 && !(args.checkNoteOrigin === 'appleNotes' &&
+                Object.keys(args).length === 2)) throw Error('unexpected offer fields');
           } else if (action !== 'analyze-once' || Object.keys(args).length !== 4 || args.offerId !== offer.offerId ||
               args.expiresAtMs !== offer.expiresAtMs || args.approval !== offer.approval) throw Error('unexpected request');
           if (window.delay) await new Promise(resolve => { window.release = resolve; });
@@ -133,6 +134,47 @@ final class FullAnalysisTests: XCTestCase {
         await rejected { try await self.read() }
         let calls = try await run("return calls.join(',')")
         XCTAssertEqual(calls, "")
+    }
+
+    func testOnlyTheCurrentOriginCheckCanProveSupportAndItCannotArmLearning() async throws {
+        func check() async -> TiloEngine.NoteOriginSupport? {
+            await engine.noteOriginSupport(person: owner, workspace: "studio")
+        }
+        try await run("window.proof = {state:'noteOriginSupported',version:3,noteOrigin:'appleNotes'}")
+        for invalid in ["{state:'held',reason:'unverifiedUpload'}", "{state:'held',reason:'spendLimitRequired'}",
+                        "offer", "{state:'consumed'}", "{state:'learned',facts:3}", "{state:'notStarted',reason:'changed'}",
+                        "{...proof,version:2}", "{...proof,noteOrigin:null}", "{...proof,noteOrigin:'mixedSavedExcerpts'}",
+                        "{...proof,version:undefined}", "{...proof,reason:'changed'}"] {
+            try await run("value = " + invalid)
+            let result = await check()
+            XCTAssertNil(result, invalid)
+            XCTAssertNil(engine.fullAnalysis.offer)
+            XCTAssertFalse(engine.fullAnalysis.submitted)
+        }
+        try await run("value = proof; window.override = {invocation:'stale'}")
+        let stale = await check()
+        XCTAssertNil(stale)
+        try await run("window.override = {}; window.delay = true")
+        let pending = Task { await check() }
+        try await until { try await self.run("return typeof window.release") == "function" }
+        engine.discardFullAnalysis()
+        try await run("window.delay = false; window.release()")
+        let discarded = await pending.value
+        XCTAssertNil(discarded)
+        let current = await check()
+        XCTAssertNotNil(current)
+        await rejected { try await self.read() }
+        try await run("value = offer")
+        let review = try await offer()
+        let blocked = await check()
+        XCTAssertNil(blocked)
+        try await run("value = proof")
+        await rejected { try await self.submit(review) }
+        XCTAssertTrue(engine.fullAnalysis.submitted)
+        let spent = await check()
+        XCTAssertNotNil(spent)
+        XCTAssertTrue(engine.fullAnalysis.submitted)
+        await rejected { try await self.submit(review) }
     }
 
     func testOwnerBriefingUsesFreshStrictReadsAndNeverDowngrades() async throws {

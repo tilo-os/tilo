@@ -32,6 +32,7 @@ package enum FullAnalysisResult: Equatable, Sendable {
 enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConvertible {
     case offered(Protected, FullAnalysisReview)
     case result(FullAnalysisResult)
+    case noteOriginSupported
 
     var description: String { "Private learning reply" }
     var customMirror: Mirror { Mirror(self, children: []) }
@@ -60,6 +61,10 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
             return value
         }
         switch (try text("state"), fields.allKeys.count) {
+        case ("noteOriginSupported", 3):
+            guard try fields.decode(Int.self, forKey: "version") == 3,
+                  try fields.decode(DeviceNotePayload.Origin.self, forKey: "noteOrigin") == .appleNotes else { throw invalid }
+            self = .noteOriginSupported
         case ("fullOffered", 13), ("fullOffered", 14):
             let approval = try fields.decode(FullAnalysisReview.Approval.self, forKey: "approval")
             let id = try text("offerId"), generation = try text("generation")
@@ -105,6 +110,7 @@ enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConv
 
 struct FullAnalysisSession {
     var request = UUID()
+    var noteOriginCheck: UUID?
     var offer: (person: String, workspace: String, id: Protected, review: FullAnalysisReview)?
     var submitted = false
 }
@@ -112,6 +118,7 @@ struct FullAnalysisSession {
 extension TiloEngine {
     package func discardFullAnalysis() {
         fullAnalysis.request = UUID()
+        fullAnalysis.noteOriginCheck = nil
         fullAnalysis.offer = nil
     }
 
@@ -127,6 +134,7 @@ extension TiloEngine {
         try Task.checkCancellation()
         guard fullAnalysis.request == request else { throw Problem.noAnswer }
         switch reply {
+        case .noteOriginSupported: throw Problem.noAnswer
         case .offered(let id, let review):
             guard !fullAnalysis.submitted, Double(review.expiresAtMs) > Date().timeIntervalSince1970 * 1000 else { throw Problem.noAnswer }
             fullAnalysis.offer = (person, workspace, id, review)

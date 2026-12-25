@@ -46,12 +46,8 @@ struct MacContextScope: Equatable {
     /// answer can establish fresh setup or a completed review. A cold server may
     /// have lost the stage even though the input is still pending.
     static func check(_ status: DeviceContextStatusDTO) -> MacContextState.ContextCheck? {
-        guard status.hasStatusFields,
-              Set(status.devices.map(\.deviceId)).count == status.devices.count,
-              status.devices.allSatisfy({ !$0.deviceId.isEmpty && $0.reportsPending }),
-              status.distillationPending == status.devices.contains(where: \.distillationPending),
-              status.hasContext == status.devices.contains(where: { !$0.presentSources.isEmpty })
-        else { return .unavailable }
+        if status.isSettledForScan { return status.introHeld ? .held : nil }
+        guard status.hasConsistentInventory else { return .unavailable }
         if status.distillationStage == "failed" { return nil }
         guard status.retryId == nil else { return .unavailable }
         if status.distillationPending {
@@ -60,16 +56,9 @@ struct MacContextScope: Equatable {
             default: return .unfinished
             }
         }
-        if status.devices.isEmpty && !status.hasContext && status.lifeSummary.isEmpty && !status.briefingReady &&
-            status.distillationStage == nil && status.distillationDetail == nil { return status.introHeld ? .held : nil }
-        guard status.hasContext,
-              !status.lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              status.devices.allSatisfy({ $0.presentSources.isEmpty || (!$0.contentHash.isEmpty && $0.contentHash != "uploading" && $0.distilledHash == $0.contentHash) })
-        else { return .unavailable }
         // The review watermark can advance before the introduction finishes.
-        if status.distillationStage == "briefing", !status.briefingReady { return nil }
-        guard status.briefingReady, status.distillationStage == nil || status.distillationStage == "ready" else { return .unavailable }
-        return status.introHeld ? .held : nil
+        if status.distillationStage == "briefing", !status.briefingReady, status.hasMatchingSummary { return nil }
+        return .unavailable
     }
 
     // A ready briefing passes check only with explicit introHeld:false.
@@ -129,9 +118,13 @@ struct MacContextScope: Equatable {
 
     @MainActor
     func noteOriginSupport(explicit: Bool, sources: Set<MacContextSource>, using engine: TiloEngine,
-                           in defaults: UserDefaults) async -> TiloEngine.NoteOriginSupport? {
-        guard explicit, sources.contains(.notes), attempt(in: defaults) == nil, matches(engine.state) else { return nil }
-        return await engine.noteOriginSupport(person: person, workspace: workspace)
+                           in defaults: UserDefaults, verifyPrimary: @MainActor () async -> Bool) async throws -> TiloEngine.NoteOriginSupport? {
+        guard explicit, sources.contains(.notes) else { return nil }
+        guard attempt(in: defaults) == nil, matches(engine.state),
+              let support = await engine.noteOriginSupport(person: person, workspace: workspace),
+              !Task.isCancelled, await verifyPrimary(), !Task.isCancelled, matches(engine.state), attempt(in: defaults) == nil
+        else { throw TiloEngine.Problem.noAnswer }
+        return support
     }
 
     // Only watermarks and the receipt count survive a lost reply. No offer or consent can
@@ -537,6 +530,13 @@ public final class MacContextCoordinator {
         }
         applyRemoteStatus(latest)
         guard state.allowsLocalContext else { return }
+        // Check before holding the introduction or starting any collector.
+        // A failed check must never silently select an unmarked Notes scan.
+        let enabled = state.enabledSources
+        let support = try await scope.noteOriginSupport(explicit: true, sources: enabled, using: engine,
+                                                       in: defaults, verifyPrimary: verifyPrimary)
+        try Task.checkCancellation()
+        guard current == scope, state.allowsLocalContext, state.enabledSources == enabled else { return }
         // Hold the introduction only when the owner actually starts their first
         // scan. Signing in and checking status must never wake analysis.
         if !state.hasCompletedOnboardingStep, !introHeld {
@@ -546,9 +546,9 @@ public final class MacContextCoordinator {
                 applyRemoteStatus(held); return
             }
             introHeld = true
+            if support != nil, !(await verifyPrimary()) { throw TiloEngine.Problem.noAnswer }
         }
-        let enabled = state.enabledSources
-        let support = await scope.noteOriginSupport(explicit: true, sources: enabled, using: engine, in: defaults)
+        try Task.checkCancellation()
         guard current == scope, state.allowsLocalContext, state.enabledSources == enabled,
               scope.attempt(in: defaults) == nil else { return }
         let devId = deviceId, grants = confirmedGrants
@@ -646,7 +646,9 @@ public final class MacContextCoordinator {
 
         publish { $0.permissions = result.permissions; $0.itemCounts = result.itemCounts }
         do {
-            guard current == scope else { return }
+            if support != nil, !(await verifyPrimary()) { throw TiloEngine.Problem.noAnswer }
+            try Task.checkCancellation()
+            guard current == scope, state.enabledSources == enabled else { return }
             let status = try await engine.syncDeviceContext(result.payload, noteOriginSupport: support)
             guard current == scope else { return }
             guard !status.hasContext || scope.acknowledgesSnapshot(status) else { unavailable(); return }

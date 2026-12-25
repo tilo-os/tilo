@@ -35,6 +35,26 @@ public struct DeviceContextStatusDTO: Sendable, Equatable, Decodable {
     // Older and partial replies remain displayable. Missing fields are not evidence
     // of an empty store or of permission to resume background reads.
     package let hasStatusFields: Bool
+    package var hasConsistentInventory: Bool {
+        hasStatusFields && Set(devices.map(\.deviceId)).count == devices.count &&
+            devices.allSatisfy { !$0.deviceId.isEmpty && $0.reportsPending } &&
+            distillationPending == devices.contains(where: \.distillationPending) &&
+            hasContext == devices.contains(where: { !$0.presentSources.isEmpty })
+    }
+    package var hasMatchingSummary: Bool {
+        hasContext && !lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            devices.allSatisfy { $0.presentSources.isEmpty || (!$0.contentHash.isEmpty && $0.contentHash != "uploading" && $0.distilledHash == $0.contentHash) }
+    }
+
+    // The scan may start with an empty store or a settled briefing. Staged
+    // batches are invisible to this read until the whole transfer is committed.
+    package var isSettledForScan: Bool {
+        guard hasConsistentInventory, !distillationPending, retryId == nil else { return false }
+        if devices.isEmpty {
+            return lifeSummary.isEmpty && !briefingReady && distillationStage == nil && distillationDetail == nil
+        }
+        return hasMatchingSummary && briefingReady && (distillationStage == nil || distillationStage == "ready")
+    }
 
     private enum CodingKeys: String, CodingKey {
         case devices, hasContext, lifeSummary, distillationPending, distillationStage, distillationDetail, retryId, briefingReady, introHeld
@@ -302,17 +322,19 @@ extension TiloEngine {
     }
 
     #if os(macOS)
-    /// Peer capability alone does not establish support on this host. A
-    /// passive signed response is sufficient. Do not retain a pre-upload offer.
+    /// Older v3 hosts can return the same holds while dropping the marker.
+    /// Check the receiver without reading or changing the owner's review.
     package func noteOriginSupport(person: String, workspace: String) async -> NoteOriginSupport? {
-        guard !fullAnalysis.submitted, fullAnalysis.offer == nil,
-              let reply = try? await fullAnalysisOffer(person: person, workspace: workspace) else { return nil }
-        switch reply {
-        case .held, .spendLimitRequired, .offered:
-            discardFullAnalysis()
-            return NoteOriginSupport(request: fullAnalysis.request, person: person, workspace: workspace)
-        case .consumed, .learned, .notStarted: return nil
-        }
+        guard case .open = state, !person.isEmpty, !workspace.isEmpty, !Task.isCancelled,
+              fullAnalysis.offer == nil else { return nil }
+        let request = UUID()
+        fullAnalysis.noteOriginCheck = request
+        let reply = try? await ask(.assistant, "analysis-offer", of: "assistant.context",
+            ["version": 3, "checkNoteOrigin": .string(DeviceNotePayload.Origin.appleNotes.rawValue)],
+            reviewOwner: (person, workspace), as: FullAnalysisReply.self)
+        guard case .noteOriginSupported = reply, !Task.isCancelled, fullAnalysis.noteOriginCheck == request,
+              fullAnalysis.offer == nil else { return nil }
+        return NoteOriginSupport(request: request, person: person, workspace: workspace)
     }
     #endif
 
@@ -328,21 +350,25 @@ extension TiloEngine {
             throw Problem.noAnswer
         }
         #if os(macOS)
-        // A scan can outlast the admitted peer. Recheck that entry before
-        // sending any batch. A refusal never becomes a second, untagged sync.
-        defer {
-            if let support, support.request == fullAnalysis.request { discardFullAnalysis() }
-        }
-        if let support, tagged {
-            guard support.request == fullAnalysis.request,
-                  try await deviceContextStatus(person: support.person, workspace: support.workspace).hasStatusFields
-            else { throw Problem.noAnswer }
+        // Consume before suspending. A scan can outlast its admitted entry,
+        // and a refused or interrupted transfer must not reuse this proof.
+        let request = fullAnalysis.request
+        if let support {
+            guard support.request == fullAnalysis.noteOriginCheck, fullAnalysis.offer == nil else { throw Problem.noAnswer }
+            fullAnalysis.noteOriginCheck = nil
         }
         #endif
         return try await payload.upload { arguments in
             guard state == source else { throw Problem.notOpen }
             #if os(macOS)
-            if let support, support.request != fullAnalysis.request { throw Problem.noAnswer }
+            if let support {
+                guard request == fullAnalysis.request else { throw Problem.noAnswer }
+                if tagged {
+                    let status = try await deviceContextStatus(person: support.person, workspace: support.workspace)
+                    guard status.isSettledForScan, request == fullAnalysis.request else { throw Problem.noAnswer }
+                    try Task.checkCancellation()
+                }
+            }
             #endif
             let status = try await ask(.assistant, "sync", of: "assistant.context", arguments,
                 reviewOwner: support.map { ($0.person, $0.workspace) }, as: DeviceContextStatusDTO.self)
