@@ -294,21 +294,25 @@ async fn a_holder_stopped_when_a_member_pushed_content_is_pushed_it_when_it_star
     )
     .await;
 
-    // B holds it across its own restart, and serves it once A is gone.
+    // Start B alone so it cannot fetch the picture again from A. The keeper
+    // opens the ledger in the background after the server starts listening.
     b.shutdown().await;
-    let b = server(&alice, &second, second_state.path(), listen).await;
     a.shutdown().await;
+    let b = server(&alice, &second, second_state.path(), listen).await;
+    let hosted = b.workspaces().unwrap();
+    let held = tilo_test_env::within("B restores the member's hold from disk", async {
+        loop {
+            let held = hosted.content_held(&workspace.workspace).held;
+            if held != 0 {
+                break held;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert_eq!(held, 1, "the member holds just the picture");
     assert_eq!(
-        b.workspaces()
-            .unwrap()
-            .content_held(&workspace.workspace)
-            .held,
-        1,
-        "the restarted holder still holds the picture for the member who pushed it"
-    );
-    assert_eq!(
-        b.workspaces()
-            .unwrap()
+        hosted
             .kept_content(workspace.workspace_id, &hash)
             .await
             .as_deref(),
