@@ -295,3 +295,6 @@ fn body_limit(calls: &[prices::Quote], available: Option<u64>) -> Result<usize, 
     }
     Ok(low)
 }
+
+#[cfg(test)]
+mod tests;

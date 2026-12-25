@@ -174,26 +174,26 @@ fn no_unpriced_overflow_or_expired_call_and_no_larger_output_than_declared() {
     let mut model = ModelDescriptor::new(SOL);
     model.max_output_tokens = Some(256);
     model.context_window = Some(4096);
-    let (output, timeout, _) = limits(&model, 100, 725).unwrap();
+    let (output, timeout, _) = limits(&model, None, 100, 725).unwrap();
     assert_eq!((output, timeout), (256, Duration::from_millis(725)));
-    assert_eq!(limits(&model, 100, 0), Err(AnalysisHold::Expired));
+    assert_eq!(limits(&model, None, 100, 0), Err(AnalysisHold::Expired));
     assert_eq!(
-        limits(&model, usize::MAX, 725),
+        limits(&model, None, usize::MAX, 725),
         Err(AnalysisHold::Incomplete)
     );
     let mut s = saved();
     s.notes.as_mut().unwrap()[0].excerpt = "We wrote the report. ".repeat(60);
     s.notes = Some(vec![s.notes.unwrap().remove(0); 7]);
     assert!(matches!(
-        Prepared::new(&s, observed()).and_then(|p| p.estimate(&model)),
+        Prepared::new(&s, observed()).and_then(|p| p.estimate(&model, None)),
         Err(AnalysisHold::Incomplete)
     ));
     assert_eq!(
-        limits(&ModelDescriptor::new("gemini-unlisted"), 1, 100),
+        limits(&ModelDescriptor::new("gemini-unlisted"), None, 1, 100),
         Err(AnalysisHold::Budget)
     );
     assert_eq!(
-        limits(&ModelDescriptor::new("unlisted"), 1, 100),
+        limits(&ModelDescriptor::new("unlisted"), None, 1, 100),
         Err(AnalysisHold::Budget)
     );
 }
@@ -659,7 +659,7 @@ fn full_review_prices_the_complete_saved_projection_before_any_request() {
         );
         let prepared = Prepared::new(&raw, observed()).unwrap();
         assert_eq!(prepared.evidence.note_slots().count(), 250);
-        let prices = prepared.estimate(&model).unwrap();
+        let prices = prepared.estimate(&model, None).unwrap();
         assert_eq!(prices.len(), 7);
         let mut total = 0_u64;
         for (i, (size, tokens)) in prices.into_iter().enumerate() {
@@ -691,11 +691,11 @@ fn the_profile_budget_counts_both_messages_including_utf8_and_framing() {
     assert_eq!(bytes + system.len(), 411_648);
     let instructions = system.len() - SAVED.len() - 2;
     assert_eq!(
-        limits(&model, bytes + instructions, 725).unwrap().2,
+        limits(&model, None, bytes + instructions, 725).unwrap().2,
         411_648
     );
     assert_eq!(
-        limits(&model, bytes + instructions + 1, 725),
+        limits(&model, None, bytes + instructions + 1, 725),
         Err(AnalysisHold::Incomplete)
     );
     let raw = "a".repeat(bytes - "歌".len()) + "歌";
@@ -707,11 +707,72 @@ fn the_profile_budget_counts_both_messages_including_utf8_and_framing() {
         model,
     };
     assert_eq!(
-        at_limit.ordinary(Some(7), &(linked, Some(16_384)), 128_000, system.len()),
+        at_limit.ordinary(
+            Some(7),
+            &tilo_person_services::model_answers::UploadRoute {
+                linked,
+                output_limit: Some(16_384),
+                profile_limits: None
+            },
+            128_000,
+            system.len()
+        ),
         Some((raw.clone(), 128_000))
     );
     assert_eq!(
         handoff::Input::from(raw + "!").fit(7, bytes),
         Err(AnalysisHold::Incomplete)
     );
+}
+
+#[test]
+fn full_profile_ceiling_is_not_the_conversation_preview_or_an_output_target() {
+    let model = ModelDescriptor::new(SOL);
+    let direct = ProfileLimits {
+        context: 1_050_000,
+        input: 922_000,
+        output: 128_000,
+    };
+    for output in [128_000, 4096] {
+        let limits = ProfileLimits { output, ..direct };
+        let all = (922_000 - 512) * 4;
+        assert_eq!(handoff::profile_capacity(limits, output, 0), all);
+        assert_eq!(handoff::profile_output(limits, all as u64), Ok(output));
+        assert_eq!(
+            handoff::profile_output(limits, all as u64 + 1),
+            Err(AnalysisHold::Incomplete)
+        );
+    }
+    let small = ProfileLimits {
+        context: 64_000,
+        ..direct
+    };
+    assert_eq!(handoff::profile_output(small, 200_000), Ok(13_488));
+    let prepared = Prepared::new(&saved(), observed()).unwrap();
+    let sizes = prepared.estimate(&model, Some(direct)).unwrap();
+    let mut calls = quotes(&model, &sizes);
+    allocate(&mut calls, None).unwrap();
+    assert_eq!(calls.len(), 7);
+    assert!(calls.iter().all(|q| q.output == 128_000));
+    let cost = |calls: &[Quote], more: u32| {
+        calls
+            .iter()
+            .map(|q| q.cost(q.body, q.output + more).unwrap())
+            .sum::<u64>()
+    };
+    allocate(&mut calls, Some(2_000_000)).unwrap();
+    assert!(cost(&calls, 0) <= 2_000_000 && cost(&calls, 1) > 2_000_000);
+    assert_eq!(allocate(&mut calls, Some(0)), Err(AnalysisHold::Budget));
+}
+
+#[test]
+fn full_request_moves_to_long_context_pricing_at_the_first_extra_byte() {
+    let mut calls = [
+        Quote::saved(SOL, 1_088_000, 128_000),
+        Quote::saved(SOL, 1_088_001, 128_000),
+    ];
+    assert_eq!(calls[0].cost(calls[0].body, 128_000), Some(1_824_000));
+    assert_eq!(calls[1].cost(calls[1].body, 128_000), Some(3_008_004));
+    allocate(&mut calls, Some(4_832_003)).unwrap();
+    assert!(calls.iter().all(|q| q.output == 127_999));
 }

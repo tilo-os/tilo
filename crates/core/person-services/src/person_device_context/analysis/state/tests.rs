@@ -618,11 +618,10 @@ async fn simultaneous_claims_cannot_replay_or_skip_a_stage_even_after_reopen() {
             .analysis_scope(who, &ws, AnalysisCheck::Current)
             .await
             .unwrap();
+        let id = upload.binding(&route).unwrap();
         let prior = [
-            (
-                ("learn-saved-context-v3", 7),
-                upload.binding(&route).unwrap(),
-            ),
+            (("learn-saved-context-v3-profile-limits", 7), id.clone()),
+            (("learn-saved-context-v3", 7), id),
             (
                 ("learn-current-version-once-v3", 6),
                 fingerprint((&upload.revision, route)).unwrap(),

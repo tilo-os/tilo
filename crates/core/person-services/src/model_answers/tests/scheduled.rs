@@ -500,3 +500,76 @@ async fn the_upload_fallback_respects_explicit_limits_and_other_calls() {
     assert!(script.asked().is_empty());
     host.shutdown().await;
 }
+
+#[tokio::test]
+async fn full_profile_limits_follow_the_resolved_route_and_narrower_settings() {
+    use agent_provider_config::{ModelRequestLimits, wire};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (host, model, script) = spend_model(dir.path(), &SOL, []).await;
+    let services = crate::PersonServices::of(host.workspaces());
+    let person = services.device_cert().user_public_key;
+    services.set_device_onboarding_hold(&person, true);
+    let initial = upload(&services, "Workshop").await;
+    let call = model.clone().for_scheduled_review(initial.dispatch);
+    let expected = ProfileLimits {
+        context: 1_050_000,
+        input: 922_000,
+        output: 128_000,
+    };
+    let linked = call.linked_for_upload().unwrap();
+    assert_eq!(linked.output_limit, Some(128_000));
+    assert_eq!(linked.profile_limits, Some(expected));
+    assert_eq!(
+        model.clone().reviewed().unwrap().1.profile_limits,
+        Some(expected)
+    );
+    assert!(model.linked_for_upload().unwrap().profile_limits.is_none());
+    let mut resolved = model.resolve().unwrap();
+    assert!(script.asked().is_empty());
+
+    // The first byte in the higher input tier must be priced before the
+    // initial claim. Check the actual protected request and its wire body.
+    let mut request = asking(&"x".repeat(1_088_001));
+    request.tool_choice = ToolChoice::None;
+    request.max_output_tokens = expected.output;
+    let day = scout("2027-04-06", Some(3_008_004));
+    let call = call.spending_as(day.clone());
+    script.then(Reply::text("{}").costing(1_088_014));
+    let mut held = 0;
+    call.answer(&request, soon(), &mut |_| held = call.reserved_by(&day))
+        .await
+        .unwrap();
+    assert_eq!(held, 3_008_004);
+    assert_eq!(call.reserved_by(&day), 0);
+    assert_eq!(call.try_spent_by(&day), Ok(1_088_014));
+    let sent = script.asked();
+    assert_eq!(sent.len(), 1);
+    let sent = sent.first().unwrap();
+    assert!(sent.protected);
+    let body = wire::body(
+        &resolved.profile,
+        &sent.model,
+        &sent.request,
+        wire::Ask::default(),
+    )
+    .unwrap();
+    assert_eq!(body["max_output_tokens"], 128_000);
+    assert!(body.get("max_tokens").is_none());
+
+    resolved.model.context_window = Some(120_000);
+    resolved.model.max_output_tokens = Some(12_000);
+    resolved.model.request_limits = Some(ModelRequestLimits {
+        max_output_tokens: 8192,
+        runtime_context_tokens: Some(64_000),
+        plan_timeout_ms: None,
+    });
+    let restricted = resolved.profile_limits().unwrap();
+    assert_eq!((restricted.context, restricted.output), (64_000, 8192));
+    resolved.model.id.push_str("-other");
+    assert!(resolved.profile_limits().is_none());
+    resolved.model.id = "gpt-6.2-sol".into();
+    resolved.profile.endpoint = "https://api.openai.com.example.test/v1".into();
+    assert!(resolved.profile_limits().is_none());
+    host.shutdown().await;
+}
