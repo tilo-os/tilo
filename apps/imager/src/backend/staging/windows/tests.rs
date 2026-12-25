@@ -363,7 +363,7 @@ fn local_disks_need_both_partition_tables_before_and_after_unpacking() {
                 .write_all(&compress_to_vec(disk, CompressionLevel::Fastest))
                 .unwrap();
             archive.rewind().unwrap();
-            let image = expand_local_image(archive, &DownloadControl::default(), |_| {});
+            let image = expand_local_image(archive, &DownloadControl::default(), |_, _| {});
             assert_eq!(image.is_ok(), valid, "archive, {sector}-byte sectors");
         };
         review(&disk, true);

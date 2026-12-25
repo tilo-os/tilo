@@ -31,7 +31,12 @@ pub(super) enum Failure {
     Unpack(io::Error),
 }
 
-fn expected(file: File, name: &str) -> Option<[u8; 32]> {
+struct Checksums {
+    archive: [u8; 32],
+    sidecar: Option<[u8; 32]>,
+}
+
+fn expected(file: File, name: &str, raw: &str) -> Option<Checksums> {
     const LIMIT: u64 = 64 * 1024;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > LIMIT {
@@ -41,13 +46,27 @@ fn expected(file: File, name: &str) -> Option<[u8; 32]> {
     if file.take(LIMIT + 1).read_to_string(&mut text).ok()? as u64 > LIMIT {
         return None;
     }
-    let mut entries = text.lines().filter_map(|line| {
-        let (hash, filename) = line.split_once("  ")?;
-        (filename == name).then_some(hash)
-    });
-    let mut digest = [0; 32];
-    hex::decode_to_slice(entries.next()?, &mut digest).ok()?;
-    entries.next().is_none().then_some(digest)
+    let sidecar_name = format!("{raw}.sha256");
+    let mut archive = None;
+    let mut sidecar = None;
+    for (hash, filename) in text.lines().filter_map(|line| line.split_once("  ")) {
+        let entry = if filename == name {
+            &mut archive
+        } else if filename == sidecar_name {
+            &mut sidecar
+        } else {
+            continue;
+        };
+        let mut digest = [0; 32];
+        hex::decode_to_slice(hash, &mut digest).ok()?;
+        if entry.replace(digest).is_some() {
+            return None;
+        }
+    }
+    Some(Checksums {
+        archive: archive?,
+        sidecar,
+    })
 }
 
 struct HashingArchive {
@@ -68,24 +87,45 @@ pub(super) fn prepare(
     manifest: Option<File>,
     path: &Path,
     control: &DownloadControl,
-    progress: impl FnMut(u64),
+    mut progress: impl FnMut(u64),
 ) -> Result<HeldImage, Failure> {
     let Some(manifest) = manifest else {
-        return expand_local_image(file, control, progress).map_err(Failure::Unpack);
+        return expand_local_image(file, control, |written, _| progress(written))
+            .map_err(Failure::Unpack);
     };
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or(Failure::Manifest)?;
-    let digest = expected(manifest, name).ok_or(Failure::Manifest)?;
+    let raw = path
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .ok_or(Failure::Manifest)?;
+    let checksums = expected(manifest, name, raw).ok_or(Failure::Manifest)?;
     // Hash the same bytes the decoder consumes, through the held descriptor.
     let mut archive = HashingArchive {
         file,
         hash: Sha256::new(),
     };
-    let image = expand_local_image(&mut archive, control, progress).map_err(Failure::Unpack)?;
-    if archive.hash.finalize()[..] != digest {
+    let mut expanded = checksums.sidecar.map(|expected| (Sha256::new(), expected));
+    let image = expand_local_image(&mut archive, control, |written, chunk| {
+        // Include zeroes even when the temporary file stores them as holes.
+        if let Some((hash, _)) = &mut expanded {
+            hash.update(chunk);
+        }
+        progress(written);
+    })
+    .map_err(Failure::Unpack)?;
+    if archive.hash.finalize()[..] != checksums.archive {
         return Err(Failure::Mismatch);
+    }
+    if let Some((hash, expected)) = expanded {
+        // board-media.sh lists the hash of the .img.sha256 file. Recreate its
+        // exact bytes without opening another path or rereading the disk.
+        let line = format!("{}  {raw}\n", hex::encode(hash.finalize()));
+        if Sha256::digest(line)[..] != expected {
+            return Err(Failure::Mismatch);
+        }
     }
     Ok(image)
 }

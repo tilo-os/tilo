@@ -1076,7 +1076,7 @@ mod tests {
         let mut image = expand_local_image(
             std::fs::File::open(&archive).unwrap(),
             &DownloadControl::default(),
-            |_| {},
+            |_, _| {},
         )
         .unwrap();
         let mut request = req();

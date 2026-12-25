@@ -45,8 +45,10 @@ t build --locked --profile lounge-local -p imager --bin imager
 ```
 
 Drop the `.img.zst` and its `SHA256SUMS` file together in Imager. Keep
-both original names. Imager checks the compressed bytes as it unpacks
-them. A missing entry or a mismatch stops before drive selection.
+both original names. Imager checks the archive while unpacking it. When
+the list includes the development disk’s `.img.sha256` entry, Imager also
+checks the expanded bytes. You don’t need to download a third file.
+A missing archive entry or a mismatch stops before drive selection.
 A match checks file integrity only. It does not establish who made the disk.
 
 If you already checked the download, choose **Browse** and open just
