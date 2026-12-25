@@ -525,7 +525,22 @@ async fn full_profile_limits_follow_the_resolved_route_and_narrower_settings() {
         Some(expected)
     );
     assert!(model.linked_for_upload().unwrap().profile_limits.is_none());
+    // Saving those same allowances by hand must produce the same review,
+    // wire request and long-input reservation as the unconfigured route.
+    let selected = model.resolve().unwrap();
+    crate::person_settings::set_model_request_limits(
+        &services.workspace_root(&ADA.to_string()),
+        &selected.profile.id,
+        &selected.model.id,
+        (Some(128_000), Some(1_050_000), None),
+    )
+    .unwrap();
+    assert_eq!(
+        call.linked_for_upload().unwrap().profile_limits,
+        Some(expected)
+    );
     let mut resolved = model.resolve().unwrap();
+    assert!(resolved.model.request_limits.is_some());
     assert!(script.asked().is_empty());
 
     // The first byte in the higher input tier must be priced before the

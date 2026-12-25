@@ -146,6 +146,95 @@ async fn the_persons_vault_models_and_mail_are_paths_of_the_workspace() {
     server.shutdown().await;
 }
 
+#[tokio::test]
+async fn the_models_action_accepts_the_full_direct_sol_window() {
+    use tilo_resource::Effect as _;
+    use tilo_workspace_records::models::{self, ModelsAction};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let services = crate::PersonServices::of(server.workspaces());
+    let (workspace, id, host) = hosted(&services).await;
+    let ada = admit(&services, &workspace, &owner, 1).await;
+    let added = ask_own(
+        &host,
+        id,
+        &ada,
+        models::ADD_PROVIDER,
+        json!({
+            "name": "Direct",
+            "protocol": "open-ai-compatible",
+            "endpoint": "https://api.openai.com/v1",
+        }),
+    )
+    .await
+    .unwrap();
+    let provider = added["id"].as_str().unwrap();
+    let model = "gpt-6.2-sol";
+    let selection = json!({"provider": provider, "model": model});
+    ask_own(&host, id, &ada, models::ADD_MODEL, selection.clone())
+        .await
+        .unwrap();
+    let set = |output, context| ModelsAction::SetModelRequestLimits {
+        provider: provider.into(),
+        model: model.into(),
+        max_output_tokens: output,
+        runtime_context_tokens: context,
+        plan_timeout_ms: None,
+    };
+    let apply = |action: ModelsAction| {
+        ask_own(
+            &host,
+            id,
+            &ada,
+            action.id(),
+            Value::Object(action.arguments()),
+        )
+    };
+    let inspect = || {
+        ask_own(
+            &host,
+            id,
+            &ada,
+            models::INSPECT_MODEL_REQUEST_LIMITS,
+            selection.clone(),
+        )
+    };
+    apply(set(Some(128_000), Some(1_050_000))).await.unwrap();
+    let kept = inspect().await.unwrap();
+    assert_eq!(kept["maxOutputTokens"], 128_000);
+    assert_eq!(kept["runtimeContextTokens"], 1_050_000);
+    for (output, context) in [
+        (128_001, 1_050_000),
+        (128_000, 1_050_001),
+        (128_000, 128_000),
+    ] {
+        assert!(matches!(
+            apply(set(Some(output), Some(context))).await,
+            Err(ActionCallError::Refused { .. })
+        ));
+    }
+    assert_eq!(inspect().await.unwrap(), kept);
+    let root = services.workspace_root(&workspace);
+    let config = crate::person_settings::provider_config(&root);
+    assert!(config.validation_errors().is_empty());
+    let profile = config.profiles.iter().find(|p| p.id == provider).unwrap();
+    assert_eq!(
+        agent_provider_config::wire::output_cap(profile, model, 0),
+        Ok(128_000)
+    );
+    apply(set(Some(4096), Some(32_768))).await.unwrap();
+    let lower = inspect().await.unwrap();
+    assert_eq!(lower["maxOutputTokens"], 4096);
+    assert_eq!(lower["runtimeContextTokens"], 32_768);
+    apply(set(None, Some(1_050_000))).await.unwrap();
+    assert_eq!(inspect().await.unwrap()["maxOutputTokens"], 4096);
+    apply(set(None, None)).await.unwrap();
+    assert_eq!(inspect().await.unwrap()["set"], false);
+    server.shutdown().await;
+}
+
 /// Every file under `dir` whose bytes hold `needle`.
 fn files_holding(dir: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
     let mut holding = Vec::new();

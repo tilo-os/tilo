@@ -3,6 +3,7 @@
 //! checked by the normal resolver both at review and when answering.
 
 use accounts::vault_items::Place;
+pub use agent_provider_config::ModelCapacity as ProfileLimits;
 use agent_provider_config::{EndpointLocation, ProviderConfig, wire};
 
 use super::{Interaction, ModelAnswerer, ModelDescriptor, ModelRefusal, ProviderProfile, Resolved};
@@ -16,47 +17,19 @@ pub struct ModelReview {
     pub binding: blake3::Hash,
 }
 
-/// Independent ceilings for a full device profile, after applying any
-/// narrower limits on the actual route. No credentials or stored overrides.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ProfileLimits {
-    pub context: u32,
-    pub input: u32,
-    pub output: u32,
-}
-
 impl Resolved {
     pub(super) fn profile_limits(&self) -> Option<ProfileLimits> {
-        // https://developers.openai.com/api/docs/models/gpt-6.2-sol
-        if self.model.id != "gpt-6.2-sol"
-            || !agent_provider_config::transform::is_openai_api(&self.profile)
-            || self.profile.omit_params.iter().any(|field| {
-                matches!(
-                    field.as_str(),
-                    "max_tokens" | "max_completion_tokens" | "max_output_tokens"
-                )
-            })
-        {
-            return None;
+        let mut capacity = self
+            .profile
+            .verified_capacity(&self.model.id)?
+            .within_listing(&self.model);
+        if let Some(limits) = &self.model.request_limits {
+            if let Some(context) = limits.runtime_context_tokens {
+                capacity.context = capacity.context.min(context);
+            }
+            capacity.output = capacity.output.min(limits.max_output_tokens);
         }
-        let limits = self.model.request_limits.as_ref();
-        let context = self
-            .model
-            .context_window
-            .into_iter()
-            .chain(limits.and_then(|l| l.runtime_context_tokens))
-            .fold(1_050_000, u32::min);
-        let output = self
-            .model
-            .max_output_tokens
-            .into_iter()
-            .chain(limits.map(|l| l.max_output_tokens))
-            .fold(128_000, u32::min);
-        Some(ProfileLimits {
-            context,
-            input: 922_000,
-            output,
-        })
+        Some(capacity)
     }
 }
 

@@ -1443,7 +1443,10 @@ fn changed_model(
     root: &Path,
     provider: &str,
     model: &str,
-    change: impl FnOnce(&mut agent_provider_config::ModelDescriptor) -> Result<(), String>,
+    change: impl FnOnce(
+        &mut agent_provider_config::ModelDescriptor,
+        Option<agent_provider_config::ModelCapacity>,
+    ) -> Result<(), String>,
 ) -> Result<ProviderView, String> {
     let mut config = provider_config(root);
     let kept = config
@@ -1451,12 +1454,13 @@ fn changed_model(
         .iter_mut()
         .find(|profile| profile.id == provider)
         .ok_or_else(|| "That provider is not kept here".to_owned())?;
+    let capacity = kept.verified_capacity(model);
     let descriptor = kept
         .models
         .iter_mut()
         .find(|descriptor| descriptor.id == model)
         .ok_or_else(|| "That provider does not offer that model".to_owned())?;
-    change(descriptor)?;
+    change(descriptor, capacity)?;
     let view = view_of(kept);
     save_provider_config(root, &config)?;
     Ok(view)
@@ -1474,7 +1478,7 @@ pub(super) fn set_model_request_limits(
         Option<i64>,
     ),
 ) -> Result<ProviderView, String> {
-    changed_model(root, provider, model, |descriptor| {
+    changed_model(root, provider, model, |descriptor, capacity| {
         if max_output_tokens.is_none()
             && runtime_context_tokens.is_none()
             && plan_timeout_ms.is_none()
@@ -1482,18 +1486,23 @@ pub(super) fn set_model_request_limits(
             descriptor.request_limits = None;
             return Ok(());
         }
+        let prior = descriptor
+            .request_limits
+            .as_ref()
+            .map(|limits| limits.max_output_tokens);
         let output = match max_output_tokens {
             Some(tokens) => u32::try_from(tokens)
-                .map_err(|_| "Output allowance must be between 1 and 65536 tokens.".to_owned())?,
-            None => descriptor
-                .max_output_tokens
-                .or_else(|| {
-                    descriptor
-                        .request_limits
-                        .as_ref()
-                        .map(|limits| limits.max_output_tokens)
-                })
-                .ok_or_else(|| "Name the most one answer may take".to_owned())?,
+                .map_err(|_| "Output allowance is outside the model's range.".to_owned())?,
+            None => match capacity {
+                Some(verified) => {
+                    let maximum = verified.within_listing(descriptor).output;
+                    prior
+                        .or(descriptor.max_output_tokens)
+                        .map(|tokens| tokens.min(maximum))
+                }
+                None => descriptor.max_output_tokens.or(prior),
+            }
+            .ok_or_else(|| "Name the most one answer may take".to_owned())?,
         };
         let limits = agent_provider_config::ModelRequestLimits {
             max_output_tokens: output,
@@ -1514,7 +1523,7 @@ pub(super) fn set_model_request_limits(
                 .transpose()?,
         };
         limits
-            .validate(descriptor.context_window)
+            .validate_for(descriptor, capacity)
             .map_err(str::to_owned)?;
         descriptor.request_limits = Some(limits);
         Ok(())
@@ -1569,7 +1578,7 @@ pub(super) fn set_model_capabilities(
     model: &str,
     (vision, tool_calling): (Option<bool>, Option<bool>),
 ) -> Result<ProviderView, String> {
-    changed_model(root, provider, model, |descriptor| {
+    changed_model(root, provider, model, |descriptor, _| {
         match (vision, tool_calling) {
             (None, None) => {
                 descriptor.vision = false;

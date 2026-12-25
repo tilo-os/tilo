@@ -222,6 +222,99 @@ fn a_models_allowance_caps_what_is_asked() {
 }
 
 #[test]
+fn configured_sol_capacity_follows_the_route_on_load_and_send() {
+    use crate::{EndpointLocation, ProviderConfig, SignInCredential, SignInIssuer};
+
+    let sol = "gpt-6.2-sol";
+    let mut model = ModelDescriptor::named(sol);
+    model.request_limits = Some(ModelRequestLimits {
+        max_output_tokens: 128_000,
+        runtime_context_tokens: Some(1_050_000),
+        plan_timeout_ms: Some(900_000),
+    });
+    let request =
+        crate::protocol::Conversation::new("Be brief.", "Plan").request(Vec::new(), 150_000);
+    let mut direct = openai();
+    direct.models = vec![model];
+    let load = |profile: &ProviderProfile| {
+        let config = ProviderConfig {
+            profiles: vec![profile.clone()],
+            ..ProviderConfig::default()
+        };
+        serde_json::from_slice::<ProviderConfig>(&serde_json::to_vec(&config).unwrap()).unwrap()
+    };
+    for (api, field) in [
+        (OpenAiApi::Responses, "max_output_tokens"),
+        (OpenAiApi::ChatCompletions, "max_completion_tokens"),
+    ] {
+        direct.openai_api = Some(api);
+        let config = load(&direct);
+        assert!(config.validation_errors().is_empty());
+        let profile = &config.profiles[0];
+        assert_eq!(body_for(profile, sol, &request)[field], 128_000);
+        assert_eq!(output_cap(profile, sol, 0), Ok(128_000));
+        assert_eq!(output_cap(profile, sol, 8192), Ok(8192));
+    }
+
+    let refused = |profile: &ProviderProfile| {
+        let config = load(profile);
+        assert!(!config.validation_errors().is_empty());
+        let profile = &config.profiles[0];
+        let id = &profile.models[0].id;
+        assert!(body(profile, id, &request, Ask::default()).is_err());
+    };
+    let changes: [fn(&mut ProviderProfile); 9] = [
+        |p| p.models[0].id.push_str("-other"),
+        |p| p.endpoint = "https://api.openai.com.example.test/v1".into(),
+        |p| p.protocol = ProviderProtocol::Anthropic,
+        |p| p.location = EndpointLocation::PrivateNetwork,
+        |p| p.device = Some("device".into()),
+        |p| p.sign_in = Some(SignInCredential::new(SignInIssuer::ChatGpt)),
+        |p| p.omit_params.push("max_completion_tokens".into()),
+        |p| p.models[0].context_window = Some(1_049_999),
+        |p| p.models[0].max_output_tokens = Some(127_999),
+    ];
+    for change in changes {
+        let mut other = direct.clone();
+        change(&mut other);
+        refused(&other);
+    }
+    for (output, context, timeout) in [
+        (128_001, 1_050_000, 900_000),
+        (128_000, 1_050_001, 900_000),
+        (128_000, 128_000, 900_000),
+        (128_000, 1_050_000, 900_001),
+        (0, 1_050_000, 900_000),
+    ] {
+        let mut invalid = direct.clone();
+        invalid.models[0].request_limits = Some(ModelRequestLimits {
+            max_output_tokens: output,
+            runtime_context_tokens: Some(context),
+            plan_timeout_ms: Some(timeout),
+        });
+        refused(&invalid);
+    }
+    direct.models[0].context_window = Some(128_000);
+    direct.models[0]
+        .request_limits
+        .as_mut()
+        .unwrap()
+        .runtime_context_tokens = None;
+    refused(&direct);
+    direct.models[0].max_output_tokens = Some(90_000);
+    direct.models[0]
+        .request_limits
+        .as_mut()
+        .unwrap()
+        .max_output_tokens = 80_000;
+    assert!(load(&direct).validation_errors().is_empty());
+    assert_eq!(
+        body_for(&direct, sol, &request)["max_completion_tokens"],
+        80_000
+    );
+}
+
+#[test]
 fn an_anthropic_body_lifts_the_system_prompt_pairs_tool_blocks_and_marks_its_cache() {
     let body = written(&anthropic(), &turns(), false);
     assert_eq!(

@@ -491,18 +491,89 @@ pub struct ModelRequestLimits {
 
 settings_store::read_through_json_value!(ModelRequestLimits);
 
+/// Independent token ceilings for a verified model and provider route.
+/// A smaller answer does not increase the maximum input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelCapacity {
+    pub context: u32,
+    pub input: u32,
+    pub output: u32,
+}
+
+impl ProviderProfile {
+    /// Published capacity before the provider's listing and the person's
+    /// settings narrow it. A compatible endpoint can use the same model id.
+    #[must_use]
+    pub fn verified_capacity(&self, model: &str) -> Option<ModelCapacity> {
+        if model != "gpt-6.2-sol"
+            || !transform::is_openai_api(self)
+            || self.omit_params.iter().any(|field| {
+                matches!(
+                    field.as_str(),
+                    "max_tokens" | "max_completion_tokens" | "max_output_tokens"
+                )
+            })
+        {
+            return None;
+        }
+        // https://developers.openai.com/api/docs/models/gpt-6.2-sol
+        Some(ModelCapacity {
+            context: 1_050_000,
+            input: 922_000,
+            output: 128_000,
+        })
+    }
+}
+
+impl ModelCapacity {
+    /// Apply a narrower listing without treating a total window as an
+    /// independent input allowance.
+    #[must_use]
+    pub fn within_listing(mut self, model: &ModelDescriptor) -> Self {
+        if let Some(context) = model.context_window {
+            self.context = self.context.min(context);
+        }
+        if let Some(output) = model.max_output_tokens {
+            self.output = self.output.min(output);
+        }
+        self
+    }
+}
+
 impl ModelRequestLimits {
-    /// Validate bounded settings without estimating the token count of a prompt.
+    /// Validate bounded settings where no route-specific capacity is known.
     pub fn validate(&self, source_context: Option<u32>) -> Result<(), &'static str> {
         if self.max_output_tokens == 0 || self.max_output_tokens > 65_536 {
             return Err("Output allowance must be between 1 and 65536 tokens.");
         }
-        if let Some(context) = self.runtime_context_tokens
-            && (context == 0
-                || context > 1_048_576
-                || self.max_output_tokens >= context
-                || source_context.is_some_and(|source| context > source))
-        {
+        self.validate_runtime(
+            self.runtime_context_tokens,
+            source_context.unwrap_or(u32::MAX).min(1_048_576),
+        )
+    }
+
+    /// Check a proposed setting against [`ProviderProfile::verified_capacity`]
+    /// and the listing, independently of any setting it replaces.
+    pub fn validate_for(
+        &self,
+        model: &ModelDescriptor,
+        capacity: Option<ModelCapacity>,
+    ) -> Result<(), &'static str> {
+        let Some(capacity) = capacity else {
+            return self.validate(model.context_window);
+        };
+        let maximum = capacity.within_listing(model);
+        if self.max_output_tokens == 0 || self.max_output_tokens > maximum.output {
+            return Err("Output allowance must be positive and fit the model's output limit.");
+        }
+        self.validate_runtime(
+            self.runtime_context_tokens.or(Some(maximum.context)),
+            maximum.context,
+        )
+    }
+
+    fn validate_runtime(&self, context: Option<u32>, maximum: u32) -> Result<(), &'static str> {
+        if context.is_some_and(|tokens| tokens > maximum || tokens <= self.max_output_tokens) {
             return Err("Runtime context must fit the model and leave room beyond output.");
         }
         if self
@@ -1350,7 +1421,8 @@ impl ProviderConfig {
             }
             for model in &profile.models {
                 if let Some(limits) = &model.request_limits
-                    && let Err(message) = limits.validate(model.context_window)
+                    && let Err(message) =
+                        limits.validate_for(model, profile.verified_capacity(&model.id))
                 {
                     issues.push(ProfileIssue::new(&profile.id, message));
                 }

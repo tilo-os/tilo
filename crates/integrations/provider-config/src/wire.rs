@@ -291,7 +291,7 @@ pub fn output_cap(profile: &ProviderProfile, model: &str, asked: u32) -> Result<
         return Ok(asked);
     };
     limits
-        .validate(descriptor.context_window)
+        .validate_for(descriptor, profile.verified_capacity(model))
         .map_err(ModelError::invalid)?;
     Ok(if asked == 0 {
         limits.max_output_tokens
