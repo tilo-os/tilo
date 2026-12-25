@@ -32,7 +32,7 @@ fn panel_height(s: session.Setup, large: Bool) -> Float {
         672.0
     } else if s.step == "ready" or s.step == "backup" {
         480.0
-    } else if s.step == "intro" {
+    } else if s.step == "intro" or s.step == "nearby" {
         400.0
     } else {
         // Restore, protection, the recovery key, and the formats offer hold
@@ -290,7 +290,10 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
                 content
             }
         } else {
-            let on_backdrop = s.step == "ready" or s.step == "intro" or s.step == "existing"
+            let on_backdrop = s.step == "ready"
+                or s.step == "intro"
+                or s.step == "existing"
+                or s.step == "nearby"
             let measure = if on_backdrop {
                 448.0
             } else if s.step == "backup" {
@@ -345,7 +348,7 @@ view actions(content: View) {
 
 /// Back, which Escape presses too while the step can still go back.
 view back_button(s: session.Setup) {
-    ui.Button("Back", icon: .arrow_left, key: "Escape") {
+    ui.Button("Back", icon: .arrow_left, role: .plain, key: "Escape") {
         on press: session.back(s)
     }
 }
@@ -407,42 +410,49 @@ view existing_page(s: session.Setup) {
 /// that device adds it.
 template view nearby_page(s: session.Setup, code: State<Text>) {
     stack(gap: .section) {
-        page_title("Add this computer with a code")
-        paragraph(
-            "On your other device, open Settings. Under Devices and access, choose Add a device. Paste the code here within 10 minutes. Keep it private.",
-        )
-        if s.error != "" {
-            // The banner's title names the cause, which a screen reader speaks first.
-            if s.nearby_failure_title != "" {
-                ui.Banner(s.nearby_failure_title, message: s.nearby_failure_message, kind: .error)
+        stack(gap: .related) {
+            ui.Icon(.monitor_smartphone, size: .large, accent: true)
+            page_title("Link this device")
+            if s.nearby_active {
+                paragraph("Keep both devices online until they connect.")
             } else {
-                ui.Banner("This computer was not added", message: s.error, kind: .error)
-            }
-        }
-        ui.Section {
-            ui.Labelled("Code from your other device") {
-                ui.TextInput(
-                    bind: code,
-                    placeholder: "tilo1…",
-                    secret: true,
-                    verbatim: true,
-                    read_only: s.nearby_active,
-                ) {
-                    on changed(typed): session.enter_secret(s, field: "nearby-code", value: typed)
-                    on submit: if code.trim() != "" and not s.nearby_active {
-                        session.retry(s)
-                    } else { set(code, "") }
-                }
+                paragraph(
+                    "On your other device, open Settings. Under Devices and access, choose “Add a device”.",
+                )
             }
         }
         if s.nearby_active {
             row(gap: .related, align: .center) {
                 ui.Spinner(beside: .body)
+                ui.Text("Connecting to your other device…", live: .polite)
+            }
+        } else {
+            stack(gap: .related) {
+                ui.Labelled("Code from your other device") {
+                    ui.TextInput(
+                        bind: code,
+                        placeholder: "Paste code",
+                        secret: true,
+                        verbatim: true,
+                    ) {
+                        on changed(typed): session.enter_secret(
+                            s,
+                            field: "nearby-code",
+                            value: typed,
+                        )
+                        on submit: if code.trim() != "" { session.retry(s) } else { set(code, "") }
+                    }
+                }
                 ui.Text(
-                    "Waiting for your other device to add this computer…",
+                    "Codes last 10 minutes. Keep yours private.",
+                    role: .caption,
                     secondary: true,
-                    live: .polite,
                 )
+            }
+            if s.nearby_failure_title != "" {
+                ui.Banner(s.nearby_failure_title, message: s.nearby_failure_message, kind: .error)
+            } else if s.error != "" {
+                ui.Text(s.error, live: .polite)
             }
         }
     }
@@ -1240,13 +1250,15 @@ view footer(s: session.Setup, full_screen: Bool, can_join: Bool) {
             }
         }
     } else if s.step == "nearby" {
-        actions {
-            back_button(s)
+        row(gap: .related, align: .center) {
             if s.nearby_active {
-                ui.Button("Cancel") {
+                spacer
+                ui.Button("Cancel", key: "Escape") {
                     on press: session.cancel(s)
                 }
             } else {
+                back_button(s)
+                spacer
                 ui.Button(
                     "Join",
                     role: .primary,

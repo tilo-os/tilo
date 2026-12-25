@@ -570,10 +570,7 @@ fn escape_goes_back_only_where_setup_can_go_back() {
     press(&mut session, USE_EXISTING);
     shows(&mut session, EXISTING);
     for (way, title) in [
-        (
-            "Use a code from another device",
-            "Add this computer with a code",
-        ),
+        ("Use a code from another device", "Link this device"),
         (
             "Enter your recovery key",
             "Type or paste the 24 words in order.",
@@ -699,7 +696,7 @@ fn the_nearby_page_says_why_a_join_did_not_start() {
     let mut session = session_with(ceremony);
     press(&mut session, USE_EXISTING);
     press(&mut session, "Use a code from another device");
-    shows(&mut session, "Add this computer with a code");
+    shows(&mut session, "Link this device");
     dimmed(&mut session, "Join");
     let field = session
         .a11y_windows()
