@@ -32,17 +32,18 @@ check_fit() {
   local fit=$1 selected compatible expected_board
   case "$board" in
     orangepi-5*) expected_board=xunlong,$board ;;
-    rock-5a|rock-5c|rock-5-itx) expected_board=radxa,$board ;;
+    rock-3c|rock-5a|rock-5c|rock-5-itx) expected_board=radxa,$board ;;
     nanopi-r6c|nanopi-r6s) expected_board=friendlyarm,$board ;;
     odroid-m2) expected_board=hardkernel,odroid-m2 ;;
     armsom-sige7) expected_board=armsom,sige7 ;;
     cm3588-nas) expected_board=friendlyarm,cm3588-nas ;;
     coolpi-4b) expected_board=coolpi,pi-4b ;;
     indiedroid-nova) expected_board=indiedroid,nova ;;
-    nanopc-t6|nanopc-t6-lts|rock-5b|rock-5b-plus|rock-5t)
+    radxa-zero-3e|radxa-zero-3w|nanopc-t6|nanopc-t6-lts|rock-5b|rock-5b-plus|rock-5t)
       # SPL selects a configuration from the shared FIT by hardware ID.
       local node models expected_models
       case "$board" in
+        radxa-zero-*) expected_models=$'radxa,zero-3e\nradxa,zero-3w' ;;
         nanopc-*) expected_models=$'friendlyarm,nanopc-t6\nfriendlyarm,nanopc-t6-lts' ;;
         rock-*) expected_models=$'radxa,rock-5b\nradxa,rock-5b-plus\nradxa,rock-5t' ;;
       esac

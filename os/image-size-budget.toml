@@ -94,6 +94,15 @@ usr_bytes = 8_800_000_000
 [flavour.board-armsom-sige7]
 usr_bytes = 8_800_000_000
 
+[flavour.board-rock-3c]
+usr_bytes = 8_800_000_000
+
+[flavour.board-radxa-zero-3e]
+usr_bytes = 8_800_000_000
+
+[flavour.board-radxa-zero-3w]
+usr_bytes = 8_800_000_000
+
 [flavour.board-rock-5a]
 usr_bytes = 8_800_000_000
 
