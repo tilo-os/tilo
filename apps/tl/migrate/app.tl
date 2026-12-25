@@ -1233,12 +1233,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
             }
         } else if active and pending != "" and can_sign_in {
             if open != "" {
-                ui.Link(
-                    open,
-                    label: "Sign in on {x.title}'s page",
-                    icon: .arrow_up_right,
-                    role: .label,
-                )
+                ui.Link(open, label: "Sign in on {x.title}'s page", role: .label)
             }
             if code != "" {
                 text(code, role: .caption, secondary: true)
