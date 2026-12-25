@@ -289,6 +289,9 @@ impl DeviceContextStore {
 #[derive(Clone, Debug, Default)]
 struct PersonDeviceRuntime {
     intro_held_until_ms: Option<i64>,
+    // Continue may still be outstanding after the requested profile has
+    // finished. A later update must keep its ordinary review depth.
+    profile_requested: bool,
     stage: Option<String>,
     detail: Option<String>,
     briefing_ready: bool,
@@ -416,16 +419,26 @@ impl DeviceContextRuntime {
         Self::finish_status(status);
     }
 
+    // A summary may also be the provisional inventory of an upload.
+    // Require a matching review for every contributing device, including
+    // when rebuilding the status after a restart.
+    fn has_briefing(status: &DeviceContextStatus) -> bool {
+        status.has_context
+            && !status.distillation_pending
+            && !status.life_summary.trim().is_empty()
+            && status.devices.iter().all(|d| {
+                d.present_sources.is_empty()
+                    || (!d.content_hash.is_empty() && d.distilled_hash == d.content_hash)
+            })
+    }
+
     fn finish_status(status: &mut DeviceContextStatus) {
         if !status.distillation_pending && status.distillation_stage.as_deref() == Some("queued") {
             status.distillation_stage = None;
             status.distillation_detail = None;
         }
-        if !status.distillation_pending
-            && status.distillation_stage.is_none()
-            && !status.life_summary.trim().is_empty()
-        {
-            status.briefing_ready = true;
+        if status.distillation_stage.is_none() || status.briefing_ready {
+            status.briefing_ready = Self::has_briefing(status);
         }
     }
 }
@@ -964,6 +977,7 @@ impl PersonServices {
     pub fn set_device_onboarding_hold(&self, person: &[u8; 32], held: bool) {
         self.inner.device_context_runtime.with(person, |e, now| {
             e.intro_held_until_ms = held.then(|| now.saturating_add(ONBOARDING_HOLD_TTL_MS));
+            e.profile_requested = held;
         });
         self.inner.device_context.notify();
     }
@@ -979,6 +993,13 @@ impl PersonServices {
             .is_some_and(|e| e.check_hold(now))
     }
 
+    #[must_use]
+    pub fn device_profile_requested(&self, person: &[u8; 32]) -> bool {
+        self.inner
+            .device_context_runtime
+            .with(person, |e, now| e.profile_requested && e.check_hold(now))
+    }
+
     pub fn set_device_distillation_progress(
         &self,
         person: &[u8; 32],
@@ -991,18 +1012,6 @@ impl PersonServices {
                 stage.map(str::to_owned),
                 detail.map(str::to_owned),
                 briefing_ready,
-            );
-        });
-        self.inner.device_context.notify();
-    }
-
-    pub fn mark_device_briefing_ready(&self, person: &[u8; 32]) {
-        self.inner.device_context_runtime.with(person, |e, _| {
-            (e.intro_held_until_ms, e.stage, e.detail, e.briefing_ready) = (
-                None,
-                Some("ready".to_owned()),
-                Some("Your assistant is ready".to_owned()),
-                true,
             );
         });
         self.inner.device_context.notify();
@@ -1437,7 +1446,7 @@ impl PersonServices {
         let attempt = state.attempt(chosen)?.clone();
         let attempt_id = attempt.id.clone();
         let first_profile =
-            if attempt.state == initial::State::Fresh && self.is_device_onboarding_held(person) {
+            if attempt.state == initial::State::Fresh && self.device_profile_requested(person) {
                 self.profile_receipt(person, workspace, &state, chosen)
                     .await
             } else {
@@ -1904,11 +1913,31 @@ impl PersonServices {
                 Ok(((), true))
             },
         )?;
-        drop(guard);
         let mut status = store.status();
+        // Publish progress with the validated revision, before a new upload
+        // can replace it. Leave the hold for Continue. An optional Chat
+        // receipt has no authority over either.
+        if let Some(dispatch) = dispatch {
+            if dispatch.profile_review() == Some(true) {
+                self.inner
+                    .device_context_runtime
+                    .with(person, |e, _| e.profile_requested = false);
+            }
+            if DeviceContextRuntime::has_briefing(&status) {
+                self.set_device_distillation_progress(
+                    person,
+                    Some("ready"),
+                    Some("Your assistant is ready"),
+                    true,
+                );
+            } else {
+                self.set_device_distillation_progress(person, None, None, false);
+            }
+        }
         self.inner
             .device_context_runtime
             .overlay(person, &mut status);
+        drop(guard);
         Ok(status)
     }
 

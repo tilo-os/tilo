@@ -1,4 +1,5 @@
 //! A paired Mac asks the workspace directly. No restored store or seeded attempt.
+mod continuation;
 mod graph;
 
 use super::{

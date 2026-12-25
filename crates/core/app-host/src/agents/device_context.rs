@@ -6,6 +6,8 @@ mod bench;
 pub(super) mod briefing;
 mod evidence;
 mod handoff;
+#[cfg(test)]
+mod intro_tests;
 mod mcp_sweep;
 mod profile;
 mod prompts;
@@ -2346,7 +2348,7 @@ impl ServerAgents {
             .dispatch
             .as_ref()
             .and_then(ReviewDispatch::profile_review)
-            .unwrap_or_else(|| services.is_device_onboarding_held(&keeper));
+            .unwrap_or_else(|| services.device_profile_requested(&keeper));
         let now_ms = tilo_clock::unix_now_ms_i64();
         let runner = DistillRunner {
             host: self,
@@ -3013,8 +3015,7 @@ impl ServerAgents {
                 if !runner.is_current().await {
                     return;
                 }
-                if pending.is_live_reconcile && status.distillation_pending {
-                    services.set_device_distillation_progress(&keeper, None, None, false);
+                if !status.briefing_ready {
                     return;
                 }
                 tracing::info!(
@@ -3023,14 +3024,14 @@ impl ServerAgents {
                     corrections = parsed.corrections_count, open_ctas, proposed_ctas, withdrawn_proposals,
                     "distilled synced device context"
                 );
-                if quick
-                    || kept_count == 0
-                    || summary.trim().is_empty()
-                    || !self
-                        .post_distilled_intro_briefing(&workspace, workspace_id, keeper, &assistant)
-                        .await
-                {
-                    services.mark_device_briefing_ready(&keeper);
+                if !quick && kept_count > 0 && !summary.trim().is_empty() {
+                    self.post_distilled_intro_briefing(
+                        &workspace,
+                        workspace_id,
+                        keeper,
+                        &assistant,
+                    )
+                    .await;
                 }
             }
             Err(error) => {
@@ -3136,14 +3137,14 @@ impl ServerAgents {
         workspace_id: WorkspaceId,
         keeper: [u8; 32],
         assistant: &Agent,
-    ) -> bool {
+    ) {
         let services = PersonServices::of(&self.workspaces);
         let day = services.person_day_in(&keeper, Some(workspace));
         if matches!(day.intro, Intro::Done { .. }) {
-            return false;
+            return;
         }
         let Some(device) = services.person_device(workspace_id, keeper).await else {
-            return false;
+            return;
         };
         let owner_hex = hex::encode(keeper);
         let waker = tilo_actions::remote::Caller::authenticated(keeper, device)
@@ -3158,12 +3159,6 @@ impl ServerAgents {
             diagram & proposed Tilo agents, Chairman's candor & ownership calls (including any \
             Say-vs-Do drift), Sharpest CEO decisions & active blockers/open loops, and an honest \
             short note on blind spots / unconnected live channels. Do NOT start or end with a question.";
-        services.set_device_distillation_progress(
-            &keeper,
-            Some("briefing"),
-            Some("Writing your opening briefing…"),
-            false,
-        );
         let provider = WorkspaceActionProvider::new(self.actions.clone(), workspace_id);
         let route = DocumentRoute {
             app_id: CHAT.to_owned(),
@@ -3195,11 +3190,9 @@ impl ServerAgents {
                     tracing::debug!(%workspace, %error, "could not transition intro state after briefing");
                 }
                 tracing::info!(target: "tilo_app_host::agents", %workspace, "posted distilled onboarding briefing turn");
-                true
             }
             Err(error) => {
                 tracing::warn!(target: "tilo_app_host::agents", %workspace, %error, "distilled onboarding briefing skipped or already posted");
-                false
             }
         }
     }

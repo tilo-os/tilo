@@ -144,7 +144,7 @@ impl ReviewDispatch {
         // choice for the whole dispatch and record it with that first claim.
         let profile = match &claim {
             Claim::Upload(a) if a.state == State::Fresh => {
-                Some(services.is_device_onboarding_held(person))
+                Some(services.device_profile_requested(person))
             }
             Claim::Upload(a) if !a.legacy => Some(a.profile),
             _ => None,
