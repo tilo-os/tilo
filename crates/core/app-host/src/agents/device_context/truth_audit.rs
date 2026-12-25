@@ -225,7 +225,7 @@ pub(super) fn completion_passage(text: &str, quote: &str) -> bool {
     let Some((prefix, suffix)) = text.split_once(quote) else {
         return false;
     };
-    let boundary = ['.', '!', '?', '\n', '—', '|'];
+    let boundary = ['.', '!', '?', '。', '！', '？', '\n', '—', '|'];
     let before = prefix.rsplit(boundary).next().unwrap_or_default();
     let after = if quote.ends_with(boundary) {
         ""
@@ -236,7 +236,7 @@ pub(super) fn completion_passage(text: &str, quote: &str) -> bool {
         .replace('’', "'")
         .to_lowercase();
     if review::outstanding(&sentence)
-        || sentence.contains('?')
+        || sentence.contains(['?', '？'])
         || sentence.contains("n't ")
         || sentence.contains("'ll ")
     {

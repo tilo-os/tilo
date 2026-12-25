@@ -129,11 +129,12 @@ pub fn statements(mut text: &str) -> impl Iterator<Item = &str> {
             return None;
         }
         let end = text
-            .match_indices(['.', '!', '?'])
-            .filter_map(|(i, end)| i.checked_add(end.len()))
-            .find(|&i| {
-                text.get(i..)
-                    .is_some_and(|tail| tail.starts_with(char::is_whitespace))
+            .match_indices(['.', '!', '?', '。', '！', '？'])
+            .find_map(|(i, end)| {
+                let next = i.checked_add(end.len())?;
+                (matches!(end, "。" | "！" | "？")
+                    || text.get(next..)?.starts_with(char::is_whitespace))
+                .then_some(next)
             })
             .unwrap_or(text.len());
         let (sentence, rest) = text.split_at(end);
