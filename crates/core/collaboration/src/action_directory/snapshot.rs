@@ -112,15 +112,17 @@ fn directory_name<'r>(shared: &HashSet<String>, resource: &'r ResourceSpec) -> &
     }
 }
 
+type Address<'a> = (&'a str, &'a str);
+
 struct Builder<'a, F> {
     effective: effective::Builder,
     snapshot: ActionDirectorySnapshot,
     descriptors: &'a [ActionDescriptor],
     /// Each descriptor by the address it was published at.
-    by_address: HashMap<ActionAddress, usize>,
+    by_address: HashMap<Address<'a>, usize>,
     /// Each descriptor by its resource's own id: what an explicit
     /// disclosure names, one of several where that id is shared.
-    by_own_id: HashMap<ActionAddress, Vec<usize>>,
+    by_own_id: Option<HashMap<Address<'a>, Vec<usize>>>,
     /// [`shared_names`] of the publication.
     shared: HashSet<String>,
     offset: usize,
@@ -136,13 +138,12 @@ impl<F: Fn(&ResourceSpec) -> Option<ActionAddress>> Builder<'_, F> {
         self.effective.resource(resource);
         let name = directory_name(&self.shared, resource);
         let start = self.offset;
-        let mut actions = Vec::new();
+        let mut actions = Vec::with_capacity(resource.actions.len());
         let mut first_view: Option<usize> = None;
         for action in &resource.actions {
-            let address = ActionAddress::new(name, &action.id);
             if let Some(index) = self
                 .by_address
-                .get(&ActionAddress::new(resource.id.as_str(), &action.id))
+                .get(&(resource.id.as_str(), action.id.as_str()))
                 .copied()
                 && let Some(descriptor) = self.descriptors.get(index)
             {
@@ -177,6 +178,7 @@ impl<F: Fn(&ResourceSpec) -> Option<ActionAddress>> Builder<'_, F> {
                     }),
                     descriptor: Some(exported),
                 });
+                let address = ActionAddress::new(name, &action.id);
                 self.snapshot.order.push(address.clone());
                 self.snapshot.actions.insert(address, Arc::clone(&row));
                 actions.push(row);
@@ -193,12 +195,31 @@ impl<F: Fn(&ResourceSpec) -> Option<ActionAddress>> Builder<'_, F> {
         let visible = match explicit {
             // The disclosure names the resource by its own id: the one action of
             // this subtree it names.
-            Some(address) => self.by_own_id.get(&address).and_then(|indices| {
-                indices
-                    .iter()
-                    .copied()
-                    .find(|index| *index >= start && *index < self.offset)
-            }),
+            Some(address) => {
+                // A publication using only view contracts never needs this second
+                // index. Build it on the first explicit disclosure, in survey order.
+                let by_own_id = self.by_own_id.get_or_insert_with(|| {
+                    let mut index = HashMap::new();
+                    for (at, descriptor) in self.descriptors.iter().enumerate() {
+                        index
+                            .entry((
+                                descriptor.domain_resource(),
+                                descriptor.address.action.as_str(),
+                            ))
+                            .or_insert_with(Vec::new)
+                            .push(at);
+                    }
+                    index
+                });
+                by_own_id
+                    .get(&(address.resource.as_str(), address.action.as_str()))
+                    .and_then(|indices| {
+                        indices
+                            .iter()
+                            .copied()
+                            .find(|index| *index >= start && *index < self.offset)
+                    })
+            }
             None => first_view,
         };
         let exposed =
@@ -350,26 +371,21 @@ impl ActionDirectorySnapshot {
     ) -> Self {
         let mut builder = Builder {
             effective: effective::Builder::new(),
-            snapshot: Self::default(),
+            snapshot: Self {
+                actions: HashMap::with_capacity(descriptors.len()),
+                order: Vec::with_capacity(descriptors.len()),
+                ..Self::default()
+            },
             descriptors,
             by_address: descriptors
                 .iter()
                 .enumerate()
-                .map(|(index, descriptor)| (descriptor.address.clone(), index))
+                .map(|(index, descriptor)| {
+                    let address = &descriptor.address;
+                    ((address.resource.as_str(), address.action.as_str()), index)
+                })
                 .collect(),
-            by_own_id: descriptors.iter().enumerate().fold(
-                HashMap::new(),
-                |mut by_own_id: HashMap<ActionAddress, Vec<usize>>, (index, descriptor)| {
-                    by_own_id
-                        .entry(ActionAddress::new(
-                            descriptor.domain_resource(),
-                            &descriptor.address.action,
-                        ))
-                        .or_default()
-                        .push(index);
-                    by_own_id
-                },
-            ),
+            by_own_id: None,
             shared: shared_names(resources),
             offset: 0,
             visibility,

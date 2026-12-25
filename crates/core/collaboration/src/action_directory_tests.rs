@@ -44,6 +44,51 @@ fn query() -> ActionDirectoryQuery {
     }
 }
 
+#[test]
+fn explicit_disclosure_uses_the_action_in_its_own_subtree() {
+    use tilo_actions::{Audience, ResourceSemanticIdentity};
+
+    // Two components publish the same domain address with different visibility.
+    let panel = |id: &str, audience| {
+        let mut card = ResourceSpec::new(format!("{id}/card"), "test.card", "Card")
+            .with_action(action("show", "Show", OperationKind::View).for_audience(audience));
+        card.semantic_identity = ResourceSemanticIdentity::new("test.card", "shared");
+        ResourceSpec::new(id, "test.panel", "Panel").with_child(card)
+    };
+    let resources = [
+        panel("left", Audience::People),
+        panel("right", Audience::Agents),
+    ];
+    let descriptors = tilo_actions::api::survey(&resources);
+    let snapshot = ActionDirectorySnapshot::build(&resources, &descriptors, |resource| {
+        (resource.kind == "test.panel").then(|| ActionAddress::new("shared", "show"))
+    });
+    let visible: Vec<_> = snapshot
+        .roots
+        .iter()
+        .map(|row| {
+            (
+                row.resource.as_str(),
+                row.visibility.as_ref().unwrap().contract.audience(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        visible,
+        [("left", Audience::People), ("right", Audience::Agents)]
+    );
+    assert!(
+        snapshot
+            .actions
+            .contains_key(&ActionAddress::new("right/card", "show"))
+    );
+    assert!(
+        !snapshot
+            .actions
+            .contains_key(&ActionAddress::new("shared", "show"))
+    );
+}
+
 tilo_test_env::scenario! {
     /// The action directory an app published, each case on a directory of its own.
     fn a_published_directory_pages_finds_and_resolves_its_resources;
