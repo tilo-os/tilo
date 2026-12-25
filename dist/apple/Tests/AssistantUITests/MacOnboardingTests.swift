@@ -198,6 +198,24 @@ final class MacOnboardingTests: XCTestCase {
         try await visit.assertWrites(["create-agent", "set-assignments", "finish-intro", "finish-intro"])
     }
 
+    func testFinishMustPersistInThisProfileBeforeDismissingPersonalization() async throws {
+        let visit = try open("{held:false,receiptOnly:true}")
+        defer { visit.close() }
+        try await visit.chooseModel()
+        let next = AssistantWords.setupMacContinue.said, finish = AssistantWords.setupFinish.said
+        await visit.drive.until("released briefing") { visit.drive.has(next, role: "AXButton") }
+        visit.drive.press(next, role: "AXButton")
+        await visit.drive.until("Personalize") { visit.drive.has(finish, role: "AXButton") }
+        visit.drive.press(finish, role: "AXButton")
+        await visit.drive.until("the read disagrees with the receipt") { visit.model.problem != nil }
+        XCTAssertEqual(visit.model.day?.intro, .notStarted)
+        XCTAssertTrue(visit.model.isInSetupProcess)
+        try await visit.assertWrites(["create-agent", "set-assignments", "finish-intro"])
+        try await visit.run("records.receiptOnly = false")
+        try await visit.finish()
+        try await visit.assertWrites(["create-agent", "set-assignments", "finish-intro", "finish-intro"])
+    }
+
     private var approve: String { AssistantWords.learnApprove.said(["version": "7"]) }
 
     private func review(_ visit: Visit, intro: AssistantCore.DayIntro = .notStarted) async throws {
@@ -460,6 +478,7 @@ final class MacOnboardingTests: XCTestCase {
         case 'assistant.day read': return done(day());
         case 'assistant.day finish-intro':
           if (records.partial) return done({zone:''});
+          if (records.receiptOnly) return done({zone:'',intro:{state:'done'}});
           records.intro = 'done'; return done(day());
         case 'assistant.context analysis-offer':
         case 'assistant.context analyze-once': {

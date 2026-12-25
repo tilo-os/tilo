@@ -543,7 +543,14 @@ public final class MacContextCoordinator {
     // MARK: Scraping & Syncing
 
     public func scanAndSyncNow(forceUpload: Bool = true) async throws {
+        guard let scope = current else { return }
         try await scan(explicit: true, forceUpload: forceUpload)
+        // The first saved upload can be waiting for approval without a worker
+        // or a retry grant. Read the offer just as we do on a later visit.
+        if current == scope, !state.hasCompletedOnboardingStep, state.distillationPending,
+           state.reviewRetry == nil, state.analysisFailed || state.contextCheck == .unfinished {
+            await refreshRemoteStatus()
+        }
     }
 
     private func scan(explicit: Bool, forceUpload: Bool) async throws {
