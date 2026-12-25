@@ -318,6 +318,12 @@ then builds its own trust and image layers. A [hardware profile](../os/hardware/
 describes a device. Check `release_boards` in the layer definitions for
 separate release builds. Device qualification still requires real hardware.
 
+The shared ARM64 and Apple development bases use the OS image’s clock.
+A commit that changes only a board profile or disk verifier can reuse those
+bases. The final board build sets the revision and update origin. It checks
+the exported revision and filesystem layers before installing the disk.
+The generic development VM still uses commit time to order its updates.
+
 For example, an Orange Pi 5 Max development disk takes two parallel paths on
 ARM64. The desktop and system build feeds `os-board-base-aarch64` while
 `os-rockchip-loader-orangepi-5-max` builds Trusted Firmware-A and U-Boot.
