@@ -44,11 +44,22 @@ final class MacOnboardingTests: XCTestCase {
             host.sizingOptions = []
             window.contentView = host
             engine.view.loadHTMLString("""
-                <!doctype html><html data-arrival="done" data-entry="open">
+                <!doctype html><html>
+                <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:">
+                <script type="importmap">\(try MacAnalysisPeer.imports.get())</script>
                 <span id="status"></span><div id="semantics"></div>
                 <script>
                 window.records = \(records);
                 \(MacOnboardingTests.page)
+                </script>
+                <script type="module">
+                try {
+                  if (records.full) {
+                    \(MacAnalysisPeer.start)
+                  } else tiloNativeHost.device(device);
+                  location.hash = '#/w/press/so.tilo.chat';
+                  Object.assign(document.documentElement.dataset,{arrival:'done',entry:'open'});
+                } catch (error) { window.fixtureFailure = String(error); }
                 </script></html>
                 """, baseURL: URL(string: site + "/app/"))
         }
@@ -72,6 +83,10 @@ final class MacOnboardingTests: XCTestCase {
         func chooseModel(intro: AssistantCore.DayIntro = .notStarted) async throws {
             let label = "Cedar, Example"
             await drive.until("the new owner's model") { self.drive.has(label, role: "AXButton") }
+            if !drive.has(label, role: "AXButton") {
+                let error = try await run("return window.fixtureFailure || 'No page peer'")
+                throw NSError(domain: error, code: 1)
+            }
             try await assertWrites(["create-agent"])
             drive.press(label, role: "AXButton")
             await drive.until("the Mac step") { self.model.needsMacContextSetup && self.model.day?.intro == intro }
@@ -221,6 +236,10 @@ final class MacOnboardingTests: XCTestCase {
     private func review(_ visit: Visit, intro: AssistantCore.DayIntro = .notStarted) async throws {
         try await visit.chooseModel(intro: intro)
         await visit.drive.until("review of the current saved version") { visit.drive.has(self.approve, role: "AXButton") }
+        guard visit.drive.has(approve, role: "AXButton") else {
+            let calls = try await visit.run("return wire.join(',')")
+            throw NSError(domain: "No approval after " + calls, code: 1)
+        }
         await visit.drive.settle()
         XCTAssertTrue(visit.drive.shows(AssistantWords.learnCost.said))
         XCTAssertTrue(visit.drive.shows(AssistantWords.learnScope.said))
@@ -249,6 +268,11 @@ final class MacOnboardingTests: XCTestCase {
             visit.drive.press(next, role: "AXButton")
             try await visit.finish()
             try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once", "distill", "finish-intro"])
+            let observations = try await visit.run("""
+                return wire.filter(a => a.startsWith('observe:') || a === 'finish-intro').join(',')
+                """)
+            XCTAssertTrue(observations.contains("observe:analyze-once,observe:status"))
+            XCTAssertTrue(observations.contains("observe:status,finish-intro,observe:status"))
             records = try await visit.run("return JSON.stringify(records)")
         }
         try await checkRestart(records)
@@ -435,6 +459,66 @@ final class MacOnboardingTests: XCTestCase {
         }
     }
 
+    func testPeerRejectsAChangedOwnerExpiredOfferOldHostAndForeignStatus() async throws {
+        for scenario in ["oldHost", "expired", "move", "foreign"] {
+            snapshot.forget()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            let visit = try open("{held:false,stopped:true,full:3,\(scenario):\(scenario != "move")}")
+            defer { visit.close() }
+            if scenario == "foreign" || scenario == "move" {
+                try await review(visit)
+                if scenario == "move" { try await visit.run("records.move = true") }
+                visit.drive.press(approve, role: "AXButton")
+                await visit.drive.until("foreign status observation refused") {
+                    visit.model.macContext.contextCheck == .unavailable
+                }
+            } else {
+                try await visit.chooseModel()
+                await visit.drive.until("only a passive check") {
+                    visit.drive.has(AssistantWords.checkAssistant.said, role: "AXButton")
+                }
+            }
+            XCTAssertFalse(visit.drive.has(approve, role: "AXButton"))
+            XCTAssertFalse(visit.drive.has(AssistantWords.setupMacContinue.said, role: "AXButton"))
+            try await visit.assertWrites(["create-agent", "set-assignments"] + (scenario == "foreign" ? ["analyze-once"] : []))
+        }
+    }
+
+    func testPeerPreclaimRefusalRequiresFreshOfferAndSeparatePress() async throws {
+        let visit = try open("{held:false,stopped:true,full:3,preclaim:true}")
+        defer { visit.close() }
+        try await review(visit)
+        guard case .offered(let first) = visit.model.macContext.learning else { return XCTFail("No offer") }
+        visit.drive.press(approve, role: "AXButton")
+        await visit.drive.until("proved no start") { visit.model.macContext.learning == .held }
+        visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+        await visit.drive.until("a new offer") { visit.drive.has(self.approve, role: "AXButton") }
+        await visit.source.approveMacLearning(first)
+        try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
+        visit.drive.press(approve, role: "AXButton")
+        await visit.drive.until("one accepted review") { visit.model.macContext.isBriefingReady }
+        try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once", "analyze-once"])
+    }
+
+    func testPeerDeadlineRecoversOnlyFromVerifiedReadsAndThenFinishes() async throws {
+        let visit = try open("{held:false,stopped:true,full:3,late:true}")
+        defer { visit.close() }
+        try await review(visit)
+        visit.drive.press(approve, role: "AXButton")
+        await visit.drive.until("pending after the peer deadline") { visit.model.macContext.learning == .consumed }
+        XCTAssertFalse(visit.drive.has(approve, role: "AXButton"))
+        try await visit.run("records.published = true")
+        visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+        let next = AssistantWords.setupMacContinue.said
+        await visit.drive.until("a passive receipt and signed briefing") { visit.drive.has(next, role: "AXButton") }
+        visit.drive.press(next, role: "AXButton")
+        try await visit.finish()
+        try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once", "finish-intro"])
+        let observations = try await visit.run("return wire.filter(a => a.startsWith('observe:')).join(',')")
+        XCTAssertTrue(observations.contains("observe:status"))
+        XCTAssertFalse(observations.contains("observe:analyze-once"))
+    }
+
     func testMissingDailyLimitExplainsTheWorkspaceDecisionWithoutSettingIt() async throws {
         let visit = try open("{held:false,stopped:true,full:3,limitMissing:true}")
         defer { visit.close() }
@@ -495,7 +579,6 @@ final class MacOnboardingTests: XCTestCase {
     }
 
     private static let page = #"""
-    location.hash = '#/w/press/so.tilo.chat';
     const person = '7d'.repeat(32), workspace = 'press';
     const primary = {id:'assistant', keeper:{person}, state:'active', on_host:true};
     const done = value => ({state:'succeeded',invocation:'receipt',output:{value}});
@@ -531,17 +614,24 @@ final class MacOnboardingTests: XCTestCase {
           records.intro = 'done'; return done(day());
         case 'assistant.context analysis-offer':
         case 'assistant.context analyze-once': {
-          if (records.full !== 3 || !options?.strict || !options.invocation || args.version !== 3) return unknown();
-          const receipt = value => ({...done(value),invocation:options.invocation});
+          if (records.full !== 3 || records.oldHost || args.version !== 3) return unknown();
+          const receipt = done;
           if (action === 'analysis-offer') {
+            if (records.expired) return receipt({...offer,expiresAtMs:Date.now()-1});
             if (records.limitMissing) return receipt({state:'held',reason:'spendLimitRequired'});
             if (records.refused) return receipt({state:'held',reason:'unverifiedUpload'});
+            if (records.attempt && records.late && !records.published) return receipt({state:'consumed'});
             if (records.attempt && !records.uncertain) return receipt(records.lost ? {state:'consumed'} :
               {state:'learned',facts:records.different ? 2 : 5});
             return receipt(offer);
           }
           if (records.attempt || args.offerId !== offer.offerId || args.expiresAtMs !== offer.expiresAtMs ||
               args.approval !== 'learnFromCurrentSavedVersionOnce') return unknown();
+          if (records.preclaim) {
+            records.preclaim = false;
+            offer.offerId = 'cd'.repeat(32);
+            return receipt({state:'notStarted',reason:'changed'});
+          }
           records.attempt = true;
           if (records.lost || records.uncertain) return unknown();
           records.stopped = false;
@@ -562,10 +652,7 @@ final class MacOnboardingTests: XCTestCase {
             if (records.noStage) delete status.distillationStage;
             Object.assign(status.devices[0], {distillationPending:true,distilledHash:'v3'});
           }
-          if (records.full === 3) {
-            if (!options?.strict || !options.invocation || args != null) return unknown();
-            return {...done(status),invocation:options.invocation};
-          }
+          if (args != null) return unknown();
           return done(status);
         }
         case 'assistant.context distill':
@@ -590,7 +677,6 @@ final class MacOnboardingTests: XCTestCase {
         }
         return unknown();
       }};
-    tiloNativeHost.device(device);
     """#
 }
 #endif
