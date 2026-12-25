@@ -347,8 +347,8 @@ tilo_test_env::scenario! {
         enter_secret(&mut ceremony, "nearby-code", "K7Q-MX2P");
         let epoch = ceremony.page().epoch;
         act(&mut ceremony, OnboardingEffect::Retry);
-        let failure = ceremony.nearby_failure.clone().expect("a designed failure");
-        assert_eq!(failure.cause, crate::nearby::NearbyCause::Wrong);
+        let failure = ceremony.nearby_failure.expect("a designed failure");
+        assert_eq!(failure, crate::nearby::NearbyFailure::Wrong);
         assert_eq!(ceremony.error(), Some(failure.message().as_str()));
         assert!(ceremony.ticket.lock().unwrap().is_empty());
         assert!(ceremony.nearby.is_none());
@@ -368,58 +368,53 @@ tilo_test_env::scenario! {
         assert!(ceremony.nearby_failure.is_none());
     }
 
-    phase a_used_code_says_to_make_a_new_one_and_offers_join_again;
+    phase refused_codes_offer_a_retry_without_exposing_the_daemon_reply;
     {
-        let account = crate::nearby::tests::Account::new();
-        let _daemon = DeviceDaemon::logging_in(
-            &account.paths,
-            Login::Refuse(
-                "Your device didn't take this ticket: this ticket was used already: ask for a new one.",
-            ),
-            false,
-        )
-        .expect("the daemon's socket");
-        let (mut ceremony, identity_dir) = joining(&account);
-        act(&mut ceremony, OnboardingEffect::choose("existing"));
-        act(&mut ceremony, OnboardingEffect::choose("nearby"));
-        enter_secret(&mut ceremony, "nearby-code", &a_code());
-        act(&mut ceremony, OnboardingEffect::Retry);
-        step_until(&mut ceremony, "the join to start", |ceremony| {
-            ceremony.nearby.is_some() || ceremony.nearby_failure.is_some()
-        });
-        step_until(&mut ceremony, "the refusal to arrive", |ceremony| {
-            ceremony.nearby.is_none()
-        });
-        let failure = ceremony
-            .nearby_failure
-            .clone()
-            .expect("the refusal is one a person acts on");
-        assert_eq!(failure.cause, crate::nearby::NearbyCause::Used);
-        assert_eq!(ceremony.error(), Some(failure.message().as_str()));
-        assert_eq!(ceremony.page().screen, Screen::Nearby);
-        assert_eq!(
-            ceremony.page().reading(false)["nearby_failure_title"],
-            failure.title()
-        );
-        assert!(
-            failure.title().contains("already used"),
-            "the cause is what the page leads with: {}",
-            failure.title()
-        );
-        assert!(
-            failure.message().contains("Add a device"),
-            "the message says how to get a new code: {}",
-            failure.message()
-        );
-        assert_eq!(
-            ceremony.page().step(),
-            Step::Nearby,
-            "Join is offered again"
-        );
-        assert!(
-            tilo_identity::store::resolve_active_identity(&identity_dir).is_none(),
-            "a refused code adds nothing"
-        );
+        use crate::nearby::NearbyFailure;
+        for (reply, expected) in [
+            ("Your device didn't take this ticket: this ticket was used already: ask for a new one.", NearbyFailure::Used),
+            ("unexpected response to tilo1private", NearbyFailure::Unknown),
+        ] {
+            let account = crate::nearby::tests::Account::new();
+            let _daemon = DeviceDaemon::logging_in(&account.paths, Login::Refuse(reply), false)
+                .expect("the daemon's socket");
+            let (mut ceremony, identity_dir) = joining(&account);
+            act(&mut ceremony, OnboardingEffect::choose("existing"));
+            act(&mut ceremony, OnboardingEffect::choose("nearby"));
+            enter_secret(&mut ceremony, "nearby-code", &a_code());
+            act(&mut ceremony, OnboardingEffect::Retry);
+            step_until(&mut ceremony, "the join to start", |ceremony| {
+                ceremony.nearby.is_some() || ceremony.nearby_failure.is_some()
+            });
+            step_until(&mut ceremony, "the refusal to arrive", |ceremony| {
+                ceremony.nearby.is_none()
+            });
+            let failure = ceremony.nearby_failure.expect("a reason to retry");
+            assert_eq!(failure, expected);
+            assert_eq!(ceremony.error(), Some(failure.message().as_str()));
+            let page = ceremony.page();
+            assert_eq!(page.screen, Screen::Nearby);
+            let reading = page.reading(false);
+            assert_eq!(reading["nearby_failure_title"], failure.title());
+            assert!(!reading.to_string().contains("tilo1private"));
+            if expected == NearbyFailure::Used {
+                assert!(failure.title().contains("already used"));
+            }
+            assert!(
+                failure.message().contains("Add a device"),
+                "the message says how to get a new code: {}",
+                failure.message()
+            );
+            assert_eq!(
+                ceremony.page().step(),
+                Step::Nearby,
+                "Join is offered again"
+            );
+            assert!(
+                tilo_identity::store::resolve_active_identity(&identity_dir).is_none(),
+                "a refused code adds nothing"
+            );
+        }
     }
 
     phase cancelling_a_join_stops_setup_waiting;

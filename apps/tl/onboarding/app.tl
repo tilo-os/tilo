@@ -30,9 +30,10 @@ fn panel_height(s: session.Setup, large: Bool) -> Float {
         if large { 672.0 } else { 512.0 }
     } else if large {
         672.0
-    } else if s.step == "ready" or s.step == "backup" {
+    } else if s.step == "ready" or s.step == "backup" or s.step == "nearby" {
+        // Leave room for recovery instructions without moving the code field.
         480.0
-    } else if s.step == "intro" or s.step == "nearby" {
+    } else if s.step == "intro" {
         400.0
     } else {
         // Restore, protection, the recovery key, and the formats offer hold
