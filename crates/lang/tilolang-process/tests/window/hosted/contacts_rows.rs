@@ -224,7 +224,7 @@ fn the_window_follows_a_growing_book() {
     let mut measured = false;
     while previous < 600 {
         let before = root.borrow().stats().root_runs;
-        let (_, costs) = ui::tilo_actions::profiling::observe(|| {
+        let ((), costs) = ui::tilo_actions::profiling::observe(|| {
             session.host.turn();
             session.window.frame();
         });
