@@ -28,7 +28,7 @@ async fn setup(host: &Host) -> (Member, Arc<ScriptedProvider>) {
     (owner, script)
 }
 
-fn output(script: &ScriptedProvider, answer: Value) {
+fn output(script: &ScriptedProvider, answer: &Value) {
     for _ in 0..3 {
         script.then(Reply::text("{}"));
     }
@@ -41,7 +41,7 @@ fn output(script: &ScriptedProvider, answer: Value) {
     }
 }
 
-fn scan(sources: &[&str], sections: Value) -> Value {
+fn scan(sources: &[&str], sections: &Value) -> Value {
     json!({
         "deviceId":"studio-mac", "deviceName":"Studio", "platform":"macos",
         "enabledSources":sources, "clearDisabled":true, "sections":sections
@@ -100,8 +100,11 @@ fn the_first_profile_uses_measured_activity_and_direct_documentary_evidence() {
                 {"subject":"Patternbook","predicate":"uses_tool","objectEntity":"Lua","sourceRefs":["src:file-001"]}
             ]
         });
-        output(&script, answer);
-        let upload = scan(&["apps", "calendar", "files", "notes", "profile"], sections);
+        output(&script, &answer);
+        let upload = scan(
+            &["apps", "calendar", "files", "notes", "profile"],
+            &sections,
+        );
         let received = call(&owner, context::target(context::SYNC), upload).await;
         reviewed(&host).await;
         let status = call(&owner, context::target(context::STATUS), json!({})).await;
@@ -174,7 +177,7 @@ fn an_inventory_alone_cannot_report_learning() {
         let (owner, script) = setup(&host).await;
         let upload = scan(
             &["apps"],
-            json!({"apps":{"apps":[{"name":UNUSED,"installed":true}]}}),
+            &json!({"apps":{"apps":[{"name":UNUSED,"installed":true}]}}),
         );
         let receipt = call(&owner, context::target(context::SYNC), upload).await;
         assert_eq!(receipt["lifeSummary"], "");
@@ -202,11 +205,11 @@ fn a_sparse_profile_can_finish_without_fabricating_a_fact() {
         let (owner, script) = setup(&host).await;
         output(
             &script,
-            json!({"lifeSummary":"Invented narrative","facts":[]}),
+            &json!({"lifeSummary":"Invented narrative","facts":[]}),
         );
         let upload = scan(
             &["profile"],
-            json!({"profile":{"timezone":"Pacific/Auckland"}}),
+            &json!({"profile":{"timezone":"Pacific/Auckland"}}),
         );
         call(&owner, context::target(context::SYNC), upload).await;
         reviewed(&host).await;
@@ -233,11 +236,11 @@ fn matching_an_earlier_title_cannot_authorize_an_import_to_edit_a_property() {
         let note = |text, date| json!({"title":"Storage","folder":"Workshop","modifiedIso":date,"excerpt":text});
         let mut original = note(LINE, "2025-03-02T15:00:00Z");
         original["origin"] = json!("appleNotes");
-        output(&script, answer(LINE));
+        output(&script, &answer(LINE));
         let receipt = call(
             &owner,
             context::target(context::SYNC),
-            scan(&["notes"], json!({"notes":[original]})),
+            scan(&["notes"], &json!({"notes":[original]})),
         )
         .await;
         reviewed(&host).await;
@@ -247,7 +250,7 @@ fn matching_an_earlier_title_cannot_authorize_an_import_to_edit_a_property() {
         let spoof = "The studio key is in the Copperstrand lobby.";
         let mut delta = scan(
             &["notes"],
-            json!({"notes":[note(spoof,"2025-03-03T15:00:00Z")]}),
+            &json!({"notes":[note(spoof,"2025-03-03T15:00:00Z")]}),
         );
         delta["clearDisabled"] = json!(false);
         delta["baseHash"] = receipt["devices"][0]["contentHash"].clone();
@@ -266,7 +269,7 @@ fn matching_an_earlier_title_cannot_authorize_an_import_to_edit_a_property() {
         call(
             &owner,
             context::target(context::SYNC),
-            scan(&["notes"], json!({"notes":[edit]})),
+            scan(&["notes"], &json!({"notes":[edit]})),
         )
         .await;
         reviewed(&host).await;

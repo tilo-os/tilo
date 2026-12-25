@@ -11,7 +11,7 @@ const SORT: &str = "=== STAGE 2 OUTPUT: AUDITED SORTED & LABELED UNIVERSE";
 fn mixed_scan() -> Value {
     scan(
         &["notes", "profile"],
-        json!({
+        &json!({
             "profile":{"fullName":"Jo Wren","jobTitle":"Designer","organization":"Boxwood Press"},
             "notes":[
                 {"title":"Paper","folder":"Drafts","modifiedIso":"2025-01-06T12:00:00Z","origin":"appleNotes","excerpt":LINE},
