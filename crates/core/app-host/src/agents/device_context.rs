@@ -52,7 +52,7 @@ use self::prompts::{
     CRITICAL_REVIEW_SYSTEM_PROMPT, DISTILL_SYSTEM_PROMPT, STAGE2_SHARD_GOALS_COMMS_PROMPT,
     STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT, STAGE2_SHARD_PROJECTS_CODE_PROMPT,
     STAGE3_COMPANY_DIAGRAM_PROMPT, STAGE4_CEO_DIRECTIVE, build_stage2_shard_inputs,
-    format_stage2_sort_block, format_stage3_company_block, format_stage4_ceo_block,
+    format_stage3_company_block, format_stage4_ceo_block,
 };
 use super::discovery::primary_assistants;
 use super::turn_context::{AgentCaches, owns_workspace};
@@ -2525,6 +2525,7 @@ impl ServerAgents {
                 .run(
                     shards,
                     base_evidence,
+                    &pending.sections,
                     &mut stage_audit,
                     now_ms,
                     &format!("\n{}{question_instructions}", profile::PROFILE_FACTS),

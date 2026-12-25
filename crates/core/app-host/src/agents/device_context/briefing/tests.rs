@@ -617,3 +617,45 @@ fn approved_mixed_documents_keep_their_slots_and_cannot_update_an_apple_note() {
         1
     );
 }
+
+#[test]
+fn full_review_prices_the_complete_saved_projection_before_any_request() {
+    let mut model = ModelDescriptor::new(SOL);
+    model.context_window = Some(128_000);
+    model.max_output_tokens = Some(16_384);
+    let mut raw = saved();
+    let mut row = raw.notes.take().unwrap().remove(0);
+    row.origin = None;
+    for (lines, affordable) in [(12, true), (20, false)] {
+        raw.notes = Some(
+            (1..=250)
+                .map(|i| NoteItem {
+                    title: format!("Workshop {i}"),
+                    excerpt:
+                        "The press operator recorded grain direction and thickness for each sheet. "
+                            .repeat(lines),
+                    ..row.clone()
+                })
+                .collect(),
+        );
+        let prepared = Prepared::new(&raw, observed()).unwrap();
+        assert_eq!(prepared.evidence.note_slots().count(), 250);
+        let prices = prepared.estimate(&model).unwrap();
+        assert_eq!(prices.len(), 7);
+        let mut total = 0_u64;
+        for (i, (size, tokens)) in prices.into_iter().enumerate() {
+            if i >= 2 {
+                assert!(size > 200_000);
+            }
+            assert_eq!(tokens, 16_384);
+            let amount = tilo_model_gateway::pricing::estimated_max_cost_micros(
+                SOL,
+                estimated_text_tokens(size),
+                u64::from(tokens),
+            )
+            .unwrap();
+            total = total.checked_add(amount).unwrap();
+        }
+        assert_eq!(total <= 2_000_000, affordable, "{total}");
+    }
+}

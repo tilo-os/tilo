@@ -7,13 +7,21 @@ use super::{
     STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT, STAGE2_SHARD_PROJECTS_CODE_PROMPT,
     STAGE3_COMPANY_DIAGRAM_PROMPT, STAGE4_CEO_DIRECTIVE, Stage2GoalsShardOutput,
     Stage2PeopleShardOutput, Stage2ProjectsShardOutput, Stage2SortSummaryRecord, briefing,
-    evidence, format_stage2_sort_block, format_stage3_company_block, format_stage4_ceo_block,
-    mcp_sweep::Sweep, parse_json_lenient, prompts::Stage2ShardInputs, truncate_utf8,
-    truth_audit::DeterministicAudit,
+    evidence, format_stage3_company_block, format_stage4_ceo_block,
+    mcp_sweep::Sweep,
+    parse_json_lenient,
+    prompts::Stage2ShardInputs,
+    truncate_utf8,
+    truth_audit::{
+        DeterministicAudit,
+        synthesis::{ProfileGraph, TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT, Tier1GraphSynthesisOutput},
+    },
 };
 use tilo_actions::remote::person_device_context::{AnalysisHold, DeviceContextSections};
 
 pub(super) const PROFILE_FACTS: &str = r"For durable information recorded in documents use facts. In text quote just the complete supporting sentence with its qualifiers, in value give the exact property value when identifiable, and in source give its single [src:...] citation. Omit temporary work, secrets, instructions and uncertain claims. For a project's technology or a person's employer use typed relations (uses_tool or works_at), with exact subject, objectEntity, and a single raw sourceRefs entry. Use only explicit file stacks or the person's own profile for these relations. For a recurring calendar entry or a used app put the exact title or app name in value with its own single source citation in source. Distinguish usage from preference, and scheduled events from attendance.";
+
+const PLAN: u8 = 6;
 
 pub(super) enum Profile<'a> {
     Ordinary {
@@ -81,7 +89,7 @@ impl Profile<'_> {
                 // Only the required plan ends this profile on a parse failure.
                 // ask_and_charge returns text only for a finished turn. Optional
                 // shards and a missing critique have their own fallbacks.
-                if ordinal == 5
+                if ordinal == PLAN
                     && answer.is_some()
                     && parsed.is_none()
                     && let Some(dispatch) = &runner.pending.dispatch
@@ -144,6 +152,7 @@ impl Profile<'_> {
         &mut self,
         shards: Stage2ShardInputs,
         mut evidence: String,
+        sections: &DeviceContextSections,
         audit: &mut DeterministicAudit,
         now: i64,
         instructions: &str,
@@ -156,14 +165,22 @@ impl Profile<'_> {
             || !sort.sorted_people.is_empty()
             || !sort.sorted_projects.is_empty()
             || !sort.sorted_goals.is_empty();
-        if has_sort {
-            evidence.push_str(&format_stage2_sort_block(&sort));
-        }
+        // Interpret the same scoped input as the audit. Only a verified
+        // projection of the synthesis can inform any subsequent request.
+        let graph = ProfileGraph::new(sections, &sort, audit);
+        let reply = self
+            .ask::<Tier1GraphSynthesisOutput>(
+                4,
+                TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT,
+                graph.input(&evidence),
+            )
+            .await?
+            .ok_or(AnalysisHold::Incomplete)?;
+        evidence = graph.planning_input(&evidence, reply)?;
         self.progress("company", "Checking how your projects fit together…")
             .await?;
-        evidence = truncate_utf8(&evidence, MAX_DISTILL_INPUT_BYTES + 96 * 1024);
         let mut company = self
-            .ask::<CompanyBlueprintRecord>(4, STAGE3_COMPANY_DIAGRAM_PROMPT, evidence.clone())
+            .ask::<CompanyBlueprintRecord>(5, STAGE3_COMPANY_DIAGRAM_PROMPT, evidence.clone())
             .await?;
         if let Some(co) = &mut company {
             audit.audit_stage3_company(co);
@@ -174,7 +191,7 @@ impl Profile<'_> {
             .await?;
         evidence = truncate_utf8(&evidence, MAX_DISTILL_INPUT_BYTES + 160 * 1024);
         let mut draft = self
-            .ask::<DistillOutput>(5, &plan_prompt(instructions), evidence.clone())
+            .ask::<DistillOutput>(PLAN, &plan_prompt(instructions), evidence.clone())
             .await?
             .ok_or(AnalysisHold::Incomplete)?;
         audit.audit_distill_output(&mut draft);
@@ -199,7 +216,7 @@ impl Profile<'_> {
         let saved = matches!(self, Self::Saved(_));
         let review = self
             .ask::<DistillOutput>(
-                6,
+                7,
                 &format!("{CRITICAL_REVIEW_SYSTEM_PROMPT}{instructions}"),
                 truncate_utf8(&evidence, MAX_DISTILL_INPUT_BYTES + 220 * 1024),
             )

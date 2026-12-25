@@ -56,10 +56,24 @@ impl Prepared {
     }
 
     fn estimate(&self, model: &ModelDescriptor) -> Result<Vec<(u64, u32)>, AnalysisHold> {
+        use super::truth_audit::synthesis::{ProfileGraph, TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT};
+        use tilo_actions::remote::person_device_context::{
+            ANALYSIS_MAX_CALLS, Stage2SortSummaryRecord,
+        };
         let instructions = ground_instructions();
         let plan = super::profile::plan_prompt(&instructions);
         let critical = format!("{}{instructions}", prompts::CRITICAL_REVIEW_SYSTEM_PROMPT);
-        let prompts = [
+        // Price every known input, including the deterministic entity master,
+        // before any claim. Generated additions are priced again on dispatch.
+        let audit = DeterministicAudit::analyze(&self.evidence);
+        let sort = Stage2SortSummaryRecord::default();
+        let graph = ProfileGraph::new(&self.evidence, &sort, &audit);
+        let graph_bytes = graph.input(&self.base).len();
+        let plan_bytes = graph_bytes
+            .saturating_add(prompts::format_stage3_company_block(&Default::default()).len());
+        let critique_bytes = plan_bytes
+            .saturating_add(prompts::format_stage4_ceo_block(&DistillOutput::default()).len());
+        let prompts: [(&str, usize); ANALYSIS_MAX_CALLS as usize] = [
             (
                 prompts::STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT,
                 self.shards.people_input.len(),
@@ -72,9 +86,10 @@ impl Prepared {
                 prompts::STAGE2_SHARD_GOALS_COMMS_PROMPT,
                 self.shards.goals_input.len(),
             ),
-            (prompts::STAGE3_COMPANY_DIAGRAM_PROMPT, self.base.len()),
-            (&plan, self.base.len()),
-            (&critical, self.base.len()),
+            (TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT, graph_bytes),
+            (prompts::STAGE3_COMPANY_DIAGRAM_PROMPT, graph_bytes),
+            (&plan, plan_bytes),
+            (&critical, critique_bytes),
         ];
         prompts
             .into_iter()
@@ -245,6 +260,7 @@ pub(in crate::agents) async fn execute_analysis(
         .run(
             shards,
             base,
+            &evidence,
             &mut audit,
             input.observed_at_ms,
             &ground_instructions(),
