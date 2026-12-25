@@ -541,7 +541,15 @@ mod session_tests {
         let request = with_place("Book the venue", &work.task.work, &place);
         assert!(request.contains("not your first session"), "{request}");
         assert!(request.contains("$0.75 of $1.00 is left"), "{request}");
-        assert!(request.contains("`tl:so.tilo.notes:"), "{request}");
+        let kept = host.task(&work.task.id).await.work.note;
+        let note = kept
+            .strip_prefix("tl:so.tilo.notes:")
+            .expect("Notes owns the saved note");
+        assert!(
+            request.contains(&format!("`so.tilo.notes/{note}`")),
+            "{request}"
+        );
+        assert!(!request.contains(&kept));
         assert!(
             request.contains("`Tasks/1 Book the venue`"),
             "{request}\nthe task as the store keeps it: {:?}",

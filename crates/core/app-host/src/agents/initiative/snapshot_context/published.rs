@@ -4,13 +4,13 @@
 use collab_types::history::VersionKind;
 use tilo_actions::remote::{CatalogueQuery, RemoteActionTarget, ResourceWake};
 use tilo_actions::{ActionAddress, ActionDescriptor, ActionKind, ConfirmationPolicy};
-use tilo_member_types::AppId;
 
 use super::{
     Asked, BTreeSet, Candidate, Duration, Initiative, OPTIONAL, RECORDS, ResourceReads,
     SnapshotObservation, Source, TASKS, VerifiedOwner, Wanted, address, timestamp,
 };
 use crate::agents::initiative::manual;
+pub(in crate::agents::initiative) use crate::agents::triggered::published_record as record;
 
 async fn offered(
     asked: &Asked<'_>,
@@ -48,20 +48,6 @@ async fn offered(
         && desc.contract.effects.is_empty()
         && desc.contract.availability.is_available())
     .then_some(desc)
-}
-
-/// Name only an existing, typed, published record. Never resolve a bare title,
-/// a package root or a reference outside the workspace of the current review.
-pub(in crate::agents::initiative) fn record(reference: &str) -> Option<(&str, &str)> {
-    let (app, id) = reference.strip_prefix("tl:")?.split_once(':')?;
-    (AppId::is_valid(app)
-        && id.split('/').all(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-        }))
-    .then_some((app, id))
 }
 
 pub(super) async fn exact_records(

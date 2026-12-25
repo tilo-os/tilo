@@ -546,7 +546,11 @@ async fn workspace_work_and_an_independent_second_opinion_use_different_scopes()
         .await
         .unwrap();
     assert!(!worker.independent());
-    assert!(request.contains("A short excerpt.") && request.contains("tl:so.tilo.notes:"));
+    assert!(request.contains("A short excerpt."));
+    assert!(request.contains(&format!("`{TASKS}/{first}`")) && !request.contains(&at));
+    let note = host.task(&first).await.work.note;
+    let id = note.strip_prefix("tl:so.tilo.notes:").unwrap();
+    assert!(request.contains(&format!("`so.tilo.notes/{id}`")) && !request.contains(&note));
     assert!(matches!(
         worker
             .finish(
@@ -571,7 +575,10 @@ async fn workspace_work_and_an_independent_second_opinion_use_different_scopes()
     assert!(reviewer.independent());
     assert!(request.contains("A short excerpt.") && request.contains("Check independently"));
     assert!(
-        !request.contains("tl:so.tilo.notes:") && !request.contains("Private working conclusion")
+        !request.contains("so.tilo.notes")
+            && !request.contains(id)
+            && !request.contains(&first)
+            && !request.contains("Private working conclusion")
     );
     assert!(matches!(
         reviewer

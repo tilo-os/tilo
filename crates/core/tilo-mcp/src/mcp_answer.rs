@@ -3,6 +3,7 @@
 use super::render::render_value;
 use super::{Failure, Reply, ToolProgress, Value, json};
 use crate::UNTRUSTED;
+use crate::agent_tools::record_path;
 use std::fmt::Write as _;
 
 /// The MCP result of an agent tool: its text alone, or the structured copy
@@ -358,9 +359,13 @@ fn asked_words(value: &Value, id: &str) -> String {
 /// package's own (`tl:<app>`) by its app (`<app>`), so an agent goes on with the line alone;
 /// any other address as it is.
 fn shown_resource(resource: &str) -> String {
-    resource
-        .strip_prefix("tl:")
-        .map_or_else(|| resource.to_owned(), |rest| rest.replacen(':', "/", 1))
+    let Some(rest) = resource.strip_prefix("tl:") else {
+        return resource.to_owned();
+    };
+    match rest.split_once(':') {
+        Some((app, id)) => record_path(app, id),
+        None => rest.to_owned(),
+    }
 }
 
 /// The resources an invocation answered with, each by the path `tilo_read` takes it at
@@ -372,7 +377,7 @@ pub(super) fn answered_resources(value: &Value) -> Vec<String> {
             reference.get("app")?.as_str()?,
             reference.get("id")?.as_str()?,
         );
-        Some(format!("{app}/{id}"))
+        Some(record_path(app, id))
     };
     match value.pointer("/update/output/value") {
         Some(Value::Array(items)) => items.iter().filter_map(path).take(8).collect(),

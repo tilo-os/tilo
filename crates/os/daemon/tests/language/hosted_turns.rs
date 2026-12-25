@@ -8,6 +8,8 @@
     reason = "in a test these are the assertion, not a hazard"
 )]
 
+mod task_assignment;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

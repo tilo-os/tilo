@@ -87,6 +87,20 @@ pub fn published(app: &str, id: &str) -> String {
     format!("tl:{app}:{id}")
 }
 
+/// The app and local id of a published record. Reject bare names, package addresses and
+/// references containing action or provider selectors.
+pub(super) fn published_record(reference: &str) -> Option<(&str, &str)> {
+    let (app, id) = reference.strip_prefix("tl:")?.split_once(':')?;
+    (tilo_member_types::AppId::is_valid(app)
+        && id.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        }))
+    .then_some((app, id))
+}
+
 /// A mail delivery is untrusted evidence. The host gives this turn no tools, personal
 /// context or conversation history. Only an explicit suggestion can become a local draft.
 pub(super) const MAIL_INSTRUCTIONS: &str = "Review the single incoming email in the supplied JSON. \

@@ -94,7 +94,7 @@ async fn nobody_is_asked(host: &host::Host) -> bool {
 
 /// The person answers their assistant, in their Agents settings, for `scope` and `kind`: the
 /// grant written into the workspace's governance by their device.
-async fn answer(
+pub(super) async fn answer(
     host: &host::Host,
     (scope, kind): (&AnswerScope, ActionKind),
     their_answer: Answer,

@@ -25,6 +25,13 @@ use tilo_lock::MutexRecover as _;
 
 use crate::McpServer;
 
+/// The path an agent can give to `tilo_ls`, `tilo_read` or `tilo_do` for a record in an app.
+/// Keep the entire app-local id, including the document that owns the item.
+#[must_use]
+pub fn record_path(app: &str, id: &str) -> String {
+    format!("{app}/{id}")
+}
+
 /// Whether a tool's reply can end a hosted round. A pending invocation is
 /// not a tool error, but cannot establish that the work was done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

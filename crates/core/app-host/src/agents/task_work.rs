@@ -28,6 +28,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tilo_actions::remote::{Caller, InvokeArgument};
 use tilo_automation::dispatch::DocumentEvent;
+use tilo_mcp::agent_tools::record_path;
 
 use super::triggered;
 use super::{Outcome, invoke_named, money};
@@ -1602,7 +1603,7 @@ fn assignment_request(task: &Task, notes: &str, resumed: Option<&str>) -> String
         "Task #{} \"{}\" in Tasks (`{}`) is assigned to you.",
         task.number,
         task.title,
-        task.address()
+        record_path(TASKS, &task.id)
     );
     if !notes.is_empty() {
         request.push_str("\n\nWhat it says:\n");
@@ -1654,14 +1655,21 @@ pub fn with_place(request: &str, work: &Work, place: &Place) -> String {
              needs in the task's comments."
         );
         request.push_str(&none);
-    } else {
+    } else if let Some((NOTES, id)) = triggered::published_record(&place.note)
+        && id.contains('/')
+    {
         let note = format!(
             "\n- Its note in Notes (`{}`): read it first. Keep the plan, what you found, each \
              finding with where it comes from, and what is still open there. Add to it or \
              rewrite it as you go.",
-            place.note
+            record_path(NOTES, id)
         );
         request.push_str(&note);
+    } else {
+        request.push_str(
+            "\n- The saved note reference does not identify an item in Notes. Keep what a later \
+             session needs in the task's comments.",
+        );
     }
     let folder = match place.no_folder.as_deref() {
         None => format!(
@@ -2127,6 +2135,26 @@ mod tests {
             "Tasks/12 Book the venue the date"
         );
         assert_eq!(folder_of(&task(" ... ")), "Tasks/12");
+    }
+
+    #[test]
+    fn a_saved_note_must_name_an_item_in_notes() {
+        for reference in [
+            "tl:so.tilo.tasks:root-a/i1",
+            "tl:so.tilo.notes-extra:root-a/i1",
+            "tl:so.tilo.notes:root-a",
+            "tl:so.tilo.notes:root-a/i1#retitle",
+            "tl:so.tilo.notes:root-a/i1@other",
+            "so.tilo.notes/root-a/i1",
+        ] {
+            let place = Place {
+                note: reference.to_owned(),
+                ..Place::default()
+            };
+            let request = with_place("Continue", &Work::default(), &place);
+            assert!(request.contains("task's comments"), "{request}");
+            assert!(!request.contains("root-a"), "{request}");
+        }
     }
 
     /// What a call made is named by its published id: the record of the app asked for, by the
