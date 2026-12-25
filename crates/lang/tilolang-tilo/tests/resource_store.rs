@@ -548,6 +548,81 @@ fn a_batch_asks_the_store_as_often_however_many_items_it_makes() {
     assert_eq!(titles(reopened.tree()), titles(live.tree()));
 }
 
+#[test]
+fn reading_children_in_order_shares_pages_without_mixing_holders() {
+    use tilolang_runtime::store::{FieldSpec, Store as _};
+    let book = BATCH.replace("details: Collection<Detail>", "details: Collection<Detail>\n    others: Collection<Detail>")
+        .replace("one.details.insert(Detail(title: \"first\"))", "one.details.insert(Detail(title: \"first\"))\n        one.others.insert(Detail(title: title))");
+    let compiled = tilolang::compile_package(&book, &tilolang::IdsLock::new(), &[]).unwrap();
+    let port = Rc::new(Asked(
+        Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        <_>::default(),
+    ));
+    let store = ResourceStore::new(port.clone());
+    store.declare(&compiled.meta);
+    let rt = Runtime::new(store, solo()).unwrap();
+    rt.load_compiled(&compiled).unwrap();
+    let root = rt.create("Items").unwrap();
+    let action = |name: &str| {
+        compiled
+            .meta
+            .actions
+            .iter()
+            .find(|action| action.name == name)
+            .unwrap()
+            .id
+            .as_str()
+    };
+    let titles = (0..220).map(|n| Value::text(format!("Row {n}"))).collect();
+    rt.invoke_action(
+        &me(),
+        (
+            action("add_all"),
+            vec![Value::resource(&root), Value::List(titles)],
+        ),
+    )
+    .unwrap();
+    let reader = ResourceStore::new(port.clone());
+    reader.declare(&compiled.meta);
+    let ty = |name: &str| compiled.meta.types.iter().find(|t| t.name == name).unwrap();
+    let field = |name: &str, key: &str| FieldSpec {
+        id: ty(name)
+            .fields
+            .iter()
+            .find(|f| f.name == key)
+            .unwrap()
+            .id
+            .clone(),
+        kind: tilolang_runtime::meta::FieldKind::Collection,
+    };
+    let items = reader.listing(&root, &field("Items", "items")).unwrap();
+    let details = field("Item", "details");
+    let others = field("Item", "others");
+    // A second client reads each holder directly, without walking the outer listing.
+    let direct = ResourceStore::new(port.0.clone());
+    direct.declare(&compiled.meta);
+    port.1.take();
+    let mut ids = std::collections::BTreeSet::new();
+    for id in items.iter() {
+        let row = root.item(&id, ty("Item").id.clone());
+        let children = reader.listing(&row, &details).unwrap();
+        assert_eq!(children.len(), 2);
+        assert_eq!(
+            children.ids(),
+            direct.listing(&row, &details).unwrap().ids()
+        );
+        let other = reader.listing(&row, &others).unwrap();
+        assert_eq!(other.len(), 1);
+        assert_eq!(other.ids(), direct.listing(&row, &others).unwrap().ids());
+        for child in children.iter() {
+            assert!(ids.insert(child));
+        }
+    }
+    assert_eq!(ids.len(), 440);
+    let calls = port.1.take().len();
+    assert!(calls < 40, "a walk made {calls} calls");
+}
+
 /// A batch argument can contain other rows' data. The command carries only this
 /// row's part, and the same store writes exactly the stamp it wrote from the full call.
 #[test]

@@ -6294,6 +6294,8 @@ impl ResourceStore {
         filters: Vec<Filter>,
         order: Order,
     ) -> (Rc<Listing>, Rc<Pages>) {
+        let nested = (at.item.is_some() && filters.is_empty() && order == Order::default())
+            .then(|| (at.ty.clone(), field.to_owned()));
         let filters = self.held_in(at, field, filters);
         let key = listing_key(kind, &id_of(at), field, &filters, &order);
         if let Some((listing, pages)) = self.inner.listings.borrow().get(&key) {
@@ -6311,6 +6313,8 @@ impl ResourceStore {
             doc: at.doc.clone(),
             kind: kind.to_owned(),
             query,
+            nested,
+            cursor: StdCell::new(None),
             ids: RefCell::default(),
             next: RefCell::default(),
             done: StdCell::new(false),
@@ -6968,6 +6972,9 @@ struct Pages {
     doc: String,
     kind: String,
     query: Query,
+    /// Plain nested listings can share a read when their holders are visited in order.
+    nested: Option<(TypeId, FieldId)>,
+    cursor: StdCell<Option<usize>>,
     /// The items read from the start, page by page.
     ids: RefCell<Vec<Rc<str>>>,
     next: RefCell<Option<Cursor>>,
@@ -6991,6 +6998,133 @@ impl std::fmt::Debug for Pages {
 }
 
 impl Pages {
+    /// When a caller walks a collection and reads the same child field of consecutive
+    /// rows, ask the index for a page of those children together. Only use holders
+    /// already read from the outer listing. A point lookup stays a point lookup.
+    fn adjacent(&self, store: &ResourceStore, ty: &str, field: &str) -> Option<Vec<ResourceRef>> {
+        // Bound speculative work even when one holder alone fills the child page.
+        const GROUP: usize = 32;
+        let Filter::Is(_, Value::Text(parent)) = self.query.filters.first()? else {
+            return None;
+        };
+        let kinds = store.inner.kinds.borrow();
+        let holder = kinds.get(ty)?;
+        let child = kinds.of_kind(&self.kind)?;
+        if holder.readers.is_some()
+            || child.readers.is_some()
+            || kinds.page_item(ty)
+            || kinds.page_item(&child.id)
+        {
+            return None;
+        }
+        let kind = &holder.kind;
+        let prefix = format!("{kind}#{}#", self.doc);
+        let listings = store.inner.listings.borrow();
+        let own = listing_key(
+            &self.kind,
+            parent,
+            field,
+            &self.query.filters,
+            &self.query.order,
+        );
+        if !std::ptr::eq(self, listings.get(&own)?.1.as_ref()) {
+            return None;
+        }
+        for (_, (_, outer)) in listings
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+        {
+            let Some(index) = outer.cursor.get() else {
+                continue;
+            };
+            if index.checked_rem(PAGE)?.checked_rem(GROUP)? != 1 {
+                continue;
+            }
+            let ids = outer.ids.borrow();
+            if ids.get(index).is_none_or(|id| outer.id_of(id) != *parent) {
+                continue;
+            }
+            let at = ResourceRef::root(&self.doc, ty);
+            let previous = at.item(ids.get(index.checked_sub(1)?)?, ty);
+            let filters = store.held_in(&previous, field, Vec::new());
+            let key = listing_key(
+                &self.kind,
+                &id_of(&previous),
+                field,
+                &filters,
+                &self.query.order,
+            );
+            listings.get(&key)?.1.len.get()?;
+            return Some(
+                ids.get(index..)?
+                    .iter()
+                    .take(GROUP)
+                    .map(|id| at.item(id, ty))
+                    .collect(),
+            );
+        }
+        None
+    }
+
+    fn read_adjacent(&self) -> Option<()> {
+        let (ty, field) = self.nested.as_ref()?;
+        let store = ResourceStore {
+            inner: self.store.upgrade()?,
+        };
+        if !store.inner.local.borrow().is_empty() || self.frozen() || !self.ids.borrow().is_empty()
+        {
+            return None;
+        }
+        let holders = self.adjacent(&store, ty, field)?;
+        if holders.len() < 2 {
+            return None;
+        }
+        let filters = holders
+            .iter()
+            .map(|at| Filter::Is(PARENT.to_owned(), Value::Text(id_of(at))))
+            .collect();
+        let query = Query::of(self.kind.clone(), PAGE).filter(Filter::Any(filters));
+        let Reply::Page(page) = store.command(Command::Query(query)).ok()? else {
+            return None;
+        };
+        // A partial page proves no holder complete. Preserve lazy paging for large children.
+        if page.next.is_some() {
+            return None;
+        }
+        let mut rows = HashMap::<String, Rows>::new();
+        for (id, indexed) in page.resources {
+            let parent = indexed.parent.clone()?;
+            rows.entry(parent).or_default().push((id, indexed));
+        }
+        for at in holders {
+            let (_, pages) =
+                store.paged_pages(&at, field, &self.kind, Vec::new(), Order::default());
+            if pages.len.get().is_some() || !pages.ids.borrow().is_empty() || pages.frozen() {
+                continue;
+            }
+            let mut ids = pages.ids.borrow_mut();
+            if let Some(children) = rows.remove(&id_of(&at)) {
+                let mut cache = store.inner.cache.borrow_mut();
+                for (id, indexed) in children {
+                    if pages
+                        .query
+                        .filters
+                        .iter()
+                        .all(|filter| filter.holds(&indexed))
+                    {
+                        ids.push(Rc::from(item_of(&id)));
+                        cache
+                            .entry(id)
+                            .or_insert_with(|| Some(Held::of(&self.kind, indexed)));
+                    }
+                }
+            }
+            pages.done.set(true);
+            pages.len.set(Some(ids.len()));
+        }
+        Some(())
+    }
+
     /// Keep the listing as it reads before a write of `ids` reaches the store: where each of
     /// them stands in it now, and how many it lists. It reads no page after.
     fn freeze(&self, ids: &BTreeSet<String>) {
@@ -7097,6 +7231,11 @@ impl Pages {
         if let Some(len) = self.len.get() {
             return Ok(len);
         }
+        if self.read_adjacent().is_some()
+            && let Some(len) = self.len.get()
+        {
+            return Ok(len);
+        }
         let counted = match self.store.upgrade().map(|inner| {
             inner.port.command(Command::Count {
                 kind: self.kind.clone(),
@@ -7181,6 +7320,7 @@ impl PagedItems for Pages {
     /// The item at `index`: from the pages read from the start when it is among them or the
     /// next one, and otherwise from a page read where it stands.
     fn get(&self, index: usize) -> Option<Rc<str>> {
+        self.cursor.set(Some(index));
         if let Some(item) = self.ids.borrow().get(index) {
             return Some(Rc::clone(item));
         }
