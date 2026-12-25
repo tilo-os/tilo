@@ -176,6 +176,8 @@ struct Signing {
     callees: Rc<Callees>,
     /// The service refuses every cancel, as one it cannot be reached for is.
     refusing: Rc<Cell<bool>>,
+    /// None while waiting, then the provider's failure or an empty completed answer.
+    ended: Rc<RefCell<Option<String>>>,
 }
 
 impl Default for Signing {
@@ -192,6 +194,7 @@ impl Default for Signing {
                 ..Callees::default()
             }),
             refusing: Rc::default(),
+            ended: Rc::default(),
         }
     }
 }
@@ -236,6 +239,16 @@ impl Invoker for Signing {
                     "code": "",
                 }})),
             ),
+            "check_mail_sign_in" => {
+                let ended = self.ended.borrow();
+                self.callees.answered(
+                    invocation,
+                    Answered::Done(json!({"value": {
+                        "waiting": ended.is_none(),
+                        "failure": ended.as_deref().unwrap_or_default(),
+                    }})),
+                )
+            }
             "cancel_sign_in" if self.refusing.get() => {
                 Invoked::Failed("The accounts service is not answering".to_owned())
             }
@@ -842,6 +855,52 @@ fn migration_keeps_the_reviewed_address_when_sign_in_cannot_start() {
     view.fire(&microsoft, "activate").unwrap();
     view.poll_patches().unwrap();
     assert!(view.tree().of_kind("ui.Banner").is_empty());
+}
+
+#[test]
+fn migration_checks_one_approval_and_retries_only_when_asked() {
+    let (_host, service, mut view) = migration_page("browsers signed in to accounts");
+    let google = control(&view, "ui.ListRow", "title", "Add Google mail");
+    view.fire(&google, "activate").unwrap();
+    view.poll_patches().unwrap();
+    press(&mut view, "Sign in with Google");
+    press(&mut view, "Check sign-in");
+    control(&view, "ui.Link", "label", "Sign in on Google's page");
+    assert!(view.tree().of_kind("ui.Banner").is_empty());
+    assert_eq!(
+        service.calls(),
+        ["begin_sign_in", "check_mail_sign_in sign-in-1"]
+    );
+
+    *service.ended.borrow_mut() = Some("You chose a different Google account.".into());
+    press(&mut view, "Check sign-in");
+    let banner = view.tree().of_kind("ui.Banner")[0];
+    assert!(
+        texts_of(banner)
+            .iter()
+            .any(|s| s.contains("different Google account"))
+    );
+    let address = control(&view, "ui.TextInput", "placeholder", "Email address");
+    assert_eq!(
+        view.bound_value(&address),
+        Some(Value::text("sam.rivera@gmail.com"))
+    );
+    control(&view, "ui.Link", "label", "People and access");
+    assert_eq!(service.calls().last().unwrap(), "cancel_sign_in sign-in-1");
+    assert_eq!(service.called("begin_sign_in"), 1);
+
+    press(&mut view, "Sign in with Google");
+    assert!(view.tree().of_kind("ui.Banner").is_empty());
+    *service.ended.borrow_mut() = Some(String::new());
+    press(&mut view, "Check sign-in");
+    assert_eq!(
+        service.calls().last().unwrap(),
+        "check_mail_sign_in sign-in-2"
+    );
+    let banner = view.tree().of_kind("ui.Banner")[0];
+    assert!(texts_of(banner).iter().any(|s| s.contains("sign-in ended")));
+    press(&mut view, "Cancel");
+    control(&view, "ui.ListRow", "title", "Bookmarks");
 }
 
 #[test]

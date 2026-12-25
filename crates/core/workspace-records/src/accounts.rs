@@ -305,6 +305,15 @@ pub enum AccountsAction {
         #[param("The account this signs in again, when its sign-in stopped working.")]
         account: Option<String>,
     },
+    /// Check a mailbox sign-in
+    ///
+    /// Reads one browser approval begun by this person in this workspace.
+    /// The workspace account itself confirms success.
+    #[effect(kind = "read", returns = MailApproval)]
+    CheckMailSignIn {
+        #[param("The sign-in's id, as beginning it answered.", name = "signIn")]
+        sign_in: String,
+    },
     /// Stop waiting for a sign-in
     ///
     /// Stops waiting for a sign-in begun on a provider's page, or forgets one that failed,
@@ -599,7 +608,8 @@ macro_rules! ids {
 
 ids! {
     LIST, WATCH, ADD_MAIL, ADD_MAIL_WITH_ITEM, ADD_CALENDAR, RECONNECT, CHECK, REPLACE_PASSWORD, REMOVE,
-    DISCOVER_CALENDARS, SET_CALENDARS, FIND_SERVERS, BEGIN_SIGN_IN, CANCEL_SIGN_IN, SET_SERVICES,
+    DISCOVER_CALENDARS, SET_CALENDARS, FIND_SERVERS, BEGIN_SIGN_IN, CHECK_MAIL_SIGN_IN, CANCEL_SIGN_IN,
+    SET_SERVICES,
     SIGN_INS, SET_FILES_MODE, CLOUD_ACCOUNTS, CLOUD_CREDENTIAL, REPORT_SYNC, SYNC_NOW, PAUSE_SYNC,
     RESUME_SYNC, BEGIN_CLOUD_SIGN_IN, SUBMIT_SIGN_IN_CODE, TRUST_HOST_KEY, CHECK_HOST_KEY,
     CONNECT_ACCOUNT, FINISH_CONNECT_ACCOUNT,
@@ -1188,6 +1198,16 @@ impl std::fmt::Debug for BeginCloudSignIn {
             .field("username", &self.username)
             .finish_non_exhaustive()
     }
+}
+
+/// A mailbox approval can end without creating an account. Unknown, expired and
+/// out-of-scope requests all give the same empty answer.
+#[derive(Debug, Default, Serialize, Deserialize, tilo_resource::JsonSchema)]
+pub struct MailApproval {
+    /// Whether the provider can still finish this sign-in.
+    pub waiting: bool,
+    /// What stopped the approval, empty unless the provider or service reported a failure.
+    pub failure: String,
 }
 
 /// Where the person's browser goes to sign in, and what the sign-in waits for.

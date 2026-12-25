@@ -32,8 +32,8 @@ use tilo_actions::{ActionAddress, ActionContext, ActionInvoker};
 use tilo_net::Url;
 use tilo_workspace_records::accounts::{
     AccountServices, AccountsAction, BeginCloudSignIn, BeginConnectorSignIn, BeginSignIn,
-    CancelConnectorSignIn, CloudKind, ConnectorSignInStep, HostKeyStep, Provider, SignInStep,
-    SigningIn,
+    CancelConnectorSignIn, CloudKind, ConnectorSignInStep, HostKeyStep, MailApproval, Provider,
+    SignInStep, SigningIn,
 };
 use tilo_workspace_records::vault::{app_tag, purpose_tag};
 use zeroize::Zeroizing;
@@ -185,6 +185,25 @@ fn chosen(provider: Provider, services: AccountServices) -> AccountServices {
         }
         // Discord names a person, nothing of their servers.
         Provider::Discord => AccountServices::default(),
+    }
+}
+
+/// Read the approval without exposing any other sign-in or its browser URL.
+pub(super) fn mail_approval(root: &Path, person: Option<[u8; 32]>, id: &str) -> MailApproval {
+    let entries = begun();
+    let Some(entry) = entries.get(id) else {
+        return MailApproval::default();
+    };
+    if Some(entry.person) != person
+        || entry.root != root
+        || entry.until_ms <= now_ms()
+        || !matches!(entry.flow, Flow::OauthMail { .. })
+    {
+        return MailApproval::default();
+    }
+    MailApproval {
+        waiting: entry.failed.is_none(),
+        failure: entry.failed.clone().unwrap_or_default(),
     }
 }
 

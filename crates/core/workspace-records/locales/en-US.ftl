@@ -14,6 +14,7 @@ tilo-accounts-discover-calendars = Find an account's calendars
 tilo-accounts-set-calendars = Choose an account's calendars
 tilo-accounts-find-servers = Find where an address's mail lives
 tilo-accounts-begin-sign-in = Sign in to an account on its provider's page
+tilo-accounts-check-mail-sign-in = Check a mailbox sign-in
 tilo-accounts-cancel-sign-in = Stop waiting for a sign-in
 tilo-accounts-set-services = Choose an account's services
 tilo-accounts-sign-ins = Read the logins the vault keeps

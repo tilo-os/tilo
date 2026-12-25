@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tilo_actions::remote::{ActionProvider as _, InvocationReceipt, ReceiptStatus};
 use tilo_workspace_records::accounts::{
-    self as workspace_accounts, ConnectorSignInStep, MailAccounts, SignInStep,
+    self as workspace_accounts, ConnectorSignInStep, MailAccounts, MailApproval, SignInStep,
 };
 
 use crate::fixtures::asking;
@@ -631,6 +631,15 @@ async fn a_mail_account_is_kept_once_google_s_page_approves_it() {
     );
     workspaces.sign_in_accounts_through(|_address, _password| Ok("signed in".into()));
 
+    let check = |id: &str| {
+        asking(
+            workspace_accounts::CHECK_MAIL_SIGN_IN,
+            json!({"signIn": id}),
+        )
+    };
+    let progress = async |id: &str| -> MailApproval {
+        answered(settled(page.invoke(&ada, check(id))).await.unwrap())
+    };
     let approve = async |address: &str| {
         let step: SignInStep = answered(
             settled(page.invoke(
@@ -643,6 +652,8 @@ async fn a_mail_account_is_kept_once_google_s_page_approves_it() {
             .await
             .unwrap(),
         );
+        let before = progress(&step.id).await;
+        assert!(before.waiting && before.failure.is_empty());
         assert!(!step.id.is_empty());
         assert!(step.code.is_empty(), "the loopback waits for the browser");
         assert!(step.open.starts_with(&provider.url()), "{}", step.open);
@@ -653,35 +664,50 @@ async fn a_mail_account_is_kept_once_google_s_page_approves_it() {
         step.id
     };
 
+    let until_done = async |id: &str| {
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            loop {
+                let status = progress(id).await;
+                if !status.waiting {
+                    break status.failure;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the provider answered but the sign-in stayed pending")
+    };
+
     // A different account in the browser must never reach the workspace.
     let other = approve("work@example.org").await;
-    let refusal = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-        loop {
-            let listed: MailAccounts = answered(
-                settled(page.invoke(&ada, asking(workspace_accounts::LIST, json!({}))))
-                    .await
-                    .unwrap(),
-            );
-            assert!(listed.accounts.is_empty());
-            if let Some(why) = listed
-                .signing_in
-                .into_iter()
-                .find(|entry| entry.id == other)
-                .and_then(|entry| entry.failed)
-            {
-                break why;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("a refused sign-in explains the mismatch");
+    let refusal = until_done(&other).await;
     assert!(refusal.contains("different Google account"), "{refusal}");
     assert!(!refusal.contains("ada@gmail.example"));
 
-    approve(" Ada@Gmail.Example ").await;
+    assert!(
+        kept_of_type(workspaces, workspace_id, accounts::email::TYPE_ID)
+            .await
+            .is_none()
+    );
+    // Even the same person cannot look up this failure from another workspace.
+    let (elsewhere, elsewhere_id, _) = hosted(workspaces).await;
+    let second = admit(workspaces, &elsewhere, &owner, 2).await;
+    let other_page = actions.device_page(elsewhere_id, &second);
+    let hidden: MailApproval = answered(
+        settled(other_page.invoke(&caller(&second), check(&other)))
+            .await
+            .unwrap(),
+    );
+    assert!(!hidden.waiting && hidden.failure.is_empty());
+
+    let approved = approve(" Ada@Gmail.Example ").await;
     kept_soon(workspaces, workspace_id, accounts::email::TYPE_ID).await;
 
+    assert!(until_done(&approved).await.is_empty());
+    assert_google_mailbox(workspaces, workspace_id).await;
+}
+
+async fn assert_google_mailbox(workspaces: &crate::PersonServices, workspace_id: WorkspaceId) {
     let reading = kept_reading(workspaces, &workspace_id).await;
     let account = reading["accounts"]
         .as_array()

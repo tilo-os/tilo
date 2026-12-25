@@ -14,6 +14,7 @@ tilo-accounts-discover-calendars = Die Kalender eines Kontos finden
 tilo-accounts-set-calendars = Die Kalender eines Kontos auswählen
 tilo-accounts-find-servers = Herausfinden, wo die E-Mails einer Adresse liegen
 tilo-accounts-begin-sign-in = Auf der Seite des Anbieters bei einem Konto anmelden
+tilo-accounts-check-mail-sign-in = Anmeldung beim Postfach prüfen
 tilo-accounts-cancel-sign-in = Nicht mehr auf eine Anmeldung warten
 tilo-accounts-set-services = Die Dienste eines Kontos auswählen
 tilo-accounts-sign-ins = Die Anmeldungen im Tresor lesen
