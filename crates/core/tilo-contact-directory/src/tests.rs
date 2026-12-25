@@ -564,33 +564,47 @@ fn the_directory_surface_file_is_what_this_crate_publishes() {
     );
 }
 
-/// A view of another language reads the directory as a list of its people,
-/// each a value of the surface's `Person`: the collection's entry ids are the
-/// record's, and a reading names no item by id.
+/// A view can distinguish two people with the same label and revoke an
+/// endpoint using the collection ids from the reading.
 #[test]
 fn a_reading_of_the_directory_is_a_list_of_its_people() {
+    use tilo_resource::Model;
+
     let mut record = fixture();
-    record
-        .apply(ContactDirectory::CONFIRM_ENDPOINT.with((
-            first(),
-            Id::from_raw("00000000-0000-4000-8000-000000000009"),
-            "signal".into(),
-            "+12025550123".into(),
-        )))
+    let association = "00000000-0000-4000-8000-000000000009";
+    endpoint(&mut record, first(), association, "signal", "+12025550123")
         .expect("the endpoint confirms");
     let state = record.state().expect("readable");
+    let stored = state.people.get(&first()).expect("first person").to_json();
+    assert!(
+        stored.get("id").is_none(),
+        "the collection owns the id, not a second field on the person"
+    );
+
     let reading = tilo_resource::read::reading::<ContactDirectory>(&state);
     let people = reading["people"].as_array().expect("a list of people");
     assert_eq!(people.len(), 2);
-    let [ada, _] = people.as_slice() else {
+    let [person, namesake] = people.as_slice() else {
         panic!("two people: {reading}");
     };
-    assert_eq!(ada["label"], "Alex");
-    assert_eq!(ada["removed"], false);
-    assert_eq!(ada["endpoints"][0]["service"], "signal");
-    assert_eq!(ada["endpoints"][0]["recipient"], "+12025550123");
-    assert!(
-        ada.get("id").is_none(),
-        "a view names no person by an id the surface does not declare: {ada}"
+    assert_eq!(person["label"], "Alex");
+    assert_eq!(namesake["label"], "Alex");
+    assert_eq!(person["removed"], false);
+    assert_eq!(person["id"], first().as_str());
+    assert_eq!(namesake["id"], second().as_str());
+    let route = &person["endpoints"][0];
+    assert_eq!(route["service"], "signal");
+    assert_eq!(route["recipient"], "+12025550123");
+    assert_eq!(route["id"], association);
+
+    let owner = Id::from_raw(person["id"].as_str().expect("person id"));
+    forget(
+        &mut record,
+        owner,
+        route["id"].as_str().expect("endpoint id"),
     );
+    let updated =
+        tilo_resource::read::reading::<ContactDirectory>(&record.state().expect("readable"));
+    assert_eq!(updated["people"][0]["endpoints"][0]["removed"], true);
+    assert_eq!(updated["people"][1], *namesake);
 }
