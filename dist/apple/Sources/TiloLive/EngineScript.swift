@@ -476,11 +476,15 @@ public enum EngineScript {
       // it is in (web/native-host.mjs): its asks of the workspace's host as the person on this
       // device. It is kept in this script's own scope and on no global, and only the first of
       // a document is taken, so nothing that runs later puts another in its place.
-      let device;
+      let device, fullReview = false;
       Object.defineProperty(globalThis, 'tiloNativeHost', {value: Object.freeze({
         // What this device is called where its person lets it in: the app's name for it.
         name: %DEVICE%,%SIMULATOR_SAYS%
-        device(entry) { if (!device && entry && typeof entry.invoke === 'function') device = entry; },
+        device(entry) {
+          if (device || !entry || typeof entry.invoke !== 'function') return;
+          device = entry;
+          fullReview = entry.analysisFullVersion === 3;
+        },
       })});
       // The pass is this engine's own: the engine made it and hands it in with every ask of
       // the person's providers. It stands here, in no function a page's script could print.
@@ -544,8 +548,14 @@ public enum EngineScript {
           const accounts = provider === 'tilo.accounts';
           const review = provider === 'so.tilo.assistant' && resource === 'assistant.context';
           const learning = review && (action === 'analysis-offer' || action === 'analyze-once');
+          // Pin support at admission. A change during this page cannot turn
+          // a private status check into a generic, uncorrelated read.
+          const briefing = review && owner && action === 'status' && fullReview;
+          if (briefing && (device.analysisFullVersion !== 3 || hidden || Object.keys(argument ?? {}).length)) {
+            return unknown(provider, action);
+          }
           if (learning) {
-            if (!owner || device.analysisFullVersion !== 3 || argument?.version !== 3) return unknown(provider, action);
+            if (!owner || !fullReview || device.analysisFullVersion !== 3 || argument?.version !== 3) return unknown(provider, action);
             const count = Object.keys(argument).length;
             if (action === 'analysis-offer' ? count !== 1 || hidden != null :
                 count !== 3 || argument.approval !== 'learnFromCurrentSavedVersionOnce' ||
@@ -577,19 +587,19 @@ public enum EngineScript {
             const sender = device, person = sender.person, workspace = sender.workspace;
             // The versioned peer follows this invocation to completion. Never
             // replay a submission or observe an unrelated generic receipt.
-            const strict = learning ? Object.freeze({strict: true, invocation: crypto.randomUUID()}) : undefined;
+            const strict = learning || briefing ? Object.freeze({strict: true, invocation: crypto.randomUUID()}) : undefined;
             let answer = await sender.invoke({provider, address: {resource, action}},
               hidden ? {...(argument ?? {}), [hidden.field]: secret} : plain,
               controller ? {signal: controller.signal} : strict);
-            if (learning) {
+            if (strict) {
               const value = answer?.output?.value;
               if (device !== sender || !sameSession(owner) || sender.analysisFullVersion !== 3 ||
                   answer?.invocation !== strict.invocation || answer.state !== 'succeeded' || answer.error != null ||
-                  !value || (value.state === 'fullOffered' && (action !== 'analysis-offer' || value.version !== 3 ||
+                  !value || (learning && value.state === 'fullOffered' && (action !== 'analysis-offer' || value.version !== 3 ||
                     value.maxCalls !== 6 || !Number.isSafeInteger(value.recordedAtMs) ||
                     !Number.isSafeInteger(value.expiresAtMs) || !Number.isSafeInteger(value.parts) ||
                     !Number.isSafeInteger(value.dayLimitMicros))) ||
-                  (value.state === 'learned' && !Number.isSafeInteger(value.facts))) {
+                  (learning && value.state === 'learned' && !Number.isSafeInteger(value.facts))) {
                 return JSON.stringify({error: {code: 'unanswered'}});
               }
               return JSON.stringify({ok: {state: 'succeeded', value}});
@@ -608,7 +618,7 @@ public enum EngineScript {
             return JSON.stringify({ok: without({state: answer?.state ?? null, value: answer?.output?.value ?? null,
               error: answer?.error ?? null}, secret)});
           } catch (error) {
-            if (learning) return JSON.stringify({error: {code: 'unanswered'}});
+            if (learning || briefing) return JSON.stringify({error: {code: 'unanswered'}});
             return JSON.stringify({error: without(failure(error), secret)});
           }
           finally { if (snapshot) snapshots.delete(scope.token); }

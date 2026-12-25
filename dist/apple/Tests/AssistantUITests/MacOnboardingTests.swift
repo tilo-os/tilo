@@ -512,6 +512,10 @@ final class MacOnboardingTests: XCTestCase {
             if (records.noStage) delete status.distillationStage;
             Object.assign(status.devices[0], {distillationPending:true,distilledHash:'v3'});
           }
+          if (records.full === 3) {
+            if (!options?.strict || !options.invocation || args != null) return unknown();
+            return {...done(status),invocation:options.invocation};
+          }
           return done(status);
         }
         case 'assistant.context distill':

@@ -41,8 +41,15 @@ final class FullAnalysisTests: XCTestCase {
           const invocation = options?.invocation;
           if (provider !== 'so.tilo.assistant' || resource !== 'assistant.context' ||
               !options?.strict || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(invocation) ||
-              ids.has(invocation) || args.version !== 3) throw Error('unexpected invocation');
+              ids.has(invocation)) throw Error('unexpected invocation');
           ids.add(invocation);
+          if (action === 'status' && args == null) {
+            const result = {invocation,state:'succeeded',output:{value:{devices:[],hasContext:false,
+              lifeSummary:'',distillationPending:false,briefingReady:false,introHeld:false}},...window.override};
+            window.lastStatus = invocation;
+            return result;
+          }
+          if (args.version !== 3) throw Error('wrong version');
           if (action === 'analysis-offer') {
             if (Object.keys(args).length !== 1) throw Error('unexpected offer fields');
           } else if (action !== 'analyze-once' || Object.keys(args).length !== 4 || args.offerId !== offer.offerId ||
@@ -125,6 +132,26 @@ final class FullAnalysisTests: XCTestCase {
         await rejected { try await self.read() }
         let calls = try await run("return calls.join(',')")
         XCTAssertEqual(calls, "")
+    }
+
+    func testOwnerBriefingUsesFreshStrictReadsAndNeverDowngrades() async throws {
+        func status() async throws -> DeviceContextStatusDTO {
+            try await engine.deviceContextStatus(person: owner, workspace: "studio")
+        }
+        let current = try await status()
+        XCTAssertTrue(current.hasStatusFields)
+        let review = try await offer()
+        _ = try await status()
+        try await run("value = {state:'learned',facts:2}")
+        _ = try await submit(review)
+        for override in ["{invocation:lastStatus}", "{state:'accepted'}", "{error:{code:'denied'}}"] {
+            try await run("window.override = " + override)
+            await rejected { try await status() }
+        }
+        try await run("window.override = {}; delete device.analysisFullVersion")
+        await rejected { try await status() }
+        let calls = try await run("return calls.join(',')")
+        XCTAssertEqual(calls, "status,analysis-offer,status,analyze-once,status,status,status")
     }
 
     func testStrictReceiptAndReplyVariants() async throws {
