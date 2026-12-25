@@ -10,10 +10,12 @@ asset=rpi-12eeaa1-bcm2712-rpi-500.dtb
 dev=$(dirname "$0")
 TILO_ASSET_OFFLINE=1 bash "$dev/cache-github-assets.sh" --boards "$asset"
 firmware=${TILO_GITHUB_ASSET_CACHE:-$dev/../external-assets/cache}/boards/$asset
-[[ $(fdtget -t s "$base" / compatible) == 'raspberrypi,5-model-b brcm,bcm2712' &&
-   $(fdtget -t s "$base" /soc@107c000000/pinctrl@7d504100 compatible) == 'brcm,bcm2712d0-pinctrl' &&
-   $(fdtget -t s "$firmware" / compatible) == 'raspberrypi,500 brcm,bcm2712' ]] ||
-    { echo 'Pi 500 requires a D0 kernel tree and Pi 500 firmware' >&2; exit 1; }
+kernel_id=$(fdtget -t s "$base" / compatible)
+firmware_id=$(fdtget -t s "$firmware" / compatible)
+[[ $kernel_id == 'raspberrypi,5-model-b-d0 brcm,bcm2712-d0' ]] ||
+    { echo "Pi 500 requires the packaged D0 kernel tree, got $kernel_id" >&2; exit 1; }
+[[ $firmware_id == 'raspberrypi,500 brcm,bcm2712' ]] ||
+    { echo "Expected Pi 500 firmware, got $firmware_id" >&2; exit 1; }
 
 tree=$(mktemp)
 trap 'rm -f "$tree"' EXIT
@@ -26,11 +28,18 @@ copy_property() {
     read -r -a values <<< "$bytes"
     fdtput -t bx "$tree" "$2" "$3" "${values[@]}"
 }
-copy_property / / compatible
+# The firmware identifies the board, the kernel supplies the SoC binding.
+fdtput -t s "$tree" / compatible raspberrypi,500 brcm,bcm2712-d0
 copy_property / / model
-copy_property /pwr_button/pwr /gpio-keys/power-button debounce-interval
-copy_property /soc@107c000000/gpio@7d508500 /soc@107c000000/gpio@7d508500 gpio-line-names
-copy_property /soc@107c000000/gpio@7d517c00 /soc@107c000000/gpio@7d517c00 gpio-line-names
-copy_property /axi/pcie@1000120000/rp1/gpio@d0000 \
-    /axi/pcie@1000120000/pci@0,0/dev@0,0/pci-ep-bus@1/pinctrl@400d0000 gpio-line-names
+# The two trees put RP1 on different buses. Match their labels, not paths.
+copy_binding() {
+    local source target
+    source=$(fdtget -t s "$firmware" /__symbols__ "$1")
+    target=$(fdtget -t s "$base" /__symbols__ "$2")
+    copy_property "$source" "$target" "$3"
+}
+copy_binding pwr_key power_button debounce-interval
+for gpio in gio gio_aon rp1_gpio; do
+    copy_binding "$gpio" "$gpio" gpio-line-names
+done
 install -m 0644 "$tree" "$out"
