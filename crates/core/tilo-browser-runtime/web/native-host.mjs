@@ -12,7 +12,7 @@
 // is handed to anyone and the entry hands off to the server-rendered `/w/<workspace>` page as
 // usual.
 import {followRefusal, snapshotRevoked} from './session-refusal.mjs';
-import {ACTION_TIMEOUT_MS, settledAction, snapshotField} from './native-actions.mjs';
+import {ACTION_TIMEOUT_MS, analysisFull, analysisTarget, settledAction, snapshotField} from './native-actions.mjs';
 import {nativeAgentAction} from './native-agents.mjs';
 import {nativeChatAction, nativeChatRows} from './native-chat.mjs';
 import {nativeTaskAction} from './native-tasks.mjs';
@@ -101,9 +101,133 @@ async function snapshotAction(peer, entry, target, argument, options) {
   }
 }
 
+// A full review is one signed decision. Only a fresh passive offer read can
+// resolve an uncertain submit. Never use a retry ticket or a summary as proof.
+const reasons = new Set(['unverifiedUpload', 'deltaUpload', 'changed', 'unavailable', 'paused', 'withdrawn',
+  'alreadyAttempted', 'budget', 'incomplete', 'expired']);
+const sources = new Set(['profile', 'contacts', 'calendar', 'reminders', 'messages', 'notes', 'mail',
+  'browsing', 'apps', 'files']);
+const fields = (value, names) => value != null && typeof value === 'object' && !Array.isArray(value) &&
+  Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
+const offerFields = ['state', 'version', 'generation', 'recordedAtMs', 'offerId', 'expiresAtMs',
+  'parts', 'enabledSources', 'model', 'destination', 'dayLimitMicros', 'maxCalls'];
+const approvalFields = ['version', 'offerId', 'expiresAtMs', 'approval'];
+const validOffer = value => typeof value.offerId === 'string' && /^[0-9a-f]{64}$/.test(value.offerId) &&
+  Number.isSafeInteger(value.expiresAtMs) && value.expiresAtMs > Date.now();
+
+// Generation is an opaque positive u64 in canonical decimal. Never round it
+// through Number. "Saved on" is server content time, independent of capture.
+function currentRecord(value) {
+  const {generation, recordedAtMs} = value;
+  return value.version === 3 && typeof generation === 'string' && /^[1-9][0-9]{0,19}$/.test(generation) &&
+    (generation.length < 20 || generation <= '18446744073709551615') &&
+    Number.isSafeInteger(recordedAtMs) && recordedAtMs > 0 && recordedAtMs < value.expiresAtMs &&
+    Number.isFinite(new Date(recordedAtMs).getTime());
+}
+
+function analysisValue(value) {
+  switch (value?.state) {
+    case 'held': return fields(value, ['state', 'reason']) && reasons.has(value.reason);
+    case 'consumed': return fields(value, ['state']);
+    case 'learned': return fields(value, ['state', 'facts']) &&
+      Number.isInteger(value.facts) && value.facts > 0 && value.facts <= 0xffffffff;
+    case 'fullOffered':
+      return fields(value, offerFields) && validOffer(value) && currentRecord(value) && value.maxCalls === 6 &&
+        Number.isInteger(value.parts) && value.parts > 0 && value.parts <= 0xffffffff &&
+        Number.isSafeInteger(value.dayLimitMicros) && value.dayLimitMicros > 0 &&
+        typeof value.model === 'string' && value.model.trim().length > 0 &&
+        typeof value.destination === 'string' && value.destination.trim().length > 0 &&
+        Array.isArray(value.enabledSources) && value.enabledSources.length > 0 &&
+        value.enabledSources.every(source => sources.has(source)) &&
+        new Set(value.enabledSources).size === value.enabledSources.length;
+    default: return false;
+  }
+}
+
+function analysisDevice(peer, entry) {
+  const {actions, person, workspace} = entry;
+  const retired = actions.retired;
+  const scope = peer.resourceScope;
+  if (!scope?.hostDevice || !scope.origin || typeof actions[analysisFull] !== 'function' ||
+      !retired || typeof actions.observe !== 'function' ||
+      typeof peer.onStatus !== 'function' || !person || !workspace) return null;
+  const here = () => {
+    const status = peer.getSnapshot?.();
+    const live = peer.resourceScope;
+    return live?.origin === scope.origin && peer.origin === scope.origin && live.workspace === workspace &&
+      live.hostDevice === scope.hostDevice && actions[analysisFull](person, workspace, scope) &&
+      actions === peer.actions && actions.retired === retired && !retired.aborted &&
+      person === peer.userPublicKey && workspace === peer.workspace && status?.phase === 'ready' &&
+      status.health?.transport?.authenticated === true && status.health.admission?.phase === 'ready' &&
+      !snapshotRevoked(status) && !connectionCut(status);
+  };
+  if (!here()) return null;
+  let offer, latestRead;
+  // A missing receipt may conceal a spend.
+  let spent = false;
+  return async (target, args, options) => {
+    const fail = () => Object.assign(new Error('The analysis could not be verified.'), {code: 'unanswered'});
+    const invocation = options?.invocation;
+    const submit = target.address.action === 'analyze-once';
+    const readback = target.address.action === 'status';
+    if (!here() || !fields(options, ['strict', 'invocation']) || options.strict !== true ||
+        typeof invocation !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(invocation) ||
+        entry.device.analysisFullVersion !== 3) throw fail();
+    if (readback ? args != null && !fields(args, [])
+      : !fields(args, submit ? approvalFields : ['version']) || args.version !== 3) throw fail();
+    if (submit && (spent || !offer || args.approval !== 'learnFromCurrentSavedVersionOnce' || !validOffer(args) ||
+        args.offerId !== offer.id || args.expiresAtMs !== offer.expires)) throw fail();
+
+    // Disarm before dispatch, including a disconnect before the first receipt.
+    if (!readback) {
+      if (submit) spent = true;
+      else latestRead = invocation;
+      offer = null;
+    }
+    const deadline = Date.now() + ACTION_TIMEOUT_MS;
+    let stop, stopped = false;
+    const lost = new Promise(resolve => { stop = () => { stopped = true; resolve(); }; });
+    const current = () => !stopped && Date.now() < deadline && (readback || submit || latestRead === invocation) && here();
+    const unsubscribe = peer.onStatus(() => { if (!current()) stop(); });
+    retired.addEventListener('abort', stop, {once: true});
+    const timer = setTimeout(stop, ACTION_TIMEOUT_MS);
+    try {
+      if (!current()) throw fail();
+      const reply = await Promise.race([lost, settledAction(peer, target, args,
+        {invocation, strict: true, [analysisFull]: true}, {current})]);
+      if (!current() || reply?.invocation !== invocation) throw fail();
+      // Status has its own ordinary typed result. It cannot arm or consume an offer.
+      if (readback) return reply;
+      const value = reply?.output?.value;
+      if (reply.state !== 'succeeded' || !analysisValue(value)) throw fail();
+      // The host confirms only matching, durably saved facts. The native caller
+      // reads the ordinary briefing separately before finishing onboarding.
+      if (value.state === 'consumed' || value.state === 'learned' || value.reason === 'alreadyAttempted') spent = true;
+      if (value.state === 'fullOffered') {
+        if (submit) throw fail();
+        if (!spent) offer = {id: value.offerId, expires: value.expiresAtMs};
+      }
+      return {invocation, state: 'succeeded', output: {value}};
+    } catch {
+      throw fail();
+    } finally {
+      stopped = true;
+      clearTimeout(timer);
+      retired.removeEventListener('abort', stop);
+      unsubscribe();
+    }
+  };
+}
+
 // The native client has two entry points. Both use the admitted peer. Only
 // an unrecognized address falls through. Never retry a refused operation.
 async function nativeInvocation(peer, target, argument, options, entry) {
+  const review = analysisTarget(target, options?.strict === true);
+  if (review || (options?.strict === true &&
+      ['analysis-offer', 'analyze-once'].includes(target?.address?.action))) {
+    if (!entry?.analysis || !review) throw Object.assign(new Error('Analysis unavailable.'), {code: 'unavailable'});
+    return entry.analysis(target, argument, options);
+  }
   if (snapshotField(target) !== undefined || (target?.provider === 'tilo.initiative' && options?.signal)) {
     return snapshotAction(peer, entry, target, argument, options);
   }
@@ -139,9 +263,10 @@ export function nativeHostPresent(host = globalThis.tiloNativeHost) {
  *   this page is in.
  * - `catalogue(query)`: what the host offers this person (`CatalogueQuery`).
  * - `invoke(target, argument, {confirmation, invocation})`: run one action and answer what the
- *   host said of it, `{invocation, state, output?, error?}`. Nothing of the call is kept in the
- *   page: an argument may be what the person typed into a protected field.
+ *   host said of it, `{invocation, state, output?, error?}`. No retry ticket is kept in the page.
  * - `status(invocation)`: what became of one the host accepted and still runs (long-polled).
+ * - `analysisFullVersion`: 3 supports a passive review and a separate explicit decision
+ *   for this saved version. The daily cap is neither a price quote nor a remaining balance.
  * - `snapshotCancellation`: this entry can follow protected proposals with a private
  *   `AbortSignal` passed to `invoke`. Only the entry chooses the invocation id.
  * - `ownWorkspace()`: the person's own workspace on this host, made the first time it is asked
@@ -156,12 +281,14 @@ export function deviceEntry({peer, ownWorkspace}, pace = {}) {
   const actions = peer?.actions;
   if (!actions || typeof actions.once !== 'function') return null;
   const entry = {actions, person: peer.userPublicKey ?? null, workspace: peer.workspace ?? null};
+  entry.analysis = analysisDevice(peer, entry);
   const follow = typeof actions.changes === 'function' && typeof actions.landed === 'function'
     ? following(actions, pace) : null;
-  return Object.freeze({
+  entry.device = Object.freeze({
     person: entry.person,
     workspace: entry.workspace,
     snapshotCancellation: Boolean(actions.retired),
+    ...(entry.analysis ? {analysisFullVersion: 3} : {}),
     catalogue: query => actions.catalogue(query),
     invoke: (target, argument, options) => nativeInvocation(peer, target, argument, options, entry),
     status: invocation => actions.observe(invocation, {waitMs: 10_000}),
@@ -176,6 +303,7 @@ export function deviceEntry({peer, ownWorkspace}, pace = {}) {
     ...(actions.put ? {put: actions.put} : {}),
     ...(typeof actions.link === 'function' ? {link: actions.link} : {}),
   });
+  return entry.device;
 }
 
 /** How long one ask for changes is held at most: as long as the server holds its own. */

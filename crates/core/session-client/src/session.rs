@@ -4862,6 +4862,15 @@ where
     Reply: Future<Output = Result<Vec<u8>, tilo_server_protocol::refusal::Refusal>>,
 {
     if private_review(&message) {
+        // A device link alone cannot stand in for the signed owner invocation.
+        if let tilo_actions::remote::RemoteActionMessage::Invoke(request) = &message
+            && request.target.provider == tilo_actions::remote::person_device_context::PROVIDER
+            && request.signed.is_none()
+        {
+            return Err(tilo_server_protocol::refusal::Refusal::Invalid(
+                "a signed invocation is required".into(),
+            ));
+        }
         return ask(link, message).await;
     }
     let answer = ask(link, message.clone()).await;
@@ -5762,14 +5771,17 @@ mod tests {
     #[tokio::test]
     async fn a_lost_actions_link_never_redials_with_private_review_evidence() {
         use std::sync::Mutex;
+        use tilo_actions::remote::person_device_context as context;
         use tilo_actions::remote::{InvokeRequest, RemoteActionMessage, person_initiative as pi};
         use tilo_server_protocol::refusal::Refusal;
-        for (action, retry) in [
-            (pi::SNAPSHOT_OPTIONS, false),
-            (pi::SNAPSHOT_CONTEXT, false),
-            (pi::ASSESS, false),
-            (pi::LIST, true),
+        for (target, retry) in [
+            (pi::target(pi::PROPOSALS, pi::SNAPSHOT_OPTIONS), false),
+            (pi::target(pi::PROPOSALS, pi::SNAPSHOT_CONTEXT), false),
+            (pi::target(pi::PROPOSALS, pi::ASSESS), false),
+            (pi::target(pi::PROPOSALS, pi::LIST), true),
+            (context::target(context::STATUS), true),
         ] {
+            let action = target.address.action.as_str();
             let fields = match action {
                 pi::ASSESS => [("snapshot".into(), "private-fixture".into())]
                     .into_iter()
@@ -5779,7 +5791,7 @@ mod tests {
                     .collect(),
                 _ => serde_json::Map::new(),
             };
-            let request = InvokeRequest::plain(pi::target(pi::PROPOSALS, action), fields);
+            let request = InvokeRequest::plain(target, fields);
             let id = request.invocation;
             let attempts = Mutex::new(Vec::new());
             let result = ask_with_redial(
@@ -5808,6 +5820,108 @@ mod tests {
                 assert!(result.is_err());
                 assert_eq!(*attempts.lock_recover(), [(1, id)]);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn analysis_only_sends_the_signed_workspace_call_once() {
+        use ed25519_dalek::SigningKey;
+        use std::sync::Mutex;
+        use tilo_actions::remote::{
+            InvokeRequest, RemoteActionMessage, person_device_context as context,
+        };
+        use tilo_server_protocol::{invocation::verify_invocation, refusal::Refusal};
+        use tilo_user_identity::{DeviceCapabilities, sign_device_cert};
+
+        let root = SigningKey::from_bytes(&[3; 32]);
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let mut cert = DeviceCert {
+            user_public_key: root.verifying_key().to_bytes(),
+            device_public_key: key.verifying_key().to_bytes(),
+            device_label: "Test".into(),
+            capabilities: DeviceCapabilities::primary(),
+            issued_at_ns: 1,
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        sign_device_cert(&mut cert, &root).unwrap();
+        let scope = WorkspaceId::from_u128(1).to_string();
+        let other = WorkspaceId::from_u128(2).to_string();
+        let version = context::ANALYSIS_FULL_VERSION;
+        let offer = context::AnalysisOfferRequest { version };
+        let submit = context::AnalyzeOnceRequest {
+            version,
+            approval: context::AnalysisApproval::LearnFromCurrentSavedVersionOnce,
+            offer_id: "ab".repeat(32),
+            expires_at_ms: 1_800_000_000_000,
+        };
+        for (verb, fields) in [
+            (
+                context::ANALYSIS_OFFER,
+                serde_json::to_value(offer).unwrap(),
+            ),
+            (context::ANALYZE_ONCE, serde_json::to_value(submit).unwrap()),
+        ] {
+            let request =
+                InvokeRequest::plain(context::target(verb), fields.as_object().unwrap().clone());
+            let id = request.invocation;
+            let message = RemoteActionMessage::Invoke(request);
+            let unsigned = signed_workspace_message(message.clone(), &scope, &cert, &root).await;
+            let result = ask_with_redial(
+                1,
+                unsigned,
+                async { panic!("unexpected redial") },
+                |_, _| async { panic!("unexpected unsigned dispatch") },
+            )
+            .await;
+            assert!(matches!(result, Err(Refusal::Invalid(_))));
+            let signed = signed_workspace_message(message, &scope, &cert, &key).await;
+            let attempts = Mutex::new(Vec::new());
+            let result = ask_with_redial(
+                1,
+                signed,
+                async { panic!("unexpected redial") },
+                |link, message| {
+                    let RemoteActionMessage::Invoke(mut call) = message else {
+                        panic!("expected invocation")
+                    };
+                    let now = tilo_clock::unix_now_ns();
+                    let revoked = RevocationList::new();
+                    let verified = verify_invocation(&scope, &call, &revoked, now).unwrap();
+                    assert_eq!(verified.device_public_key, cert.device_public_key);
+                    assert_eq!(verified.user_public_key, cert.user_public_key);
+                    assert_eq!(call.target.address.action, verb);
+                    attempts.lock_recover().push((link, call.invocation));
+                    assert!(verify_invocation(&other, &call, &revoked, now).is_err());
+                    call.target = context::target(context::DISTILL);
+                    assert!(verify_invocation(&scope, &call, &revoked, now).is_err());
+                    std::future::ready(Err(Refusal::Other(format!(
+                        "{LINK_FAILED} carried no answer"
+                    ))))
+                },
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(*attempts.lock_recover(), [(1, id)]);
+
+            // A status read may reconnect, but it must stay an observation.
+            let status = RemoteActionMessage::Observe {
+                correlation: 1,
+                invocation: id,
+                wait_ms: None,
+                seen: None,
+            };
+            let read = signed_workspace_message(status, &scope, &cert, &key).await;
+            let observed = ask_with_redial(1, read, async { Some(2) }, |link, message| {
+                assert!(matches!(message, RemoteActionMessage::Observe { invocation, .. } if invocation == id));
+                std::future::ready(if link == 1 {
+                    Err(Refusal::Other(format!("{LINK_FAILED} carried no answer")))
+                } else {
+                    Ok(vec![2])
+                })
+            }).await;
+            assert_eq!(observed.unwrap(), vec![2]);
         }
     }
 

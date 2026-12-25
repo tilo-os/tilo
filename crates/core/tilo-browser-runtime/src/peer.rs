@@ -1670,6 +1670,49 @@ impl WasmPeer {
         })
     }
 
+    /// Support for the two single-send calls, independent of a particular offer.
+    #[wasm_bindgen(getter, js_name = analysisFullVersion)]
+    #[must_use]
+    pub fn analysis_full_version(&self) -> u8 {
+        use tilo_actions::remote::{person_device_context as context, person_initiative};
+        if context::ANALYSIS_MAX_CALLS == 6
+            && self.revocation.ensure_active().is_ok()
+            && self.signer.device_public_key() == self.own_cert.device_public_key
+            && [context::ANALYSIS_OFFER, context::ANALYZE_ONCE]
+                .iter()
+                .all(|verb| person_initiative::is_snapshot(&context::target(verb)))
+        {
+            context::ANALYSIS_FULL_VERSION
+        } else {
+            0
+        }
+    }
+
+    /// Check this page's actual action route without sending a probe or an invocation.
+    #[wasm_bindgen(js_name = analysisAdmitted)]
+    #[must_use]
+    pub fn analysis_admitted(&self, workspace: &str, person: &str, host: &str) -> bool {
+        use tilo_actions::remote::{ActionProvider, Caller, WorkspaceState};
+        let (Ok(number), Ok(device)) = (workspace_id(workspace), device_key(host)) else {
+            return false;
+        };
+        if self.analysis_full_version() == 0
+            || hex::encode(self.own_cert.user_public_key) != person
+            || !crate::peer_sync::matches_scope(self.id, person, &device)
+        {
+            return false;
+        }
+        let caller = Caller::local_person(person.to_owned()).in_workspace(workspace);
+        crate::peer_sync::actions_of(self.id, number)
+            .and_then(|api| api.session_state(&caller))
+            .is_some_and(|state| {
+                matches!(
+                    state.workspace,
+                    WorkspaceState::Open | WorkspaceState::Serving
+                )
+            })
+    }
+
     /// `PeerSnapshot` JSON.
     pub fn snapshot(&self) -> String {
         self.revocation.snapshot_json(&self.handle)

@@ -4,6 +4,16 @@ const pending = new Set(['accepted', 'progress', 'item']);
 const unavailable = message => Object.assign(new Error(message), {code: 'unanswered'});
 export const ACTION_TIMEOUT_MS = 85_000;
 
+// Only the native bridge holds an analysis wait. A page's JSON options cannot
+// turn a retryable ticket into a private call.
+export const analysisFull = Symbol();
+// An ordinary status stays public. Only an explicit strict readback shares
+// the native entry's scope and invocation checks with the review.
+export const analysisTarget = (target, strictStatus = false) => target?.provider === 'so.tilo.assistant' &&
+  target.address?.resource === 'assistant.context' &&
+  (target.address.action === 'analysis-offer' || target.address.action === 'analyze-once' ||
+    (strictStatus && target.address.action === 'status'));
+
 const snapshotFields = new Map([['snapshot-options', null], ['snapshot-context', 'lookup'], ['assess', 'snapshot']]);
 export function snapshotField(target) {
   if (target?.provider !== 'tilo.initiative' || target.address?.resource !== 'proposals') return undefined;
@@ -18,7 +28,7 @@ export const releaseWhen = options => options?.[privateWait];
 export async function settledAction(peer, target, args, options = {}, transient) {
   const person = peer.userPublicKey;
   const workspace = peer.workspace;
-  const sent = peer.actions.once(target, args, transient ? {[privateWait]: transient.until} : options);
+  const sent = peer.actions.once(target, args, transient?.until ? {[privateWait]: transient.until} : options);
   args = null;
   let reply = await sent;
   const invocation = options?.invocation ?? reply?.invocation;
@@ -30,7 +40,11 @@ export async function settledAction(peer, target, args, options = {}, transient)
     const remaining = deadline - Date.now();
     if (remaining <= 0 || typeof peer.actions.observe !== 'function') return reply;
     const before = Date.now();
-    reply = await peer.actions.observe(invocation, {waitMs: Math.min(remaining, 10_000), ...(transient ? {strict: true} : {})});
+    reply = await peer.actions.observe(invocation, {waitMs: Math.min(remaining, 10_000),
+      ...(transient ? {strict: true} : {}), ...(options?.[analysisFull] ? {[analysisFull]: true} : {})});
+    if (options?.[analysisFull] && (!transient.current() || reply?.invocation !== invocation)) {
+      throw unavailable('The session changed before the reply arrived.');
+    }
     if (pending.has(reply?.state) && Date.now() - before < 100) {
       await new Promise(resolve => setTimeout(resolve, 200));
     }

@@ -37,7 +37,7 @@ import {currentIdentity, fitDisplayName, IdentityError} from './identity.mjs';
 import {isInvitedServer, siteServer, STALE_SITE_SERVER, staleSiteServer, staleSiteServerReport} from './site-host.mjs';
 import {deviceLabel, deviceCodeOf} from './pairing.mjs';
 import {deviceRemoved, snapshotRevoked} from './session-refusal.mjs';
-import {releaseWhen, snapshotField} from './native-actions.mjs';
+import {analysisFull, analysisTarget, releaseWhen, snapshotField} from './native-actions.mjs';
 import {transportOrigin, webTransportGuard} from './webtransport-guard.mjs';
 
 webTransportGuard();
@@ -1239,6 +1239,8 @@ async function connect({
   function createActions() {
     const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
     const entries = new Map();
+    // Reserve these IDs on this session only. No retry tickets, inputs or results.
+    const analysisIds = new Set();
     const session = peer;
     const retired = typeof session.releaseAction === 'function' ? new AbortController() : null;
     let correlation = 0;
@@ -1389,7 +1391,7 @@ async function connect({
     }
 
     /** `target` as it travels: `{provider, address: {resource, action}}` copied from a catalogue row. */
-    function wireTarget(target, transient = false) {
+    function wireTarget(target, transient = false, analysis = false) {
       const resource = target?.address?.resource;
       const recordsOwn = resource === '' && String(target?.provider).startsWith('record:');
       if (!target?.provider || !(resource || recordsOwn) || !target?.address?.action) {
@@ -1397,7 +1399,7 @@ async function connect({
       }
       const wired = {provider: target.provider, address: {resource, action: target.address.action}};
       const privateProposal = snapshotField(wired) !== undefined;
-      if (privateProposal !== transient) {
+      if (privateProposal !== transient || analysisTarget(wired, analysis) !== analysis) {
         throw new ActionsError('unknown_action', 'no such action is offered');
       }
       return wired;
@@ -1407,6 +1409,7 @@ async function connect({
     function invoke(target, argument, {confirmation = null, invocation, label} = {}) {
       const wired = wireTarget(target);
       const id = invocation ?? globalThis.crypto.randomUUID();
+      if (analysisIds.has(id)) throw new ActionsError('unknown_invocation', 'no such invocation in this page');
       const existing = entries.get(id);
       if (existing) return ticket(existing, existing.terminal ? Promise.resolve(existing) : send(existing));
       const entry = keep(id, {state: 'unknown'}, {
@@ -1425,11 +1428,17 @@ async function connect({
      */
     async function once(target, argument, options) {
       const until = releaseWhen(options);
-      const wired = wireTarget(target, Boolean(until));
-      if (until && (!retired || retired.signal.aborted || session !== peer)) {
+      const analysis = options?.[analysisFull] === true;
+      const wired = wireTarget(target, Boolean(until), analysis);
+      if ((until || analysis) && (!retired || retired.signal.aborted || session !== peer)) {
         throw new ActionsError('unavailable', 'the session is closed');
       }
       const id = until || options?.invocation == null ? globalThis.crypto.randomUUID() : options.invocation;
+      if (analysisIds.has(id) || (analysis && (session.analysisFullVersion !== 3 || options.strict !== true ||
+          !options.invocation || entries.has(id) || onComputer.has(id)))) {
+        throw new ActionsError('unavailable', 'a fresh strict invocation is required');
+      }
+      if (analysis) analysisIds.add(id);
       const confirmed = until ? undefined : wireConfirmation(options?.confirmation);
       const sent = ask({Invoke: {invocation: id, target: wired, argument: invokeArgument(argument),
         ...(confirmed ? {confirmation: confirmed} : {})}});
@@ -1460,7 +1469,10 @@ async function connect({
     };
 
     /** What became of an invocation the host accepted, asked of the host and kept nowhere here. */
-    async function observe(id, {waitMs = 0, strict = false} = {}) {
+    async function observe(id, {waitMs = 0, strict = false, [analysisFull]: analysis = false} = {}) {
+      if (analysisIds.has(id) !== analysis || (analysis && (!strict || session !== peer || retired.signal.aborted))) {
+        throw new ActionsError('unknown_invocation', 'no such invocation in this page');
+      }
       const result = (await ask(observeReq(id, waitMs))).Update;
       const update = result?.state?.update;
       if (strict && (result?.invocation !== id || update?.invocation !== id)) {
@@ -1614,6 +1626,10 @@ async function connect({
       catalogue,
       invoke,
       once,
+      // Match the scope used by actionMessage, including the compiled single-send contract.
+      [analysisFull]: (person, space, {origin: hostOrigin, hostDevice}) => session === peer &&
+        userPublicKey === person && workspace === space && new URL(origin).origin === hostOrigin &&
+        session.analysisFullVersion === 3 && session.analysisAdmitted?.(space, person, hostDevice) === true,
       retired: retired?.signal,
       observe,
       read,

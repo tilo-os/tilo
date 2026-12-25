@@ -2035,6 +2035,34 @@ mod tests {
                 .into_iter()
                 .collect(),
         );
+        check_private_reconnect(private, true);
+    }
+
+    #[test]
+    fn reconnect_never_resends_analysis() {
+        use tilo_actions::remote::person_device_context as context;
+        let version = context::ANALYSIS_FULL_VERSION;
+        for (verb, fields) in [
+            (
+                context::ANALYSIS_OFFER,
+                serde_json::json!({"version": version}),
+            ),
+            (
+                context::ANALYZE_ONCE,
+                serde_json::json!({
+                    "version": version, "offerId": "ab".repeat(32), "expiresAtMs": 1_800_000_000_000_i64,
+                    "approval": "learnFromCurrentSavedVersionOnce"
+                }),
+            ),
+        ] {
+            check_private_reconnect(
+                InvokeRequest::plain(context::target(verb), fields.as_object().unwrap().clone()),
+                false,
+            );
+        }
+    }
+
+    fn check_private_reconnect(private: InvokeRequest, has_snapshot: bool) {
         let id = private.invocation;
         let ordinary = InvocationId::new();
         let device = Device::new(ordinary, false);
@@ -2068,7 +2096,7 @@ mod tests {
         ));
         assert_eq!(
             *device.invocations.lock_recover(),
-            [(id, true), (ordinary, false), (ordinary, false)]
+            [(id, has_snapshot), (ordinary, false), (ordinary, false)]
         );
         device.say(RemoteActionMessage::Receipt(InvocationReceipt {
             invocation: id,

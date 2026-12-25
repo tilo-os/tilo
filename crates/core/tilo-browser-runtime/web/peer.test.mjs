@@ -246,14 +246,17 @@ const receipt = (invocation, status = 'Accepted') => ({Receipt: {invocation, sta
 const update = (invocation, fields) => ({Update: {invocation, state: {update: {invocation, ...fields}}}});
 const completed = value => ({Completed: {output: {value}}});
 
-async function nativeSession(answer, running = () => true) {
+async function nativeSession(answer, running = () => true, analysisFullVersion) {
   const runtime = certifiedBySite(fakeRuntime());
   runtime.hostInfo = async () => siteNamed();
   runtime.hostRefusal = error => error;
   const sent = [], released = [], destinations = [], membership = [];
   const start = runtime.WasmPeer.start;
   runtime.WasmPeer.start = (...args) => Object.assign(start(...args), {
-    transport: 'connected', authenticated: true,
+    transport: 'connected', authenticated: true, analysisFullVersion,
+    analysisAdmitted(workspace, person, host) {
+      return workspace === WORKSPACE && person === 'bb'.repeat(32) && host === '01';
+    },
     async workspaces(op, args) { membership.push([op, JSON.parse(args)]); return 'null'; },
     releaseAction(workspace, id) { released.push([workspace, id]); return running(id); },
     async actionMessage(workspace, person, message, computer) {
@@ -348,6 +351,468 @@ test('choosing a model computer leaves chat storage on the workspace host', asyn
     if (descriptor) Object.defineProperty(globalThis, 'sessionStorage', descriptor);
     else delete globalThis.sessionStorage;
   }
+});
+
+const analysisSession = (answer, running, version = 3) => nativeSession(answer, running, version);
+const analysis = action => ({provider: 'so.tilo.assistant', address: {resource: 'assistant.context', action}});
+const offerTarget = analysis('analysis-offer');
+const submitTarget = analysis('analyze-once');
+const strictCall = () => ({invocation: globalThis.crypto.randomUUID(), strict: true});
+const offered = {state: 'fullOffered', version: 3, generation: '9007199254740993', recordedAtMs: 1700000000123,
+  offerId: 'cd'.repeat(32), expiresAtMs: Number.MAX_SAFE_INTEGER, parts: 3, enabledSources: ['calendar', 'notes'],
+  model: 'Example', destination: 'Example provider', dayLimitMicros: 1_000_000, maxCalls: 6};
+const approval = {version: 3, approval: 'learnFromCurrentSavedVersionOnce',
+  offerId: offered.offerId, expiresAtMs: offered.expiresAtMs};
+const readOffer = (entry, options = strictCall()) => entry.invoke(offerTarget, {version: 3}, options);
+const learn = (entry, args = approval, options = strictCall()) => entry.invoke(submitTarget, args, options);
+const learned = {state: 'learned', facts: 4};
+
+test('analysis follows the native UUID through every receipt and strips unrelated output', async () => {
+  const calls = [];
+  const {peer, sent} = await analysisSession(({Invoke, Observe}) => {
+    if (Invoke) return receipt(Invoke.invocation);
+    if (calls.length === 2) return update(Observe.invocation, {state: 'progress', sequence: 1});
+    const value = calls.length === 3 ? offered : learned;
+    return update(Observe.invocation, {state: 'succeeded', output: {value, resources: ['extra']}});
+  });
+  for (const name of ['once', 'observe']) {
+    const original = peer.actions[name];
+    peer.actions[name] = (...args) => {
+      const options = args.at(-1);
+      calls.push([name, options.strict, name === 'once' ? options.invocation : args[0]]);
+      return original(...args);
+    };
+  }
+  const entry = deviceEntry({peer});
+  assert.ok(Object.isFrozen(entry));
+  assert.equal(entry.analysisFullVersion, 3);
+  assert.equal(Object.hasOwn(entry, 'analysisCurrentVersion'), false);
+  assert.equal(Object.hasOwn(entry, 'analysisOnceVersion'), false);
+  const a = strictCall(), b = strictCall();
+  assert.deepEqual(await readOffer(entry, a), {invocation: a.invocation, state: 'succeeded', output: {value: offered}});
+  assert.deepEqual(await entry.invoke(submitTarget, approval, b),
+    {invocation: b.invocation, state: 'succeeded', output: {value: learned}});
+  assert.deepEqual(calls, [['once', true, a.invocation], ['observe', true, a.invocation], ['observe', true, a.invocation],
+    ['once', true, b.invocation], ['observe', true, b.invocation]]);
+  assert.deepEqual(sent.filter(m => m.Invoke), [
+    {Invoke: {invocation: a.invocation, target: offerTarget, argument: {Json: {version: 3}}}},
+    {Invoke: {invocation: b.invocation, target: submitTarget, argument: {Json: approval}}},
+  ]);
+  assert.equal(sent.length, 5);
+});
+
+test('analysis requires its own entry, a strict new UUID and the exact approved offer', async () => {
+  const {entry, sent, peer} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(offered)));
+  const options = strictCall();
+  for (const call of [null, {}, {...options, strict: false}, {...options, invocation: 'bad'}, {...options, confirmation: {}}]) {
+    await assert.rejects(readOffer(entry, call));
+  }
+  for (const args of [{version: 4}, {version: 3, extra: null}, {Json: {version: 3}}]) {
+    await assert.rejects(entry.invoke(offerTarget, args, options));
+  }
+  for (const target of [{...offerTarget, provider: 'unrelated'}, {...offerTarget, address: {...offerTarget.address, resource: 'other'}}]) {
+    await assert.rejects(entry.invoke(target, {version: 3}, options));
+  }
+  await assert.rejects(entry.invoke(submitTarget, approval, options));
+  await assert.rejects(peer.actions.once(offerTarget, {version: 3}, options));
+  assert.throws(() => peer.actions.invoke(submitTarget, approval, options));
+  assert.equal(sent.length, 0);
+  await readOffer(entry, options);
+  await assert.rejects(readOffer(entry, options));
+  for (const change of [{approval: 'yes'}, {extra: true}, {version: 2}, {offerId: 'bc'.repeat(32)},
+    {expiresAtMs: approval.expiresAtMs - 1}, {expiresAtMs: 2 ** 53}]) {
+    await assert.rejects(entry.invoke(submitTarget, {...approval, ...change}, strictCall()));
+  }
+  assert.equal(sent.length, 1);
+});
+
+test('analysis rejects missing or foreign initial and observed IDs and incomplete answers', async () => {
+  const done = {state: 'succeeded', output: {value: learned}};
+  for (const first of [true, false]) {
+    const replies = first ? [undefined, receipt(undefined), receipt('other'), receipt('other', completed(learned)),
+      receipt(undefined, completed(learned)), {Receipt: {}}] : [undefined, {}, {Update: {}}, update('other', done),
+      update(undefined, done), update('id', {...done, invocation: undefined}), update('id', {...done, invocation: 'other'}),
+      update('id', {state: 'unknown'}), update('id', {state: 'failed'}), update('id', {state: 'cancelled'})];
+    for (const reply of replies) {
+      const {entry, sent} = await analysisSession(({Invoke, Observe}) => {
+        if (Invoke && !first) return receipt(Invoke.invocation);
+        if (reply?.Update?.invocation === 'id') reply.Update.invocation = Observe.invocation;
+        return reply;
+      });
+      await assert.rejects(readOffer(entry), {code: 'unanswered'});
+      assert.equal(sent.length, first ? 1 : 2);
+    }
+  }
+});
+
+test('analysis loses a retired entry, actor or workspace even while a reply is outstanding', async () => {
+  for (const change of ['person', 'workspace', 'replaced', 'disposed', 'unadmitted', 'offline']) {
+    let deliver;
+    const {entry, peer, runtime, sent} = await analysisSession(({Invoke}) => Invoke && change !== 'person'
+      ? receipt(Invoke.invocation) : new Promise(resolve => { deliver = resolve; }));
+    const rejected = assert.rejects(readOffer(entry), {code: 'unanswered'});
+    await settle();
+    if (change === 'person') peer.userPublicKey = 'another';
+    if (change === 'workspace') peer.workspace = 'another';
+    if (change === 'replaced') await peer.recover({kind: 'reauthenticate'});
+    if (change === 'disposed') await peer.dispose();
+    if (change === 'unadmitted') runtime.peer.admission = 'waiting';
+    if (change === 'offline') runtime.peer.transport = 'offline';
+    if (change !== 'disposed') runtime.peer.emit();
+    await rejected;
+    const id = sent[0].Invoke.invocation;
+    deliver(change === 'person' ? receipt(id, completed(learned)) : update(id, {state: 'succeeded', output: {value: learned}}));
+    await settle();
+    await assert.rejects(readOffer(entry));
+    assert.equal(sent.length, change === 'person' ? 1 : 2);
+  }
+});
+
+test('analysis treats a late submit as uncertain and permits passive reads only', async t => {
+  const now = Date.now();
+  let clock = now, reads = 0;
+  t.mock.method(Date, 'now', () => clock);
+  const {entry, sent} = await analysisSession(({Invoke}) => {
+    if (Invoke.target.address.action === 'analyze-once') {
+      clock += 86_000;
+      return receipt(Invoke.invocation, completed(learned));
+    }
+    const value = [offered, offered, {state: 'consumed'}, {state: 'held', reason: 'alreadyAttempted'}, learned][reads++];
+    return receipt(Invoke.invocation, completed(value));
+  });
+  await readOffer(entry);
+  await assert.rejects(entry.invoke(submitTarget, approval, strictCall()), {code: 'unanswered'});
+  await assert.rejects(entry.invoke(submitTarget, approval, strictCall()));
+  await readOffer(entry);
+  await assert.rejects(entry.invoke(submitTarget, approval, strictCall()));
+  for (const expected of [{state: 'consumed'}, {state: 'held', reason: 'alreadyAttempted'}, learned]) {
+    assert.deepEqual((await readOffer(entry)).output.value, expected);
+  }
+  assert.deepEqual(sent.map(m => m.Invoke.target.address.action),
+    ['analysis-offer', 'analyze-once', 'analysis-offer', 'analysis-offer', 'analysis-offer', 'analysis-offer']);
+});
+
+test('analysis stays unavailable on a legacy runtime or public mount', async () => {
+  for (const version of [null, 0, 1, 2, '3', 4]) {
+    const {entry, sent} = await analysisSession(() => ({}), undefined, version);
+    assert.equal(Object.hasOwn(entry, 'analysisFullVersion'), false);
+    await assert.rejects(readOffer(entry), {code: 'unavailable'});
+    assert.equal(sent.length, 0);
+  }
+  const rows = [{provider: offerTarget.provider, action: {address: offerTarget.address}}];
+  const {peer, sent} = await analysisSession(() => ({CatalogueResponse: {result: {Ok: {rows}}}}));
+  let device;
+  const scope = {tiloNativeHost: {device(entry) { device = entry; }}};
+  const host = attachNativeHost({peer, scope, route: {target: {app: offerTarget.provider}}});
+  assert.equal(device.analysisFullVersion, 3);
+  assert.ok(Object.isFrozen(device));
+  await settle();
+  await assert.rejects(scope.tiloMount.invokeAction('assistant.context', 'analysis-offer', {version: 3}), {code: 'unavailable'});
+  assert.equal(sent.some(m => m.Invoke), false);
+  await host.dispose();
+});
+
+test('analysis checks both raw ID fields after progress on either verb', async () => {
+  for (const submit of [false, true]) {
+    for (const fault of ['outer-missing', 'outer-foreign', 'inner-missing', 'inner-foreign']) {
+      let reads = 0;
+      const {entry, sent} = await analysisSession(({Invoke, Observe}) => {
+        if (Invoke) return receipt(Invoke.invocation, submit && Invoke.target.address.action === 'analysis-offer'
+          ? completed(offered) : 'Accepted');
+        if (reads++ === 0) return update(Observe.invocation, {state: 'progress', sequence: 1});
+        const answer = update(Observe.invocation, {state: 'succeeded', output: {value: learned}});
+        const layer = fault.startsWith('outer') ? answer.Update : answer.Update.state.update;
+        if (fault.endsWith('missing')) delete layer.invocation;
+        else layer.invocation = globalThis.crypto.randomUUID();
+        return answer;
+      });
+      if (submit) await readOffer(entry);
+      await assert.rejects(submit ? entry.invoke(submitTarget, approval, strictCall()) : readOffer(entry),
+        {code: 'unanswered'});
+      if (submit) await assert.rejects(entry.invoke(submitTarget, approval, strictCall()));
+      assert.equal(sent.filter(m => m.Invoke).length, submit ? 2 : 1);
+      assert.equal(sent.filter(m => m.Observe).length, 2);
+    }
+  }
+});
+
+test('analysis requires complete and representable review metadata and a canonical positive u64 string', async () => {
+  let value;
+  const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(value)));
+  for (const generation of ['1', '2', '9007199254740993', '18446744073709551615']) {
+    value = {...offered, generation};
+    assert.equal((await readOffer(entry)).output.value.generation, generation);
+  }
+  const invalid = [undefined, 2, '', '0', '01', '-2', '1.5', '2e3', ' 1', '1 ', '+1', '18446744073709551616'];
+  for (const change of [...invalid.map(generation => ({generation})), {version: 2}, {version: '2'}, {version: undefined},
+    {recordedAtMs: undefined}, {recordedAtMs: 0}, {recordedAtMs: -1}, {recordedAtMs: 2 ** 53},
+    {recordedAtMs: Number.MAX_SAFE_INTEGER - 1}, {recordedAtMs: 1.5}, {offerId: 'A'.repeat(64)},
+    {expiresAtMs: 2 ** 53}, {expiresAtMs: 1}, {dayLimitMicros: 0}, {dayLimitMicros: 2 ** 53}, {parts: 0}, {parts: 2 ** 32},
+    {enabledSources: ['notes', 'notes']}, {enabledSources: ['unknown']}, {enabledSources: []},
+    {model: ''}, {destination: '  '}, {captureTime: 1}]) {
+    value = {...offered, ...change};
+    await assert.rejects(readOffer(entry), {code: 'unanswered'});
+    await assert.rejects(learn(entry));
+  }
+  assert.ok(sent.every(m => m.Invoke.target.address.action === 'analysis-offer'));
+});
+
+test('analysis only the latest passive read can arm a current choice', async () => {
+  let deliver;
+  const replacement = {...offered, generation: '9007199254740994', offerId: 'ef'.repeat(32)};
+  const {entry, sent} = await analysisSession(({Invoke}) => {
+    if (!deliver) return new Promise(resolve => { deliver = () => resolve(receipt(Invoke.invocation, completed(offered))); });
+    return receipt(Invoke.invocation, completed(Invoke.target.address.action === 'analysis-offer' ? replacement : learned));
+  });
+  const stale = assert.rejects(readOffer(entry));
+  await settle();
+  assert.deepEqual((await readOffer(entry)).output.value, replacement);
+  deliver();
+  await stale;
+  for (const args of [approval, {...approval, offerId: replacement.offerId, generation: replacement.generation},
+    {...approval, offerId: replacement.offerId, expiresAtMs: replacement.expiresAtMs - 1},
+    {...approval, offerId: replacement.offerId, approval: 'analyzeCurrentSavedVersionOnce'}]) {
+    await assert.rejects(learn(entry, args));
+  }
+  assert.equal(sent.length, 2);
+  assert.deepEqual((await learn(entry, {...approval, offerId: replacement.offerId})).output.value, learned);
+  assert.equal(sent.length, 3);
+});
+
+test('analysis unchanged passive states never trigger another version or a spend', async () => {
+  let value;
+  const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(value)));
+  for (const reason of ['deltaUpload', 'unverifiedUpload', 'changed', 'withdrawn', 'paused', 'budget',
+    'expired', 'incomplete', 'alreadyAttempted', 'unavailable']) {
+    value = {state: 'held', reason};
+    assert.deepEqual((await readOffer(entry)).output.value, value);
+    await assert.rejects(learn(entry));
+  }
+  value = {state: 'held', reason: 'other'};
+  await assert.rejects(readOffer(entry));
+  assert.equal(sent.length, 11);
+  assert.ok(sent.every(m => m.Invoke.target.address.action === 'analysis-offer' && m.Invoke.argument.Json.version === 3));
+});
+
+test('analysis loses a retired owner before approval or while awaiting the answer', async () => {
+  for (const change of ['person', 'workspace', 'entry']) {
+    let deliver;
+    const {peer, entry, sent} = await analysisSession(({Invoke}) => Invoke.target.address.action === 'analysis-offer'
+      ? receipt(Invoke.invocation, completed(offered)) : new Promise(resolve => {
+        deliver = () => resolve(receipt(Invoke.invocation, completed(learned)));
+      }));
+    await readOffer(entry);
+    if (change === 'person') peer.userPublicKey = 'other';
+    if (change === 'workspace') peer.workspace = 'other';
+    const rejected = assert.rejects(learn(entry));
+    if (change === 'entry') {
+      await settle();
+      await peer.dispose();
+      deliver();
+    }
+    await rejected;
+    assert.equal(sent.length, change === 'entry' ? 2 : 1);
+  }
+});
+
+test('analysis requires the compiled capability and the actual admitted scope before handing out the flag', async () => {
+  const legacy = await nativeSession(() => ({}));
+  for (const key of ['origin', 'workspace', 'userPublicKey']) {
+    const {peer, sent} = await analysisSession(() => ({}));
+    peer[key] = 'other';
+    for (const entry of [legacy.entry, deviceEntry({peer})]) {
+      assert.equal(Object.hasOwn(entry, 'analysisFullVersion'), false);
+      assert.equal(Object.hasOwn(entry, 'analysisCurrentVersion'), false);
+      await assert.rejects(readOffer(entry));
+    }
+    assert.equal(sent.length, 0);
+  }
+  assert.equal(legacy.sent.length, 0);
+});
+
+test('analysis needs an admitted compiled route on the original host throughout the review', async () => {
+  for (const unavailable of [undefined, () => false, () => 1]) {
+    const {peer, runtime, entry, sent} = await analysisSession(({Invoke}) =>
+      receipt(Invoke.invocation, completed(offered)));
+    await readOffer(entry);
+    runtime.peer.analysisAdmitted = unavailable;
+    const next = deviceEntry({peer});
+    assert.equal(Object.hasOwn(next, 'analysisFullVersion'), false);
+    assert.equal(Object.hasOwn(next, 'analysisCurrentVersion'), false);
+    await assert.rejects(learn(entry));
+    await assert.rejects(readOffer(next));
+    assert.equal(sent.length, 1);
+  }
+});
+
+test('analysis discards an answer after a change of origin, host certificate or compiled capability', async () => {
+  for (const change of ['origin', 'host', 'capability']) {
+    const {peer, runtime, entry, sent} = await analysisSession(({Invoke, Observe}) => {
+      if (Invoke) return receipt(Invoke.invocation);
+      if (change === 'origin') peer.origin = 'https://other.example';
+      if (change === 'host') peer.host.hostCert.device_public_key = [2];
+      if (change === 'capability') runtime.peer.analysisFullVersion = 0;
+      return update(Observe.invocation, {state: 'succeeded', output: {value: offered}});
+    });
+    await assert.rejects(readOffer(entry), {code: 'unanswered'});
+    await assert.rejects(learn(entry));
+    assert.equal(sent.length, 2);
+  }
+});
+
+test('analysis follows only the workspace host and never lends a private id to status or retry tickets', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const device = 'ac'.repeat(32);
+  const scope = `tilo-agent-setup-device:${'bb'.repeat(32)}:${WORKSPACE}`;
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'sessionStorage', descriptor);
+    else delete globalThis.sessionStorage;
+  });
+  Object.defineProperty(globalThis, 'sessionStorage', {configurable: true,
+    value: {getItem: key => key === scope ? device : null}});
+  const {peer, entry, sent, destinations} = await analysisSession(({Invoke, Observe}) => Invoke
+    ? receipt(Invoke.invocation)
+    : update(Observe.invocation, {state: 'succeeded', output: {value: offered}}));
+  const chat = {provider: 'so.tilo.chat', address: {resource: 'one', action: 'send'}};
+  const a = strictCall(), b = strictCall();
+  await peer.actions.invoke(chat, {}, a).done;
+  await assert.rejects(readOffer(entry, a));
+  assert.deepEqual((await readOffer(entry, b)).output.value, offered);
+  await assert.rejects(entry.status(b.invocation));
+  assert.throws(() => peer.actions.invoke(chat, {}, b));
+  await assert.rejects(peer.actions.once(chat, {}, b));
+  assert.deepEqual(destinations, [device, undefined, undefined]);
+  assert.equal(sent.length, 3);
+});
+
+test('analysis refuses old grants, retry fields and automatic upgrades even for the same offer', async () => {
+  const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(offered)));
+  for (const version of [1, 2, '3', 3.5, undefined]) {
+    await assert.rejects(entry.invoke(offerTarget, {version}, strictCall()));
+  }
+  assert.equal(sent.length, 0);
+  await readOffer(entry);
+  for (const [version, choice] of [[1, 'analyzeSavedUploadOnce'], [2, 'analyzeCurrentSavedVersionOnce']]) {
+    await assert.rejects(learn(entry, {...approval, version, approval: choice}));
+    await assert.rejects(learn(entry, {...approval, approval: choice}));
+    await assert.rejects(learn(entry, {...approval, version}));
+  }
+  for (const extra of [{retryId: 'other'}, {holdIntro: true}, {maxCalls: 6}, {generation: offered.generation}]) {
+    await assert.rejects(learn(entry, {...approval, ...extra}));
+  }
+  assert.equal(sent.length, 1);
+});
+
+test('analysis checks expiry at approval and never refreshes or submits a stale choice', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const expiresAtMs = now + 1000;
+  const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed({...offered, expiresAtMs})));
+  await readOffer(entry);
+  now = expiresAtMs;
+  await assert.rejects(learn(entry, {...approval, expiresAtMs}));
+  assert.equal(sent.length, 1);
+});
+
+test('analysis requires the exact call limit and positive durable fact count, never a summary', async () => {
+  let value;
+  const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(value)));
+  const summary = {state: 'ready', summary: 'Example'};
+  for (value of [summary, {...offered, state: 'currentOffered'}, {...offered, state: 'offered'},
+    ...[undefined, 0, 5, 7, '6'].map(maxCalls => ({...offered, maxCalls})), {...learned, summary: 'extra'},
+    ...[undefined, 0, -1, 1.5, '1', 2 ** 32].map(facts => ({state: 'learned', facts}))]) {
+    await assert.rejects(readOffer(entry));
+    await assert.rejects(learn(entry));
+  }
+  value = offered;
+  await readOffer(entry);
+  value = summary;
+  await assert.rejects(learn(entry));
+  await assert.rejects(learn(entry));
+  assert.equal(sent.filter(m => m.Invoke?.target.address.action === 'analyze-once').length, 1);
+});
+
+test('a strict analysis briefing read stays on the reviewed admitted entry', async t => {
+  for (const change of ['person', 'workspace', 'unadmitted', 'host', 'old-version', 'retired']) {
+    await t.test(change, async () => {
+      const {peer, entry, runtime, sent} = await analysisSession(({Invoke}) =>
+        receipt(Invoke.invocation, completed(Invoke.target.address.action === 'status'
+          ? {briefingReady: true, hasContext: true, distillationPending: false} : learned)));
+      assert.deepEqual((await readOffer(entry)).output.value, learned);
+      if (change === 'person') peer.userPublicKey = 'aa'.repeat(32);
+      if (change === 'workspace') peer.workspace = '00000000-0000-4000-8000-000000000002';
+      if (change === 'unadmitted') { runtime.peer.admission = 'waiting'; runtime.peer.emit(); }
+      if (change === 'host') peer.host.hostCert.device_public_key = [2];
+      if (change === 'old-version') runtime.peer.analysisFullVersion = 2;
+      if (change === 'retired') await peer.recover({kind: 'reauthenticate'});
+      await assert.rejects(readOffer(entry));
+      await assert.rejects(entry.invoke(analysis('status'), {}, strictCall()));
+      assert.equal(sent.length, 1);
+    });
+  }
+});
+
+test('a strict analysis briefing read rejects an answer after the original session is replaced', async () => {
+  let release;
+  const {entry, peer, sent} = await analysisSession(({Invoke}) => Invoke.target.address.action === 'status'
+    ? new Promise(resolve => { release = () => resolve(receipt(Invoke.invocation, completed({briefingReady: true}))); })
+    : receipt(Invoke.invocation, completed(learned)));
+  await readOffer(entry);
+  const rejected = assert.rejects(entry.invoke(analysis('status'), {}, strictCall()));
+  await settle();
+  await peer.recover({kind: 'reauthenticate'});
+  release();
+  await rejected;
+  assert.equal(sent.length, 2);
+});
+
+test('a strict analysis briefing read cannot reuse the invocation of an earlier status', async () => {
+  const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(
+    Invoke.target.address.action === 'status' ? {briefingReady: true} : learned)));
+  await readOffer(entry);
+  const earlier = strictCall();
+  await entry.invoke(analysis('status'), {}, earlier);
+  await assert.rejects(entry.invoke(analysis('status'), {}, earlier));
+  assert.equal(sent.length, 2);
+});
+
+test('ordinary status remains available on an older peer, and strict readback cannot change a choice', async () => {
+  const state = {briefingReady: false, distillationPending: true};
+  const check = analysis('status');
+  const reply = ({Invoke}) => receipt(Invoke.invocation, completed(
+    Invoke.target.address.action === 'status' ? state :
+    Invoke.target.address.action === 'analysis-offer' ? offered : learned));
+  const legacy = await nativeSession(reply);
+  assert.deepEqual((await legacy.entry.invoke(check, {})).output.value, state);
+  await assert.rejects(legacy.entry.invoke(check, {}, strictCall()));
+  const {entry, sent} = await analysisSession(reply);
+  await assert.rejects(entry.invoke(check, {retryId: 'fixture'}, strictCall()));
+  assert.deepEqual((await entry.invoke(check, null, strictCall())).output.value, state);
+  await assert.rejects(learn(entry));
+  await readOffer(entry);
+  assert.deepEqual((await entry.invoke(check, {}, strictCall())).output.value, state);
+  assert.deepEqual((await learn(entry)).output.value, learned);
+  assert.deepEqual(sent.map(m => m.Invoke.target.address.action), ['status', 'analysis-offer', 'status', 'analyze-once']);
+});
+
+test('analysis recovers only passively after a lost receipt and leaves ordinary briefing status to the caller', async () => {
+  const status = {briefingReady: true, distillationPending: false, hasContext: true,
+    devices: [{distilledFactsCount: learned.facts}]};
+  let value = offered;
+  const {entry, sent} = await analysisSession(({Invoke}) => {
+    if (Invoke.target.address.action === 'analyze-once') return {};
+    return receipt(Invoke.invocation, completed(Invoke.target.address.action === 'status' ? status : value));
+  });
+  await readOffer(entry);
+  await assert.rejects(learn(entry));
+  for (value of [offered, {state: 'consumed'}, {state: 'held', reason: 'alreadyAttempted'}, learned]) {
+    assert.deepEqual((await readOffer(entry)).output.value, value);
+    await assert.rejects(learn(entry));
+  }
+  assert.deepEqual(sent.map(m => m.Invoke.target.address.action),
+    ['analysis-offer', 'analyze-once', 'analysis-offer', 'analysis-offer', 'analysis-offer', 'analysis-offer']);
+  assert.deepEqual((await entry.invoke(analysis('status'), {}, strictCall())).output.value, status);
+  assert.equal(sent.length, 7);
 });
 
 test('aborting a protected call stops only its own accepted invocation, never a second one or a completed one', async () => {

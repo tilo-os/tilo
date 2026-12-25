@@ -61,6 +61,15 @@ pub(crate) fn registered(id: u32) -> bool {
     PAGES.with_borrow(|pages| pages.contains_key(&id))
 }
 
+/// The session that owns this page still names this person and this host.
+pub(crate) fn matches_scope(id: u32, person: &str, host: &[u8; 32]) -> bool {
+    PAGES.with_borrow(|pages| {
+        pages
+            .get(&id)
+            .is_some_and(|page| page.user == person && &page.host == host)
+    })
+}
+
 /// Register `id`'s peer: the identity and handle its presence says on, and the host (`host`, its
 /// certificate) its session is with.
 pub(crate) fn register(id: u32, handle: &Link, cert: &DeviceCert, host: &DeviceCert, label: &str) {
