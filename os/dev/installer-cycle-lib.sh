@@ -238,9 +238,15 @@ sign_in_after_reboot() {
   # OCR can join "Strip 1" or lose the number. The shell also names the
   # active person next to Showing Strips. Capture a timeout before idle lock
   # replaces the desktop.
-  wait_app_screen "$2" \
-    'Start[[:space:]]+something|Strip[[:space:]]*1|Showing[[:space:]]*Strips[[:space:]]+Cycle[[:space:]]*User' 60 2 \
-    || die "the desktop was not observed after sign-in"
+  wait_screen "$2" \
+    'Start[[:space:]]+something|Strip[[:space:]]*1|Showing[[:space:]]*Strips[[:space:]]+Cycle[[:space:]]*User' \
+    60 2 "" after-signin || {
+      if [[ $? == 2 ]]; then
+        die "the installed system rejected sign-in after reboot"
+      fi
+      session_failure "$2-problem"
+      die "the desktop was not observed after sign-in"
+    }
 }
 
 # Open Browser as a person would. "Browser" alone also appears under the

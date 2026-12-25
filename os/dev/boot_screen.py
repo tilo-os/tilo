@@ -32,4 +32,7 @@ def account_prompt(text: str, account: str, username: str) -> bool:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--classify"]:
+        print(classify(sys.stdin.read()))
+        sys.exit(0)
     sys.exit(0 if account_prompt(sys.stdin.read(), sys.argv[1], sys.argv[2]) else 1)

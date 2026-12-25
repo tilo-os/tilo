@@ -58,9 +58,11 @@ screen_matches() {
 
 wait_screen() {
   local unlock="${5:-}" sent=0 port="" last_port=""
+  local mode="${6:-}"
+  if [[ $mode == after-signin ]]; then mode=stop-at-view-error; fi
   local saved="$1" pattern="$2" attempts="${3:-60}" delay="${4:-5}" image i
   for i in $(seq 1 "$attempts"); do
-    if image="$(shot_ocr observe "${6:-}" "$pattern" 2>"$out/$saved-shot.txt")"; then
+    if image="$(shot_ocr observe "$mode" "$pattern" 2>"$out/$saved-shot.txt")"; then
       # A key prompt must never expose a vault payload. Keep no frame
       # or transcript if an older image shows the raw fields again.
       if grep -Eqi '(salt|plain|sealed)[[:space:]]+[[:xdigit:]]{16,}' "$out/observe.txt"; then
@@ -68,9 +70,17 @@ wait_screen() {
         printf 'Withheld a vault field while waiting for %s\n' "$saved" >&2
         return 1
       fi
+      # Only after submitting the installed account. A refusal must not
+      # trigger a second login through the diagnostic console.
+      if [[ ${6:-} == after-signin ]] &&
+        [[ $(python3 -I "$dev_dir/boot_screen.py" --classify < "$out/observe.txt") == signin-note ]]; then
+        cp -f "$image" "$out/$saved-signin-error.png"
+        cp -f "$out/observe.txt" "$out/$saved-signin-error.txt"
+        return 2
+      fi
       # A failed view still has its app's title. Check the error before
       # accepting the title or sending any keystrokes to the broken view.
-      if [[ ${6:-} == stop-at-view-error ]] &&
+      if [[ $mode == stop-at-view-error ]] &&
         ocr_flat "$out/observe.txt" | grep -Eqi \
           -e "This couldn(’|')?t be shown|the other side closed the connection|This app stopped responding|This app could not be opened|The shell couldn(’|')?t start" \
           -e 'not found: the action of event|guest could not be started: payload'; then
@@ -97,7 +107,7 @@ wait_screen() {
       fi
       # After a submitted login, a new interactive greeter means the
       # session ended. Allow the original greeter time to relinquish input.
-      if [[ ${6:-} == stop-at-greeter ]] && (( i >= 8 && i % 8 == 0 )); then
+      if [[ $mode == stop-at-greeter ]] && (( i >= 8 && i % 8 == 0 )); then
         if "$vm" greeter-ready >/dev/null 2>&1; then
           printf 'Sign-in returned while waiting for %s\n' "$saved" >&2
           break

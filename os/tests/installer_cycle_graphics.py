@@ -147,6 +147,10 @@ fixture() {
         5) printf "Cycle User\notheruser\nPassword\nCan't sign in" ;;
         6) printf "Cycle User\ncycleuser\nPassword\nCan't sign in" ;;
         7)
+          if [[ ${REJECT:-} == yes ]]; then
+            printf "Cycle User\nPassword\nIncorrect password. Try again."
+            return
+          fi
           if [[ $PORT == open ]]; then echo 'Strip1'; else echo 'ShowingStrips CycleUser > Strip'; fi ;;
         *) return 1 ;;
       esac > "$run/$2.png" ;;
@@ -172,6 +176,18 @@ sign_in_after_reboot greeter desktop "$target_reboot_started"
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((Path(temporary) / 'events').read_text().splitlines(), expected)
                 self.assertNotIn('dummy-secret', result.stdout + result.stderr)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run(['bash', '-c', script, 'test', str(dev), temporary],
+                                    env={**os.environ, 'PORT': 'closed', 'REJECT': 'yes'},
+                                    capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('rejected sign-in', result.stderr)
+            evidence = Path(temporary)
+            self.assertEqual((evidence / 'count').read_text().strip(), '7')
+            self.assertEqual((evidence / 'events').read_text().splitlines(), ['type 6', 'keys ret 6'])
+            self.assertTrue((evidence / 'desktop-signin-error.png').is_file())
+            self.assertFalse((evidence / 'desktop-problem.txt').exists())
 
     def test_interrupted_setup_authenticates_before_resuming_identity_backup(self):
         library = Path(__file__).resolve().parents[1] / 'dev/installer-cycle-lib.sh'
