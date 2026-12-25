@@ -3115,6 +3115,145 @@ fn drafts_count(session: &Session) -> Option<i64> {
     count_in(view.tree(), "ui.NavShell")
 }
 
+/// Check the workspace's write rules on the documents the store actually kept.
+/// The draft also has its own reader rule.
+fn check_mail_writes(
+    bus: &tilolang_process::testing::Bus,
+    policy: &tilo_action_policy::WorkspacePolicy,
+    root: &ResourceRef,
+    draft: &ResourceRef,
+) {
+    use collab_types::store::wire::{Command, Reply};
+    use tilo_action_policy::MemberAccess;
+    use tilo_action_types::ActionKind;
+
+    let editor = MemberAccess::person(policy.clone(), "bo");
+    let viewer = MemberAccess::person(policy.clone(), "cy");
+    let now = tilo_clock::wall();
+    for (kind, record, reader) in [("Mail", root, "cy"), ("Draft", draft, "bo")] {
+        let get = Command::Get {
+            kind: format!("tl.{APP}.{kind}"),
+            id: record.id_string(),
+        };
+        let Reply::Resource(Some(held)) = bus.workspace().command(get, reader).unwrap() else {
+            panic!("{reader} should be able to read the {kind} record");
+        };
+        let node = collab_types::validator::document_node(&policy.workspace, APP, &held.doc);
+        assert!(editor.allows(&node, ActionKind::Undoable, now));
+        assert!(!viewer.allows(&node, ActionKind::Undoable, now));
+    }
+}
+
+// The first person to open the mailbox does not acquire an exclusive right to compose.
+// Each writer keeps their own drafts. A viewer can open the mailbox but cannot compose.
+#[test]
+fn an_editor_writes_in_mail_opened_by_the_owner_and_a_viewer_cannot() {
+    use super::{RouteSpec, spec_of};
+    use tilo_action_policy::{MemberAccess, Role, WorkspacePolicy};
+    use tilolang_process::testing::Bus;
+    use tilolang_tilo::naming::resource_id;
+    use tilolang_tilo::runtime::InvokeOutcome;
+
+    let _settled = ui::motion::testing::settled();
+    let bus = Rc::new(Bus::default());
+    let route = RouteSpec::app(APP, uuid::Uuid::new_v4());
+    let mut policy = WorkspacePolicy::new(route.cluster_id.to_string(), "ada");
+    policy.members.insert("bo".to_owned(), Role::Editor.into());
+    policy.members.insert("cy".to_owned(), Role::Viewer.into());
+    for person in ["ada", "bo", "cy"] {
+        bus.member(tilo_actions::MemberId::person(person), person);
+        bus.grants_changed(&route, person, MemberAccess::person(policy.clone(), person));
+    }
+    let open = |person: &str| Session::on_bus(&bus, &route, spec_of(&route, person));
+    let mut ada = open("ada");
+    let root = ada.mail_root();
+    // Make a change to the shared record itself before the second window opens.
+    let hold = ada.identity_doing("Mail", "set_hold");
+    ada.invoke_doing_ok(&hold, &json!({"seconds": 5}));
+    // A broker delivery is already admitted. Ask each window's runtime to decide
+    // the same call for its own person, even when the button is disabled.
+    let package = ada.instance_host().package(APP).unwrap();
+    let new_draft = package.meta.action_named("new_draft").unwrap();
+    let compose = |session: &Session| {
+        let host = session.instance_host();
+        host.runtime()
+            .invoke_action(
+                host.viewer(),
+                (new_draft.id.as_str(), vec![RtValue::resource(&root)]),
+            )
+            .expect("invoke New message")
+    };
+    assert!(matches!(compose(&ada), InvokeOutcome::Done(_)));
+    ada.settle();
+    let [first]: [ResourceRef; 1] = ada.refs(&root, "drafts").try_into().unwrap();
+
+    let mut bo = open("bo");
+    assert_eq!(bo.mail_root(), root);
+    assert_eq!(bo.value_of(&root, "hold"), RtValue::Int(5));
+    assert!(bo.refs(&root, "drafts").is_empty());
+    let editor = tilo_actions::Actor::member(tilo_actions::MemberId::person("bo"));
+    bo.invoke_as_ok(&editor, &hold, &json!({"seconds": 15}));
+    let before = bus.workspace().written().len();
+    click_the_bar_s_new_message(&mut bo);
+    let [draft]: [ResourceRef; 1] = bo.refs(&root, "drafts").try_into().unwrap();
+    assert_ne!(draft, first);
+    into_composer_field(&mut bo, 1);
+    bo.window.type_text("Room plan");
+    bo.settle();
+    assert_eq!(bo.text(&draft, "subject"), "Room plan");
+    bo.window.type_text(" revised");
+    bo.settle();
+    let writes = bus.workspace().written();
+    for verb in [
+        new_draft.id.as_str(),
+        tilolang_tilo::runtime::store::EDIT_TEXT_ACTION,
+    ] {
+        assert!(
+            writes[before..].iter().any(|stamp| {
+                stamp.verb == verb && stamp.invoked_by().as_ref() == Some(&editor)
+            }),
+            "expected a {verb} change by the editor"
+        );
+    }
+    drop(bo);
+
+    let mut cy = open("cy");
+    assert_eq!(cy.mail_root(), root);
+    assert_eq!(cy.value_of(&root, "hold"), RtValue::Int(15));
+    check_mail_writes(&bus, &policy, &root, &draft);
+    let mut buttons = cy.window.a11y().into_iter().filter(|(_, node)| {
+        node.role() == ui::accesskit::Role::Button
+            && node.label().map(str::trim) == Some("New message")
+    });
+    let (_, new_message) = buttons.next().expect("the viewer sees New message");
+    assert!(new_message.is_disabled());
+    assert!(buttons.all(|(_, button)| button.is_disabled()));
+    let before = bus.workspace().written().len();
+    assert_eq!(compose(&cy), InvokeOutcome::Denied);
+    cy.settle();
+    assert_eq!(bus.workspace().written().len(), before);
+    assert!(cy.refs(&root, "drafts").is_empty());
+
+    let bo = open("bo");
+    ada.settle();
+    assert_eq!(ada.refs(&root, "drafts"), std::slice::from_ref(&first));
+    assert_eq!(ada.text(&first, "subject"), "");
+    assert_eq!(bo.refs(&root, "drafts"), std::slice::from_ref(&draft));
+    let host = bo.instance_host();
+    let ask = json!({"item": resource_id(APP, &draft.id_string())});
+    let read = host.answer_read(&ask, host.viewer()).unwrap();
+    assert_eq!(read["created"]["who"]["actor"]["member"]["person"], "bo");
+    assert_eq!(read["fields"]["subject"], "Room plan revised");
+    assert_eq!(read["fields"]["sent"], false);
+    assert_eq!(read["fields"].get("leaves_at"), Some(&Json::Null));
+    for other in [&ada, &cy] {
+        let why = host
+            .answer_read(&ask, other.instance_host().viewer())
+            .unwrap_err();
+        assert!(why.starts_with("no resource"), "{why}");
+    }
+}
+
 // USER REQUIREMENT: a message being written belongs to the person writing it. Each member's
 // Drafts place lists their own drafts and none another member's, so a draft in progress is
 // private to its author while the mailbox is the workshop.
