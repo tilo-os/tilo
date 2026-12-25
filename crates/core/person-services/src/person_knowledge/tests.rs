@@ -1210,6 +1210,7 @@ fn day1_zero_llm_seed_unifies_channels_and_weaves_loose_data_into_connected_grap
             ..BrowsingData::default()
         }),
         notes: Some(vec![NoteItem {
+            origin: None,
             title: "Pilot Launch Risks".into(),
             folder: "Work".into(),
             modified_iso: "2026-12-03T09:00:00Z".into(),

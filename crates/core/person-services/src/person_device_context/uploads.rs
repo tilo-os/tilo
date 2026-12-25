@@ -566,4 +566,73 @@ mod recovery_tests {
             assert!(!matches("home", omitted));
         }
     }
+
+    #[test]
+    fn direct_note_origin_is_bound_to_the_sender_and_every_signed_batch() {
+        let wire = json!({"notes":[{"excerpt":"Proof sheets are stored in the violet drawer.","folder":"Studio","modifiedIso":"2026-01-05T12:00:00Z","origin":"appleNotes","title":"Workshop"}],"reminders":[{"completed":false,"dueIso":"","list":"Studio","notesExcerpt":"","priority":0,"title":"Trim sheets"}]});
+        let device = serde_json::from_value(json!({
+            "deviceId":"notebook","deviceName":"Notebook","platform":"macos","osVersion":"",
+            "updatedAtMs":0,"contentHash":"","distilledHash":"","distilledAtMs":0,
+            "distilledFactsCount":0,"distillationPending":true,"itemCounts":{},"lifeSummary":"",
+            "enabledSources":["notes","reminders"],"presentSources":["reminders","notes"]
+        }))
+        .unwrap();
+        let direct: DeviceContextSections = serde_json::from_value(wire.clone()).unwrap();
+        let mut legacy = wire.clone();
+        legacy["notes"][0].as_object_mut().unwrap().remove("origin");
+        let mixed: DeviceContextSections = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&mixed).unwrap()["notes"],
+            legacy["notes"]
+        );
+        let mut unknown = wire.clone();
+        unknown["notes"][0]["origin"] = json!("transcript");
+        assert!(serde_json::from_value::<DeviceContextSections>(unknown).is_err());
+        // Sorted Apple JSON + "notes,reminders". The actual transfer order
+        // is the collector's declaration order, not alphabetical order.
+        for (fields, hash, expected, other) in [
+            (
+                &wire,
+                "3d3f7cb65f8dd77f9d8ed1866cbaddfe3fb69a2ac82c72393fb9b64ed0569e87",
+                &direct,
+                &mixed,
+            ),
+            (
+                &legacy,
+                "768f1d28b5c99682a7ee588dc0e8a51817efa04c4d148f94f871899a52c4f14f",
+                &mixed,
+                &direct,
+            ),
+        ] {
+            let mut receipt = Receipt {
+                id: "upload".into(),
+                batches: Vec::new(),
+            };
+            for (index, group) in [
+                json!({"reminders":fields["reminders"]}),
+                json!({"notes":fields["notes"]}),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let part:SyncDeviceContext=serde_json::from_value(json!({
+                    "deviceId":"notebook","deviceName":"Notebook","platform":"macos","osVersion":"",
+                    "enabledSources":["notes","reminders"],"sections":group,"clearDisabled":index==0,
+                    "transfer":{"id":"upload","count":2,"index":index},
+                    "contentHash":if index==1{hash}else{PARTIAL_UPLOAD_HASH}
+                })).unwrap();
+                receipt.batches.push(digest(Some("home"), &part).unwrap());
+            }
+            assert!(
+                receipt
+                    .proves_full_transfer("home", &device, || Ok(expected.clone()))
+                    .unwrap()
+            );
+            assert!(
+                !receipt
+                    .proves_full_transfer("home", &device, || Ok(other.clone()))
+                    .unwrap()
+            );
+        }
+    }
 }

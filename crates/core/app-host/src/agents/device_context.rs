@@ -3414,6 +3414,7 @@ mod tests {
                 ..CalendarData::default()
             }),
             notes: Some(vec![NoteItem {
+                origin: None,
                 title: "Ideas".into(),
                 folder: "Notes".into(),
                 modified_iso: "2026-11-20T09:00:00Z".into(),

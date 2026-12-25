@@ -2590,6 +2590,7 @@ mod tests {
             base_hash: None,
             sections: DeviceContextSections {
                 notes: Some(vec![person_device_context::NoteItem {
+                    origin: None,
                     title: "The plan".to_owned(),
                     folder: "Work".to_owned(),
                     modified_iso: "2026-11-29T12:00:00Z".to_owned(),

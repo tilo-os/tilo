@@ -2248,6 +2248,7 @@ mod tests {
                 ..CalendarData::default()
             }),
             notes: Some(vec![NoteItem {
+                origin: None,
                 title: "Spring Plan".into(),
                 folder: "Strategy".into(),
                 modified_iso: "2026-02-10T10:00:00Z".into(),

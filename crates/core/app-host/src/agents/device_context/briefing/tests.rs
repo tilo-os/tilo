@@ -291,6 +291,7 @@ fn a_long_note_and_recurring_calendar_entry_yield_independently_checkable_proper
     let mut raw = saved();
     raw.notes = Some(vec![NoteItem {
         title: "Meeting notes".into(),
+        origin: Some(tilo_actions::remote::person_device_context::NoteOrigin::AppleNotes),
         folder: "Private cabinet".into(),
         excerpt: format!(
             "{} {STATEMENT} Printed maps leave out the covered entrance.",

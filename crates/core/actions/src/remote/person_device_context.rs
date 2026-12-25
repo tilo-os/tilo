@@ -161,6 +161,14 @@ impl OpenLoopState {
     }
 }
 
+/// Provenance attested by the paired sender, not the identity of the
+/// author. Missing on historical uploads and aggregated Notes collectors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoteOrigin {
+    AppleNotes,
+}
+
 wire_structs! {
     camel_def DevAuthBinding { kind: String, label: String, @vec places: Vec<String>, @str vault_ref: String }
     camel_def ProfileData {
@@ -188,7 +196,10 @@ wire_structs! {
     }
     camel_def ReminderItem { title: String, list: String, due_iso: String, priority: u8, completed: bool, notes_excerpt: String }
     camel_def MessageThreadItem { contact_name: String, handle: String, service: String, is_group: bool, message_count_30d: u32, last_message_iso: String, recent_snippets: Vec<String> }
-    camel_def NoteItem { title: String, folder: String, modified_iso: String, excerpt: String }
+    camel_def NoteItem {
+        title: String, folder: String, modified_iso: String, excerpt: String,
+        @opt origin: Option<NoteOrigin>,
+    }
     camel_def MailThreadItem {
         sender: String, sender_address: String, subject: String, mailbox: String, date_iso: String,
         count_30d: u32, @str snippet: String, @str direction: String, @str body: String,
@@ -1101,6 +1112,7 @@ mod tests {
                 ..ProfileData::default()
             }),
             notes: Some(vec![NoteItem {
+                origin: None,
                 title: "Q4 Architecture Roadmap".into(),
                 folder: "Work".into(),
                 modified_iso: "2026-11-20T10:00:00Z".into(),
