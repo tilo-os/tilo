@@ -941,11 +941,30 @@ fn migration_changes_the_address_only_after_stopping_the_old_sign_in() {
     assert_eq!(service.calls().last().unwrap(), "cancel_sign_in sign-in-2");
 }
 
-/// A browser profile suggests several services. Reviewing it starts no sign-in, and
+#[test]
+fn migration_skipped_items_can_be_reviewed_without_restarting_the_import() {
+    let (_host, service, mut view) = migration_page("A partial import");
+    control(&view, "ui.ListRow", "title", "Bookmarks");
+    assert!(service.calls().is_empty());
+    press(&mut view, "Look again");
+    assert_eq!(service.calls(), ["review"]);
+}
+
+/// Browser profiles suggest several services. Reviewing it starts no sign-in, and
 /// connecting one mailbox never gives permission to start the next.
 #[test]
 fn migration_signs_in_only_the_mailbox_chosen() {
     let (_host, service, mut view) = migration_page("browsers signed in to accounts");
+    for title in ["Add Google mail", "Discord"] {
+        let rows = view.tree().of_kind("ui.ListRow");
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.props.get("title") == Some(&Value::text(title)))
+                .count(),
+            1,
+            "{title} should appear once across profiles"
+        );
+    }
     // A provider with no mailbox hint must not inherit the other provider's address.
     let microsoft = control(&view, "ui.ListRow", "title", "Add Microsoft mail");
     view.fire(&microsoft, "activate").unwrap();

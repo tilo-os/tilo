@@ -89,6 +89,25 @@ scenario "browsers signed in to accounts" -> Migration {
             within: "firefox/default-release",
         ),
     )
+    // Another profile suggests the same mailbox and app.
+    g.items.insert(Item(key: "chromium/Default", kind: "browser-profile", title: "Chromium"))
+    g.items.insert(
+        Item(
+            key: "chromium/Default/account/google",
+            kind: "account-to-connect",
+            title: "Google",
+            within: "chromium/Default",
+            note: "sam.rivera@gmail.com",
+        ),
+    )
+    g.items.insert(
+        Item(
+            key: "chromium/Default/account/discord",
+            kind: "account-to-connect",
+            title: "Discord",
+            within: "chromium/Default",
+        ),
+    )
     g.brought.insert(Count(kind: "bookmarks", count: 412))
     g.brought.insert(Count(kind: "passwords", count: 12))
     g.brought.insert(Count(kind: "sign-ins", count: 38))
