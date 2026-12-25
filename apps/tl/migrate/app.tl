@@ -1099,16 +1099,13 @@ action start_mail_sign_in(x: Item, address: Text) -> Result<accounts.SignInStep,
 view account_to_connect(x: Item, editing: State<Option<Item>>) {
     state problem: Text = ""
     state pending: Text = ""
+    state checked: Bool = false
     state open: Text = ""
     state code: Text = ""
     state typed: Text = ""
     let active = editing == .some(x)
-    let clear = set(editing, .none)
-        .then(set(problem, ""))
-        .then(set(typed, ""))
-        .then(set(pending, ""))
-        .then(set(open, ""))
-        .then(set(code, ""))
+    let review = set(pending, "").then(set(checked, false)).then(set(open, "")).then(set(code, ""))
+    let clear = review.then(set(editing, .none)).then(set(problem, "")).then(set(typed, ""))
     let close = if pending != "" {
         clear.then(accounts.cancel_sign_in(signIn: pending))
     } else { clear }
@@ -1181,8 +1178,16 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
         }
         if active and pending == "" {
             ui.TextInput(bind: typed, placeholder: "Email address")
-            if problem != "" and can_sign_in {
-                ui.Banner("Couldn’t start sign-in", message: problem, kind: .warning)
+            if (problem != "" or checked) and can_sign_in {
+                ui.Banner(
+                    "Mail isn’t connected",
+                    message: if problem != "" {
+                        problem
+                    } else {
+                        "This sign-in ended. If the mailbox hasn’t appeared, sign in again."
+                    },
+                    kind: .warning,
+                )
             }
             if not can_sign_in {
                 text("This mailbox is already in the workspace.", secondary: true)
@@ -1213,6 +1218,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
                             let answer = start_mail_sign_in(x, address)
                             match answer {
                                 .ok(step) => set(problem, "")
+                                    .then(set(checked, false))
                                     .then(set(pending, step.id))
                                     .then(set(open, step.open))
                                     .then(set(code, step.code)),
@@ -1237,13 +1243,25 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
             if code != "" {
                 text(code, role: .caption, secondary: true)
             }
-            row(gap: .related, wrap: true) {
+            if checked {
+                text("Still waiting for approval in your browser.", secondary: true)
+            }
+            ui.Button("Check sign-in", icon: .refresh) {
+                on press: {
+                    let status = accounts.check_mail_sign_in(signIn: pending)
+                    if status.waiting {
+                        set(checked, true)
+                    } else if status.failure != "" {
+                        accounts
+                            .cancel_sign_in(signIn: pending)
+                            .then(review)
+                            .then(set(problem, status.failure))
+                    } else { review.then(set(checked, true)) }
+                }
+            }
+            row(gap: .group, wrap: true) {
                 ui.Button("Change address", role: .plain) {
-                    on press: accounts
-                        .cancel_sign_in(signIn: pending)
-                        .then(set(pending, ""))
-                        .then(set(open, ""))
-                        .then(set(code, ""))
+                    on press: accounts.cancel_sign_in(signIn: pending).then(review)
                 }
                 ui.Button("Cancel sign-in", role: .plain) {
                     on press: close

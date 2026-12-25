@@ -518,6 +518,12 @@ impl crate::PersonServices {
                 let person = reach.agent.is_none().then_some(reach.person);
                 Box::pin(self.bring_website_sign_in(&here, person, brought)).await
             }
+            AccountsAction::CheckMailSignIn { sign_in } => {
+                let person = reach.agent.is_none().then_some(reach.person);
+                answer(&Ok::<_, String>(sign_in::mail_approval(
+                    &root, person, &sign_in,
+                )))
+            }
             // The workspace's mail accounts, without their secrets.
             AccountsAction::List => {
                 let held = signing
@@ -647,6 +653,7 @@ pub(super) fn mail_effect(action: &str) -> tilo_action_types::ActionKind {
     match action {
         workspace_accounts::LIST
         | workspace_accounts::WATCH
+        | workspace_accounts::CHECK_MAIL_SIGN_IN
         | workspace_accounts::FIND_SERVERS
         | workspace_accounts::SIGN_INS
         | workspace_accounts::CLOUD_ACCOUNTS
