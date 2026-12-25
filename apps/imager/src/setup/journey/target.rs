@@ -24,13 +24,14 @@ use crate::setup::support_report_view::{mac_heading, model_label};
 pub(super) const DEDICATED_MEDIA: &str = "installer-preview-target-dedicated-media";
 pub(super) const CHECK_PANEL: &str = "installer-preview-check-thinkpad-panel";
 pub(super) const PANEL_NEEDED: &str = "installer-preview-target-thinkpad-panel";
+const MAC_NO_DISK: &str = "installer-preview-target-mac-no-disk";
 const NO_IMAGE: &str = "installer-preview-target-payload-missing";
 
 // Only catalogue keys can enter the QR code. This is an informational
 // handoff, independent of the signed media checks that enable installation.
 pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column> {
     let family = match reason {
-        "installer-preview-target-apple-silicon" => "os-mac",
+        "installer-preview-target-apple-silicon" | MAC_NO_DISK => "os-mac",
         "installer-preview-target-sd-board" => "os-sbc",
         "installer-preview-target-snapdragon" | NO_IMAGE | DEDICATED_MEDIA | CHECK_PANEL => {
             "os-snapdragon"
@@ -51,8 +52,7 @@ pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column
     };
     let url = if let Some(key) = board {
         format!("https://tilo.so/docs/install/#disk={key}")
-    } else if family == "os-mac"
-        && report.architecture.as_deref() == Some("aarch64")
+    } else if reason == MAC_NO_DISK
         && let Some(model) = report.identity.mac_identifier()
     {
         format!("https://tilo.so/docs/install/#mac={model}")
@@ -84,6 +84,12 @@ const FIELD_IDS: [(&str, &str); 5] = [
 /// Local and imported observations narrow the catalog in the same way.
 /// Only the firmware product ID selects the Yoga image.
 pub(super) fn report_profile(report: &SupportReport) -> Result<&'static str, &'static str> {
+    if report.architecture.as_deref() == Some("aarch64")
+        && report.identity.mac_identifier().is_some()
+        && report.identity.development_guide().is_none()
+    {
+        return Err(MAC_NO_DISK);
+    }
     select_profile(
         report.architecture.as_deref().unwrap_or_default(),
         report.identity.manufacturer.as_deref().unwrap_or_default(),

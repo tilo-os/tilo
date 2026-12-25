@@ -334,6 +334,8 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
             super::harness::assert_model_guide(app.harness().root_widget_mut(), link);
             if variant == "Apple M4" {
                 evidence(app.harness(), &format!("target-mac-{name}"));
+            } else if model == "Mac16,11" {
+                evidence(app.harness(), &format!("target-mac-no-disk-{name}"));
             }
         }
         app.click("installer.target.use-model");
