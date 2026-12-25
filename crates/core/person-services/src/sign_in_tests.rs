@@ -631,26 +631,55 @@ async fn a_mail_account_is_kept_once_google_s_page_approves_it() {
     );
     workspaces.sign_in_accounts_through(|_address, _password| Ok("signed in".into()));
 
-    let step: SignInStep = answered(
-        settled(page.invoke(
-            &ada,
-            asking(
-                workspace_accounts::BEGIN_SIGN_IN,
-                json!({"provider": "google", "address": "ada@gmail.example", "mail": true}),
-            ),
-        ))
-        .await
-        .unwrap(),
-    );
-    assert!(!step.id.is_empty());
-    assert!(step.code.is_empty(), "the loopback waits for the browser");
-    // The sign-in goes to the provider's own page.
-    assert!(step.open.starts_with(&provider.url()), "{}", step.open);
+    let approve = async |address: &str| {
+        let step: SignInStep = answered(
+            settled(page.invoke(
+                &ada,
+                asking(
+                    workspace_accounts::BEGIN_SIGN_IN,
+                    json!({"provider": "google", "address": address, "mail": true}),
+                ),
+            ))
+            .await
+            .unwrap(),
+        );
+        assert!(!step.id.is_empty());
+        assert!(step.code.is_empty(), "the loopback waits for the browser");
+        assert!(step.open.starts_with(&provider.url()), "{}", step.open);
+        tokio::task::spawn_blocking(move || tilo_oauth::fake::browse(&step.open))
+            .await
+            .unwrap()
+            .expect("the browser approves the sign-in");
+        step.id
+    };
 
-    tokio::task::spawn_blocking(move || tilo_oauth::fake::browse(&step.open))
-        .await
-        .unwrap()
-        .expect("the browser approves the sign-in");
+    // A different account in the browser must never reach the workspace.
+    let other = approve("work@example.org").await;
+    let refusal = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let listed: MailAccounts = answered(
+                settled(page.invoke(&ada, asking(workspace_accounts::LIST, json!({}))))
+                    .await
+                    .unwrap(),
+            );
+            assert!(listed.accounts.is_empty());
+            if let Some(why) = listed
+                .signing_in
+                .into_iter()
+                .find(|entry| entry.id == other)
+                .and_then(|entry| entry.failed)
+            {
+                break why;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a refused sign-in explains the mismatch");
+    assert!(refusal.contains("different Google account"), "{refusal}");
+    assert!(!refusal.contains("ada@gmail.example"));
+
+    approve(" Ada@Gmail.Example ").await;
     kept_soon(workspaces, workspace_id, accounts::email::TYPE_ID).await;
 
     let reading = kept_reading(workspaces, &workspace_id).await;
