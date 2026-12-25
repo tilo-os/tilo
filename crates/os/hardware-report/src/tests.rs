@@ -372,6 +372,33 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase a_boot_card_cannot_override_the_firmware_product;
+    {
+        let root = tempfile::tempdir().unwrap();
+        let path = "sys/firmware/devicetree/base/compatible";
+        let scan = || {
+            let bytes = linux::probe_root_for_arch(root.path(), "aarch64").to_json().unwrap();
+            SupportReport::import_json(&bytes).unwrap().identity
+        };
+        write(root.path(), path, "raspberrypi,500\0brcm,bcm2712\0");
+        assert_eq!(scan().label(), "Raspberry Pi 500");
+        write(root.path(), path, "xunlong,orangepi-5b\0rockchip,rk3588s\0");
+        assert_eq!(scan().label(), "Orange Pi 5B");
+
+        write(root.path(), path, "xunlong,orangepi-5\0rockchip,rk3588s\0");
+        write(root.path(), "sys/class/dmi/id/product_name", "5B");
+        let identity = scan();
+        assert_eq!(identity.label(), "Orange Pi 5B");
+        assert_eq!(identity.board.as_deref(), Some("xunlong,orangepi-5"));
+        assert!(identity.development_guide().is_none());
+
+        write(root.path(), "sys/class/dmi/id/product_name", "Orange Pi 5");
+        assert_eq!(scan().development_guide().as_deref(), Some("orangepi-5"));
+        write(root.path(), "sys/class/dmi/id/sys_vendor", "Radxa");
+        write(root.path(), "sys/class/dmi/id/product_name", "5");
+        assert!(scan().development_guide().is_none());
+    }
+
     phase a_snapdragon_tree_names_the_panel_but_cannot_supply_a_firmware_product_id;
     {
         let root = tempfile::tempdir().unwrap();

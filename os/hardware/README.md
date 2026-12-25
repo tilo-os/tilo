@@ -26,7 +26,10 @@ cannot pick a disk for you. The QR code contains only a public guide
 link. Your report and serial number stay on the computer. You can also
 open [the guide](https://tilo.so/docs/install/?mode=os) and select
 **Open Imager report**. Your browser reads the file locally.
-Check the exact model and revision before choosing any disk.
+On a single-board computer, check the model and revision printed on the
+board. A reused microSD card can identify a different board. If the firmware
+and boot files disagree, Imager opens the board list so you can check the
+markings before choosing a disk.
 
 ## Write a downloaded test image
 
