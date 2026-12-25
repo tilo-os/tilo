@@ -7,20 +7,21 @@
 //! What left is read before the write reaches the store and what came after it.
 
 use collab_types::store::wire::{Command, Reply};
-use collab_types::store::{Filter, PARENT, Query, Value};
+use collab_types::store::{Cell, Filter, PARENT, Query, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 use tilolang_runtime::ids::{Actor, DocId};
 use tilolang_runtime::store::{ChangeSummary, FieldKey, ListingChange, Splice};
 
-use super::{ResourceStore, item_of};
+use super::{ResourceStore, STANDS_IN, item_of};
 
 /// One collection a write changed the items of, between reading where what left stood and
 /// reading where what came stands.
 pub(super) struct Stepping {
     doc: DocId,
     key: FieldKey,
-    query: Query,
+    /// A new parent with only fresh children already has its entire order here.
+    query: Option<Query>,
     /// What left, where it stood, as the store held it before the write.
     left: Vec<(usize, String)>,
     /// What came, by id.
@@ -67,12 +68,34 @@ impl ResourceStore {
             .iter()
             .map(|sub| sub.doc.clone())
             .collect();
+        if !collections.keys().any(|doc| watched.contains(doc)) {
+            return out;
+        }
+        // Only previously possible members need a before-position. Group new rows once
+        // by their actual parent, so sibling collections never send one another's ids.
+        let local = self.inner.local.borrow();
+        let mut prior = Vec::new();
+        let mut fresh = BTreeMap::<&str, Vec<&String>>::new();
+        for id in order {
+            if let Some(Some(row)) = local.get(id)
+                && row.fresh
+            {
+                if let Some(parent) = &row.parent {
+                    fresh.entry(parent).or_default().push(id);
+                }
+            } else {
+                prior.push(id.clone());
+            }
+        }
         for (doc, keys) in collections {
             if !watched.contains(doc) {
                 continue;
             }
             for key in keys {
-                if let Some(stepping) = self.stepping(order, doc, key) {
+                let added = fresh
+                    .get(key.resource.as_str())
+                    .map_or(&[][..], Vec::as_slice);
+                if let Some(stepping) = self.stepping(&prior, added, doc, key) {
                     out.push(stepping);
                 }
             }
@@ -135,7 +158,13 @@ impl ResourceStore {
 
     /// [`Self::steps_before`] of the collection `key`: `None` where its items are of more than
     /// one kind, as a union's are, so no one listing holds them.
-    fn stepping(&self, order: &[String], doc: &DocId, key: &FieldKey) -> Option<Stepping> {
+    fn stepping(
+        &self,
+        prior: &[String],
+        added: &[&String],
+        doc: &DocId,
+        key: &FieldKey,
+    ) -> Option<Stepping> {
         let ty = self.type_of_id(&key.resource)?;
         let entry = self.field(&ty, &key.field)?;
         let items = entry.items;
@@ -150,15 +179,38 @@ impl ResourceStore {
             PARENT.to_owned(),
             Value::Text(key.resource.clone()),
         ));
+        let shared = self.shares_holder(&ty, &key.field);
+        let query = if shared {
+            query.filter(Filter::Is(
+                STANDS_IN.to_owned(),
+                Value::Text(key.field.clone()),
+            ))
+        } else {
+            query
+        };
         let local = self.inner.local.borrow();
+        let stands = |held: &super::Held| {
+            held.kind == *kind
+                && held.parent.as_deref() == Some(&key.resource)
+                && (!shared
+                    || matches!(held.fields.get(STANDS_IN), Some(Cell::One(Value::Text(field))) if field == &key.field))
+        };
+        let new_parent = local
+            .get(&key.resource)
+            .and_then(Option::as_ref)
+            .is_some_and(|row| row.fresh && !self.ruled(&row.kind));
         let mut left = Vec::new();
         let mut came = Vec::new();
-        let stood_at = self.positions(&query, order)?;
-        for (id, stood) in order.iter().zip(stood_at) {
+        let stood_at = if new_parent {
+            vec![None; prior.len()]
+        } else {
+            self.positions(&query, prior)?
+        };
+        for (id, stood) in prior.iter().zip(stood_at) {
             let now = local
                 .get(id)
                 .and_then(Option::as_ref)
-                .filter(|held| held.kind == *kind && held.parent.as_deref() == Some(&key.resource));
+                .filter(|held| stands(held));
             let was = match stood {
                 Some(at) => {
                     let Reply::Resource(Some(indexed)) = self
@@ -187,10 +239,27 @@ impl ResourceStore {
                 }
             }
         }
+        // The store still decides every position in an existing or reader-ruled
+        // collection. Only a fresh holder filled solely with fresh rows has no
+        // earlier positions to merge. Publish these splices only after flush succeeds.
+        let mut known = new_parent && came.is_empty() && !self.ruled(kind);
+        let mut inserted = Vec::new();
+        for &id in added {
+            let row = local.get(id)?.as_ref()?;
+            if stands(row) {
+                known &= row.order.is_some();
+                inserted.push((&row.order, id));
+            }
+        }
+        if known {
+            inserted.sort_unstable();
+            known = inserted.is_sorted_by(|left, right| left.0 < right.0);
+        }
+        came.extend(inserted.into_iter().map(|(_, id)| id.clone()));
         Some(Stepping {
             doc: doc.clone(),
             key: key.clone(),
-            query,
+            query: (!known).then_some(query),
             left,
             came,
         })
@@ -218,8 +287,14 @@ impl ResourceStore {
                     item: item_of(&id),
                 })
                 .collect();
-            let Some(stand) = self.positions(&query, &came) else {
-                continue 'collections;
+            let stand = match query {
+                Some(query) => {
+                    let Some(stand) = self.positions(&query, &came) else {
+                        continue 'collections;
+                    };
+                    stand
+                }
+                None => (0..came.len()).map(Some).collect(),
             };
             let mut placed = Vec::with_capacity(came.len());
             for (id, at) in came.into_iter().zip(stand) {

@@ -363,15 +363,15 @@ fn a_batch_refreshes_window_activity_in_a_bounded_number_of_reads() {
     assert!(!reads.iter().any(|c| matches!(c, Command::Newest { .. })));
 }
 
-/// A batch an action makes asks the store as often as one item does: where its new items stand
-/// in the listings it changed is one read for all of them, never one for each. An app runs apart
-/// from the store, so each read is a trip there: a list of 200 tasks that asked for each one's
-/// place two times took the trip 401 times.
-#[test]
-fn a_batch_asks_the_store_as_often_however_many_items_it_makes() {
-    let source = r#"app so.tilo.batch "Batch"
+const BATCH: &str = r#"app so.tilo.batch "Batch"
+
+type Detail {
+    title: Text
+    done: Bool = false
+}
 
 type Item {
+    details: Collection<Detail>
     number: Int = 0
     title: Text
     done: Bool = false
@@ -387,9 +387,23 @@ action add_all(list: Items, titles: List<Text>) -> List<Item> {
     for title in titles {
         list.numbers += 1
         let one = list.items.insert(Item(number: list.numbers, title: title))
+        one.details.insert(Detail(title: "first"))
+        one.details.insert(Detail(title: "second"))
         made = [made, [one]].flat_map(x -> x)
     }
     made
+}
+
+action append(item: Item) {
+    item.details.insert(Detail(title: "third"))
+}
+
+view details(item: Item) {
+    stack {
+        for detail in item.details {
+            checkbox(detail.title, bind: detail.done)
+        }
+    }
 }
 
 view items(list: Items) {
@@ -400,15 +414,54 @@ view items(list: Items) {
     }
 }
 "#;
-    let compiled = tilolang::compile_package(source, &tilolang::IdsLock::new(), &[])
+
+fn check_batch_listings(
+    list: &ResourceRef,
+    count: usize,
+    reads: &[collab_types::store::wire::Command],
+    listings: &[tilolang_runtime::store::ListingChange],
+) {
+    use tilolang_runtime::store::Splice;
+    let positions: usize = reads
+        .iter()
+        .filter_map(|command| match command {
+            collab_types::store::wire::Command::Positions { ids, .. } => Some(ids.len()),
+            _ => None,
+        })
+        .sum();
+    assert!(
+        positions <= count.saturating_add(1),
+        "only the list and its own items need positions: {positions}"
+    );
+    assert_eq!(listings.len(), count.saturating_add(1));
+    for change in listings {
+        if change.key.resource == list.doc {
+            assert_eq!(change.splices.len(), count);
+        } else {
+            assert!(matches!(
+                change.splices.as_slice(),
+                [Splice::Insert { at: 0, .. }, Splice::Insert { at: 1, .. }]
+            ));
+        }
+    }
+}
+
+/// A batch an action makes asks the store as often as one item does: where its new items stand
+/// in the listings it changed is one read for all of them, never one for each. An app runs apart
+/// from the store, so each read is a trip there: a list of 200 tasks that asked for each one's
+/// place two times took the trip 401 times.
+#[test]
+fn a_batch_asks_the_store_as_often_however_many_items_it_makes() {
+    use tilolang_runtime::store::Store as _;
+    let compiled = tilolang::compile_package(BATCH, &tilolang::IdsLock::new(), &[])
         .unwrap_or_else(|errors| panic!("{errors:#?}"));
     let port = std::rc::Rc::new(Asked(
         std::rc::Rc::new(tilo_resource_store::LocalPort::in_memory()),
         std::cell::RefCell::default(),
     ));
-    let store = ResourceStore::new(port.clone());
+    let mut store = ResourceStore::new(port.clone());
     store.declare(&compiled.meta);
-    let rt = Runtime::new(store, solo()).unwrap();
+    let rt = Runtime::new(store.clone(), solo()).unwrap();
     rt.load_compiled(&compiled).unwrap();
     let list = rt.create("Items").unwrap();
     let find = |name: &str, of: &[(String, String)]| {
@@ -434,6 +487,14 @@ view items(list: Items) {
     let mut view = rt
         .open_view(&me(), &find("items", &views), vec![Value::resource(&list)])
         .unwrap();
+    let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let heard = changes.clone();
+    let subscription = store.subscribe(
+        &list.doc,
+        Box::new(move |change| {
+            heard.borrow_mut().extend(change.listings.iter().cloned());
+        }),
+    );
     let mut asked = |count: usize, round: usize| {
         let titles = (0..count)
             .map(|at| Value::text(format!("item {round}-{at}")))
@@ -453,19 +514,38 @@ view items(list: Items) {
         };
         assert_eq!(made.len(), count, "every item of the batch is made");
         // What the view reads to show them is its own: a page of rows at a time.
-        let action = port.1.take().len();
+        let reads = port.1.take();
+        let action = reads.len();
+        check_batch_listings(&list, count, &reads, &changes.take());
         view.poll_patches().unwrap();
-        action
+        (action, made.first().unwrap().clone())
     };
-    let two = asked(2, 0);
-    let many = asked(200, 1);
-    let again = asked(200, 2);
+    let (two, first) = asked(2, 0);
+    let (many, _) = asked(200, 1);
+    let (again, _) = asked(200, 2);
     assert_eq!(
         (many, again),
         (two, two),
         "a batch of 200 asks the store as often as one of two, however full the list"
     );
     assert_eq!(titles(view.tree()).len(), 402, "the view shows every item");
+    let details = find("details", &views);
+    let mut live = rt.open_view(&me(), &details, vec![first.clone()]).unwrap();
+    assert_eq!(titles(live.tree()), ["first", "second"]);
+    rt.invoke_action(
+        &me(),
+        (find("append", &actions).as_str(), vec![first.clone()]),
+    )
+    .unwrap();
+    live.poll_patches().unwrap();
+    assert_eq!(titles(live.tree()), ["first", "second", "third"]);
+    store.unsubscribe(subscription);
+    let cold = ResourceStore::new(port);
+    cold.declare(&compiled.meta);
+    let reader = Runtime::new(cold, solo()).unwrap();
+    reader.load_compiled(&compiled).unwrap();
+    let reopened = reader.open_view(&me(), &details, vec![first]).unwrap();
+    assert_eq!(titles(reopened.tree()), titles(live.tree()));
 }
 
 /// A tilolang app's writes land in a workspace whose other apps declare their own types: what

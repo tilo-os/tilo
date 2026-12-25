@@ -153,6 +153,8 @@ const RUNTIME_EDIT: &str = "$edit";
 /// A resource as this store reads it: what the store indexes of it, and its content once read.
 #[derive(Clone, Debug)]
 struct Held {
+    /// A randomly minted item still waiting for its first write to the store.
+    fresh: bool,
     /// Content revision preceding a paragraph read.
     passage_revision: Option<String>,
     rich_heads: Option<Vec<String>>,
@@ -169,6 +171,7 @@ impl Held {
         Self {
             passage_revision: None,
             rich_heads: None,
+            fresh: false,
             kind: kind.to_owned(),
             parent: indexed.parent,
             order: indexed.order,
@@ -218,6 +221,8 @@ struct Dirty {
 
 #[derive(Clone, Default)]
 struct TxnState {
+    /// Random item ids minted in this transaction, consumed once at insertion.
+    minted: HashSet<String>,
     id: u64,
     /// The resources written, in the order first touched.
     order: Vec<String>,
@@ -3222,6 +3227,7 @@ impl ResourceStore {
         }
         let mut collections: BTreeMap<DocId, BTreeSet<FieldKey>> = BTreeMap::new();
         let mut order: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
         for heard in heard {
             for (doc, keys) in &heard.collections {
                 collections
@@ -3230,7 +3236,7 @@ impl ResourceStore {
                     .extend(keys.iter().cloned());
             }
             for id in &heard.order {
-                if !order.contains(id) {
+                if seen.insert(id) {
                     order.push(id.clone());
                 }
             }
@@ -3344,6 +3350,9 @@ impl ResourceStore {
                 let mut cache = self.inner.cache.borrow_mut();
                 let mut gone = self.inner.gone.borrow_mut();
                 for (id, mut held) in local {
+                    if let Some(row) = &mut held {
+                        row.fresh = false;
+                    }
                     if let Some(row) = &mut held
                         && (written.rebased.contains(&id) || self.observes_rich(&row.kind))
                     {
@@ -3368,7 +3377,10 @@ impl ResourceStore {
                 // meanwhile, so the next change writes into the items it made rather than asking
                 // the store for items it has not taken yet. One the store refused holds nothing.
                 if matches!(error, StoreError::Pending(_)) {
-                    for (id, held) in local {
+                    for (id, mut held) in local {
+                        if let Some(row) = &mut held {
+                            row.fresh = false;
+                        }
                         if held.is_none() {
                             self.inner.removed.set(true);
                         }
@@ -4008,7 +4020,16 @@ impl ResourceStore {
             .values()
             .flatten()
             .map(|id| {
-                let known = was(id).zip(now(id)).map(|(was, now)| {
+                let after = now(id);
+                // Only a freshly minted item is known to have been absent on a cache miss.
+                let before = was(id).or_else(|| {
+                    after
+                        .as_ref()
+                        .and_then(Option::as_ref)
+                        .is_some_and(|row| row.fresh)
+                        .then_some(None)
+                });
+                let known = before.zip(after).map(|(was, now)| {
                     [was, now].map(|held| {
                         held.map(|held| Indexed {
                             doc: String::new(),
@@ -4184,6 +4205,7 @@ impl ResourceStore {
         Ok(Held {
             passage_revision: None,
             rich_heads: None,
+            fresh: false,
             kind,
             parent,
             order,
@@ -4632,10 +4654,27 @@ impl ResourceStore {
     /// many the collection holds, and none after a transaction put one at its end.
     fn last_key(&self, at: &ResourceRef, field: &str) -> Result<Option<String>, StoreError> {
         let holder = id_of(at);
-        if let Some(open) = self.inner.txn.borrow().as_ref()
-            && let Some(last) = open.last_keys.get(&(holder.clone(), field.to_owned()))
-        {
-            return Ok(Some(last.clone()));
+        if let Some(open) = self.inner.txn.borrow().as_ref() {
+            if let Some(last) = open.last_keys.get(&(holder.clone(), field.to_owned())) {
+                return Ok(Some(last.clone()));
+            }
+            // Only the first append to a parent made here starts from empty. An
+            // indexed insert or move invalidates last_keys but still touches the field.
+            if matches!(open.before.get(&holder), Some(Before::Unwritten))
+                && self
+                    .inner
+                    .local
+                    .borrow()
+                    .get(&holder)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|row| row.fresh)
+                && !open
+                    .collections
+                    .get(&at.doc)
+                    .is_some_and(|keys| keys.contains(&FieldKey::new(at, field)))
+            {
+                return Ok(None);
+            }
         }
         let Some(item_types) = self.field(&at.ty, field).map(|entry| entry.items) else {
             return Err(StoreError::Invalid(format!("{field} is not a collection")));
@@ -4741,6 +4780,7 @@ impl ResourceStore {
         let held = Held {
             passage_revision: None,
             rich_heads: None,
+            fresh: false,
             kind: EFFECT.to_owned(),
             parent: Some(at.doc.clone()),
             order: None,
@@ -4925,6 +4965,7 @@ impl ResourceStore {
             Some(order)
         };
         let mut held = self.new_held(item, Some(id), order)?;
+        held.fresh = self.txn_mut(txn, |state| state.minted.remove(item_id))?;
         self.stand_in(&mut held, &at.ty, field);
         let edits = self.initial_edits(&item.ty, &mut held)?;
         let child = at.item(item_id, item.ty.clone());
@@ -7335,7 +7376,13 @@ impl Store for ResourceStore {
     }
 
     fn fresh_id(&mut self, prefix: &str) -> String {
-        self.fresh(prefix)
+        let id = self.fresh(prefix);
+        if self.inner.minting.borrow().is_none()
+            && let Some(open) = self.inner.txn.borrow_mut().as_mut()
+        {
+            open.minted.insert(id.clone());
+        }
+        id
     }
 
     fn create(&mut self, record: &NewResource) -> Result<ResourceRef, StoreError> {
