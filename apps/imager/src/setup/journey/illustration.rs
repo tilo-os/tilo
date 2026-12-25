@@ -11,6 +11,7 @@ use std::ops::Range;
 pub(super) enum DiskSpace {
     Existing,
     Tilo,
+    Setup,
     Unallocated,
 }
 
@@ -20,6 +21,7 @@ impl DiskSpace {
         match self {
             Self::Existing => with_alpha_scaled(palette.text_primary, 0.46),
             Self::Tilo => palette.semantic.info,
+            Self::Setup => with_alpha_scaled(palette.semantic.info, 0.48),
             Self::Unallocated => with_alpha_scaled(palette.text_primary, 0.12),
         }
     }
@@ -28,10 +30,7 @@ impl DiskSpace {
 enum Picture {
     Key(DiskSpace),
     Workspace,
-    Drive {
-        partitions: Vec<Range<f64>>,
-        tilo: Option<Range<f64>>,
-    },
+    Drive(Vec<(Range<f64>, DiskSpace)>),
 }
 
 pub(super) struct SetupArt {
@@ -59,7 +58,7 @@ impl SetupArt {
     pub(super) fn drive(plan: &crate::backend::plan::Plan, proposed: bool) -> Self {
         let disk = &plan.basis.disk;
         let scale = disk.sector_bytes as f64 / disk.size_bytes as f64;
-        let partitions = disk
+        let mut spans: Vec<_> = disk
             .partitions
             .iter()
             .map(|part| {
@@ -73,16 +72,19 @@ impl SetupArt {
                     }
                     _ => (part.last_lba as f64 + 1.) * scale,
                 };
-                start..end
+                (start..end, DiskSpace::Existing)
             })
             .collect();
-        let tilo = proposed.then_some({
-            plan.target_extent.first_lba as f64 * scale
-                ..(plan.staging_root.last_lba as f64 + 1.) * scale
-        });
+        if proposed {
+            let start = plan.target_extent.first_lba as f64 * scale;
+            let setup = plan.staging_esp.first_lba as f64 * scale;
+            let end = (plan.staging_root.last_lba as f64 + 1.) * scale;
+            spans.push((start..setup, DiskSpace::Tilo));
+            spans.push((setup..end, DiskSpace::Setup));
+        }
         Self {
             rect: Rect::ZERO,
-            picture: Picture::Drive { partitions, tilo },
+            picture: Picture::Drive(spans),
         }
     }
 }
@@ -101,7 +103,7 @@ impl Widget for SetupArt {
         let (width, height) = match self.picture {
             Picture::Key(_) => (Dimension::length(10.0), 10.0),
             Picture::Workspace => (Dimension::percent(1.0), 120.0),
-            Picture::Drive { .. } => (Dimension::percent(1.0), 16.0),
+            Picture::Drive(_) => (Dimension::percent(1.0), 16.0),
         };
         tree.widget_leaf(
             Style {
@@ -131,7 +133,7 @@ impl Widget for SetupArt {
             );
             return;
         }
-        if let Picture::Drive { partitions, tilo } = &self.picture {
+        if let Picture::Drive(spans) = &self.picture {
             let mut segment = |span: &Range<f64>, ink| {
                 let x = |fraction| self.rect.x0 + self.rect.width() * fraction;
                 let start = x(span.start);
@@ -142,11 +144,8 @@ impl Widget for SetupArt {
                 }
             };
             segment(&(0.0..1.0), DiskSpace::Unallocated.color(theme));
-            for partition in partitions {
-                segment(partition, DiskSpace::Existing.color(theme));
-            }
-            if let Some(span) = tilo {
-                segment(span, DiskSpace::Tilo.color(theme));
+            for (span, space) in spans {
+                segment(span, space.color(theme));
             }
             return;
         }

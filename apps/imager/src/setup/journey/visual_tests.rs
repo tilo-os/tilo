@@ -316,7 +316,12 @@ fn storage_at_compact_widths_shows_the_full_resize_before_opening_details() {
                 let node = control(preview, id).unwrap().accessibility().unwrap();
                 assert!(node.name.unwrap().contains(&sized(gib, Units::Gibibytes)));
             };
-            says("installer.storage.impact", 162 << 30);
+            let slider = control(preview, "installer.storage.slider").unwrap();
+            assert_eq!(
+                slider.accessibility().unwrap().value,
+                Some(sized(162 << 30, Units::Gibibytes))
+            );
+            says("installer.storage.target", 120 << 30);
             says("installer.storage.temporary", 42 << 30);
             assert!(control(preview, "installer.storage.retained").is_some());
             assert!(control(preview, "installer.storage.keep").is_none());
@@ -359,7 +364,7 @@ fn storage_at_compact_widths_can_return_to_a_fit_without_resizing() {
         let value = control(preview, "installer.storage.limit").unwrap();
         assert_eq!(
             value.accessibility().unwrap().name,
-            Some(sized(limit << 30, Units::Gibibytes))
+            Some(sized(91 << 30, Units::Gibibytes))
         );
     });
     paint_app(

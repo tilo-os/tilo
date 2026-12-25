@@ -860,7 +860,7 @@ installer-preview-storage-checking = Checking this computer’s storage…
 
 installer-preview-storage-capacity = { $capacity } disk
 
-installer-preview-storage-size-label = Tilo & files
+installer-preview-storage-size-label = Use up to
 installer-storage-keep = Max without resizing
 installer-storage-use-size = Use { $size }
 installer-review-allocation = { $size } GiB for Tilo.
@@ -873,13 +873,12 @@ installer-review-storage-shortfall = Tilo needs { $needed }; { $available } is a
 installer-storage-drive = Disk { $drive }
 
 installer-storage-before = Allocated now
-installer-storage-after = Total for Tilo
+installer-storage-files = Tilo and files
 installer-storage-retained = Existing partitions
 installer-storage-unallocated = Unallocated
-installer-storage-allocation = Up to { $total }
-installer-storage-reclaim = Available for files after sign-in.
-installer-storage-setup = Setup space
+installer-storage-setup = Setup
 installer-storage-setup-amount = Up to { $temporary }
+installer-storage-reclaim = After sign-in, the setup space is yours for files.
 installer-storage-total = Up to { $total } total, including { $temporary } for setup.
 
 installer-storage-shortfall-heading = Not enough space
