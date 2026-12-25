@@ -142,26 +142,56 @@ def driver_inf(system: Path, name: str) -> Path:
     return Path(path.value)
 
 
+# Microsoft reuses the laptop model name and firmware filenames across sizes.
+# https://learn.microsoft.com/surface/surface-system-sku-reference
+SURFACES = {
+    "x1e80100-microsoft-romulus13": ("Surface Laptop 7 (13.8-inch)", (
+        "surface_laptop_7th_edition_2036", "surface_laptop_7th_edition_for_business_2036")),
+    "x1e80100-microsoft-romulus15": ("Surface Laptop 7 (15-inch)", (
+        "surface_laptop_7th_edition_2037", "surface_laptop_7th_edition_for_business_2037")),
+    "x1e80100-microsoft-denali-oled": ("Surface Pro 11 (OLED only)", (
+        "surface_pro_11th_edition_2076", "surface_pro_11th_edition_for_business_2085")),
+}
+
+
+def windows_query(system: Path, query: str, action: str, timeout: int) -> str:
+    powershell = system / "WindowsPowerShell/v1.0/powershell.exe"
+    try:
+        result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", query],
+                                capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(f"Windows took too long to {action}") from error
+    if result.returncode or not result.stdout.strip() or not result.stdout.isascii():
+        raise ValueError(f"Windows couldn’t {action}")
+    return result.stdout.decode("ascii").lower()
+
+
+def check_surface(system: Path, profile: str) -> None:
+    query = (r"(Get-CimInstance -Namespace root\wmi -ClassName MS_SystemInformation "
+             r"-Property SystemSKU -ErrorAction Stop).SystemSKU")
+    sku = windows_query(system, query, "identify this Surface", 15).strip()
+    expected, accepted = SURFACES[profile]
+    if sku in accepted:
+        return
+    for model, codes in SURFACES.values():
+        if sku in codes:
+            raise ValueError(f"This collector is for {expected}. Choose {model} in the installation guide.")
+    raise ValueError(f"Windows didn’t identify this computer as {expected}. Check the model in System Information.")
+
+
 def installed_packages(system: Path, root: Path) -> list[Path]:
     # FileRepository also keeps packages for rollback. Only follow INFs bound
     # to present devices, never a guess based on the newest directory or file.
     store = system / "DriverStore/FileRepository"
     if root.resolve().is_relative_to(store.resolve()):
         raise ValueError("move the collector outside the Driver Store")
-    powershell = system / "WindowsPowerShell/v1.0/powershell.exe"
     query = (
         "$ErrorActionPreference = 'Stop'; "
         "Get-PnpDevice -PresentOnly | Get-PnpDeviceProperty -KeyName DEVPKEY_Device_DriverInfPath | "
         "ForEach-Object { $_.Data } | Where-Object { $_ -match '^oem[0-9]+[.]inf$' }"
     )
-    try:
-        result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", query],
-                                capture_output=True, timeout=60)
-    except subprocess.TimeoutExpired as error:
-        raise ValueError("Windows took too long to list the drivers") from error
-    if result.returncode:
-        raise ValueError("Windows couldn’t list the drivers for connected devices")
-    names = set(result.stdout.decode("ascii").lower().splitlines())
+    inventory = windows_query(system, query, "list the drivers for connected devices", 60)
+    names = set(inventory.splitlines())
     if not names or not all(re.fullmatch(r"oem[0-9]+\.inf", name) for name in names):
         raise ValueError("Windows didn’t return a usable list of installed drivers")
     packages = set()
@@ -179,11 +209,25 @@ def collect(profile: str, names: tuple[str, ...]):
     parser.add_argument("--source", type=Path, action="append", metavar="FOLDER",
                         help="use a driver export or repeat for selected driver folders from this laptop")
     args = parser.parse_args()
-    if not args.source and (os.name != "nt" or not os.environ.get("SystemRoot")):
-        parser.error("run on the Windows laptop or select a driver export with --source")
+    system = None
     root = Path(sys.argv[0]).resolve().parent
+    if sys.platform == "win32":
+        if not os.environ.get("SystemRoot"):
+            parser.error("Windows didn’t provide its system folder")
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        # A driver export cannot resolve an identity mismatch. Don't suggest
+        # --source on this error or let it bypass the check on the laptop.
+        if profile in SURFACES:
+            try:
+                check_surface(system, profile)
+            except (ValueError, OSError) as error:
+                parser.exit(1, f"{error}\nNo firmware was copied.\n")
     try:
-        sources = args.source or installed_packages(Path(os.environ["SystemRoot"]) / "System32", root)
+        sources = args.source
+        if not sources:
+            if system is None:
+                parser.error("run on the Windows laptop or select a driver export with --source")
+            sources = installed_packages(system, root)
         output = select_files(profile, names, sources, root)
     except (ValueError, OSError) as error:
         hint = "" if args.source else "For a manual driver export, run this collector with --source FOLDER.\n"
