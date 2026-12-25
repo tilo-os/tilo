@@ -40,6 +40,8 @@ use crate::person_knowledge::index::KnowledgeIndex;
 use crate::person_knowledge::markdown;
 use crate::person_knowledge::model::{DirtySet, KnowledgeBook, entity_rel_path};
 
+mod withdrawal;
+
 fn knowledge_req(verb: &str, arg: Value) -> InvokeRequest {
     let argument = match arg {
         Value::Object(map) if !map.is_empty() => InvokeArgument::Json(map),

@@ -268,8 +268,8 @@ enum ConsentChange {
 }
 
 impl PersonServices {
-    /// Graph seeds identify a section, but not its device or version. While an
-    /// input is isolated only sections disjoint from every hold are attributable.
+    /// Graph seeds identify a section, but not its device or version. Only
+    /// sections disjoint from every withdrawal and hold are attributable.
     /// Unreadable metadata cannot establish that any import is independent.
     pub(crate) fn independent_graph_sources(
         &self,
@@ -279,19 +279,17 @@ impl PersonServices {
             return Some(Vec::new());
         };
         let mut blocked = state.publication.isolated_seeds.clone();
-        if matches!(
-            state.publication.analysis_once,
-            Some(super::AnalysisRecord::Retired | super::AnalysisRecord::Isolated { .. })
-        ) {
-            blocked.extend(state.withdrawn_at.keys().copied());
-        }
+        // Ordinary clears commit these watermarks too, even when the last
+        // device is gone. A later scan can reuse the very same source keys.
+        blocked.extend(state.withdrawn_at.keys().copied());
+        let retired = !blocked.is_empty();
         for device in state.devices.values().filter(|d| state.isolated(d)) {
             if device.present_sources.is_empty() {
                 return Some(Vec::new());
             }
             // Only a different device lost a source. The raw read and
             // review gates stay closed, and retired sections stay blocked.
-            if !state.publication.isolated_seeds.is_empty()
+            if retired
                 && !state.single_review()
                 && !state.reviewed_version(device)
                 && state.attempt(device).is_some_and(|a| {
