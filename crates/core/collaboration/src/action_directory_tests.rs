@@ -45,6 +45,66 @@ fn query() -> ActionDirectoryQuery {
 }
 
 #[test]
+fn extending_a_list_publishes_the_same_directory_as_a_whole_survey() {
+    // A prompted action without a fixed encoder, as in a hosted document.
+    let mut before = resources(2);
+    before.push(
+        ResourceSpec::new("tools", "test.tools", "Tools").with_action(
+            ActionSpec::prompted_operation(
+                "say",
+                "Say",
+                "Message",
+                "",
+                OperationKind::Effect,
+                "test.say",
+                |_| unreachable!("discovery never runs an action"),
+            ),
+        ),
+    );
+    let mut directory = PublishedDirectory::default();
+    directory.publish(&before, &tilo_actions::api::survey(&before));
+    let old = directory.page(&ActionDirectoryQuery {
+        max_results: 1,
+        ..query()
+    });
+    let prefix = directory.children("todos").unwrap().len();
+    let mut after = before.clone();
+    let first = after.first_mut().unwrap();
+    let added = ResourceSpec::new("next", "test.item", "Third")
+        .with_action(action("view", "Show", OperationKind::View))
+        .with_child(
+            ResourceSpec::new("note", "test.detail", "Details").with_action(action(
+                "view",
+                "Show",
+                OperationKind::View,
+            )),
+        );
+    first.children.push(added.clone());
+    let mut delta = first.clone();
+    delta.children = vec![added];
+    let mut alias = delta.clone();
+    alias.children.first_mut().unwrap().semantic_identity =
+        tilo_actions::ResourceSemanticIdentity::new("test.item", "todos/0");
+    assert!(!directory.append_children(prefix, &alias));
+    assert!(!directory.append_children(0, &delta));
+    assert_eq!(directory.revision(), Some(old.revision.as_str()));
+    assert!(directory.append_children(prefix, &delta));
+    assert!(
+        directory
+            .page(&ActionDirectoryQuery {
+                cursor: old.next_cursor,
+                ..query()
+            })
+            .stale_cursor
+    );
+    let revision = directory.revision().unwrap().to_owned();
+    assert_ne!(revision, old.revision);
+    // A full publication compares all nodes, actions, disclosures and search order.
+    directory.publish(&after, &tilo_actions::api::survey(&after));
+    assert_eq!(directory.revision(), Some(revision.as_str()));
+}
+
+#[test]
 fn explicit_disclosure_uses_the_action_in_its_own_subtree() {
     use tilo_actions::{Audience, ResourceSemanticIdentity};
 

@@ -158,6 +158,9 @@ pub fn action_row_matches(row: &ActionDirectoryRow, needle: &str) -> bool {
 #[derive(Default)]
 pub struct PublishedDirectory {
     published: Option<(String, ActionDirectorySnapshot)>,
+    /// A shared domain name can change how even an earlier row is addressed.
+    /// Only a tree of unique, unaliased ids can grow in place.
+    distinct: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -177,7 +180,9 @@ impl PublishedDirectory {
         resources: &[tilo_actions::ResourceSpec],
         descriptors: &[tilo_actions::ActionDescriptor],
     ) {
-        let snapshot = ActionDirectorySnapshot::build(resources, descriptors, |_| None);
+        let (snapshot, distinct) =
+            ActionDirectorySnapshot::surveyed(resources, descriptors, |_| None);
+        self.distinct = distinct;
         if self
             .published
             .as_ref()
@@ -186,6 +191,58 @@ impl PublishedDirectory {
             return;
         }
         self.published = Some((format!("v1:{}", uuid::Uuid::new_v4()), snapshot));
+    }
+
+    /// The direct children of an unaliased resource, in publication order, for
+    /// checking that a new publication still has them. Flattened rows have no
+    /// such correspondence and need the full survey.
+    pub fn children<'d>(
+        &'d self,
+        parent: &str,
+    ) -> Option<impl ExactSizeIterator<Item = (&'d str, &'d str, &'d str)> + use<'d>> {
+        let (_, snapshot) = self.published.as_ref()?;
+        if !self.distinct || snapshot.effective_invocations.is_some() {
+            return None;
+        }
+        let rows = &snapshot.nodes.get(parent)?.rows;
+        let actions = rows
+            .iter()
+            .take_while(|row| row.action.is_some() && row.resource == parent)
+            .count();
+        let children = rows.get(actions..)?;
+        if children.iter().any(|row| row.action.is_some()) {
+            return None;
+        }
+        Some(children.iter().map(|row| {
+            (
+                row.resource.as_str(),
+                row.resource_kind.as_str(),
+                row.resource_label.as_str(),
+            )
+        }))
+    }
+
+    /// Extend a root whose old children the publisher checked against
+    /// [`Self::children`]. Check its own rows and the new subtrees before
+    /// changing anything. On a mismatch the publisher must survey the full tree.
+    #[must_use]
+    pub fn append_children(&mut self, prefix: usize, tree: &tilo_actions::ResourceSpec) -> bool {
+        let Some((revision, snapshot)) = &mut self.published else {
+            return false;
+        };
+        // A digest over the full sequence of encoders must be built whole.
+        if !self.distinct || snapshot.effective_invocations.is_some() || tree.children.is_empty() {
+            return false;
+        }
+        let resources = std::slice::from_ref(tree);
+        let descriptors = tilo_actions::api::survey(resources);
+        let (extra, distinct) =
+            ActionDirectorySnapshot::surveyed(resources, &descriptors, |_| None);
+        if !distinct || !snapshot.append(prefix, tree, extra) {
+            return false;
+        }
+        *revision = format!("v1:{}", uuid::Uuid::new_v4());
+        true
     }
 
     /// Answer nothing until the next publication.

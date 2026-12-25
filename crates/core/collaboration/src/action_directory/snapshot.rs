@@ -125,6 +125,8 @@ struct Builder<'a, F> {
     by_own_id: Option<HashMap<Address<'a>, Vec<usize>>>,
     /// [`shared_names`] of the publication.
     shared: HashSet<String>,
+    /// Unique ids without aliases, and a first action marking each root in search order.
+    distinct: bool,
     offset: usize,
     visibility: F,
 }
@@ -136,6 +138,8 @@ impl<F: Fn(&ResourceSpec) -> Option<ActionAddress>> Builder<'_, F> {
         depth: usize,
     ) -> (Vec<Arc<ActionDirectoryRow>>, Option<usize>) {
         self.effective.resource(resource);
+        self.distinct &= resource.id.as_str() == resource.domain_name()
+            && (depth != 0 || !resource.actions.is_empty());
         let name = directory_name(&self.shared, resource);
         let start = self.offset;
         let mut actions = Vec::with_capacity(resource.actions.len());
@@ -254,18 +258,78 @@ impl<F: Fn(&ResourceSpec) -> Option<ActionAddress>> Builder<'_, F> {
                 exposed
             };
         actions.extend(children);
-        self.snapshot.nodes.insert(
+        let previous = self.snapshot.nodes.insert(
             name.to_owned(),
             DirectoryNode {
                 rows: actions,
                 depth,
             },
         );
+        self.distinct &= previous.is_none();
         (exposed, first_view)
     }
 }
 
 impl ActionDirectorySnapshot {
+    /// Merge the very rows a full survey would add, preserving their depth
+    /// and their place in search order before the next top-level resource.
+    pub(super) fn append(&mut self, prefix: usize, tree: &ResourceSpec, mut extra: Self) -> bool {
+        let parent = tree.id.as_str();
+        let Some(node) = self.nodes.get(parent) else {
+            return false;
+        };
+        let Some(mut added) = extra.nodes.remove(parent) else {
+            return false;
+        };
+        let actions = tree.actions.len();
+        let [root] = extra.roots.as_slice() else {
+            return false;
+        };
+        let Some(children) = node.rows.get(actions..) else {
+            return false;
+        };
+        if node.depth != 0
+            || root.action.is_some()
+            || !self.roots.contains(root)
+            || extra.nodes.keys().any(|name| self.nodes.contains_key(name))
+            || node.rows.get(..actions) != added.rows.get(..actions)
+            || children.len() != prefix
+            || children.iter().any(|row| row.action.is_some())
+        {
+            return false;
+        }
+        // Every root has its own actions, followed by its descendants. No
+        // earlier address changes, including in a search spanning several roots.
+        let Some(start) = self.order.iter().position(|a| a.resource == parent) else {
+            return false;
+        };
+        let end = self
+            .order
+            .iter()
+            .enumerate()
+            .skip(start.saturating_add(actions))
+            .find(|(_, a)| {
+                self.nodes
+                    .get(&a.resource)
+                    .is_some_and(|node| node.depth == 0)
+            })
+            .map_or(self.order.len(), |(index, _)| index);
+        let Some(node) = self.nodes.get_mut(parent) else {
+            return false;
+        };
+        node.rows.extend(added.rows.drain(actions..));
+        self.order.splice(end..end, extra.order.drain(actions..));
+        self.actions.extend(
+            extra
+                .actions
+                .into_iter()
+                .filter(|(at, _)| at.resource != parent),
+        );
+        self.nodes.extend(extra.nodes);
+        self.retained_bytes.take();
+        true
+    }
+
     /// What the snapshot is estimated to hold, estimated the first time it
     /// is asked.
     #[must_use]
@@ -369,6 +433,16 @@ impl ActionDirectorySnapshot {
         descriptors: &[ActionDescriptor],
         visibility: impl Fn(&ResourceSpec) -> Option<ActionAddress>,
     ) -> Self {
+        Self::surveyed(resources, descriptors, visibility).0
+    }
+
+    /// Build the snapshot and note whether its ids let a publisher extend
+    /// one root without having to rename or move other resources.
+    pub(super) fn surveyed(
+        resources: &[ResourceSpec],
+        descriptors: &[ActionDescriptor],
+        visibility: impl Fn(&ResourceSpec) -> Option<ActionAddress>,
+    ) -> (Self, bool) {
         let mut builder = Builder {
             effective: effective::Builder::new(),
             snapshot: Self {
@@ -387,6 +461,7 @@ impl ActionDirectorySnapshot {
                 .collect(),
             by_own_id: None,
             shared: shared_names(resources),
+            distinct: true,
             offset: 0,
             visibility,
         };
@@ -396,6 +471,7 @@ impl ActionDirectorySnapshot {
         }
         builder.snapshot.effective_invocations =
             builder.effective.finish(builder.snapshot.actions.len());
-        builder.snapshot
+        let distinct = builder.distinct && builder.snapshot.actions.len() == builder.offset;
+        (builder.snapshot, distinct)
     }
 }
