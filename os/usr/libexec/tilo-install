@@ -1585,6 +1585,12 @@ if [ "$ENCRYPT" -eq 1 ]; then
       || die "prepared encrypted partitions differ from the reviewed target"
     [ "$(readlink -f "$(findmnt -nro SOURCE --mountpoint "$ENC_MNT/boot/efi")")" = "$EFI_PARTITION" ] \
       || die "prepared EFI mount differs from the reviewed target"
+    # bootc can create loader.conf. Only apply a new menu policy when the
+    # verified partition had no owner configuration before installation.
+    menu_options=()
+    if [ ! -e "$ENC_MNT/boot/efi/loader/loader.conf" ]; then
+      menu_options+=(--new-config)
+    fi
   fi
 
   # --skip-finalize because bootc's finalize step remounts the target READ-ONLY,
@@ -1937,9 +1943,9 @@ write_install_marker
 log "  wrote provisional Tilo recovery ownership marker"
 
 if [ "$ALONGSIDE" -eq 1 ]; then
-  BOOT_MENU_RESULT="$("$BOOT_MENU" install "$BOOT_ESP_ROOT" "${ROOT_FS_UUID:-no-root-uuid}")"
+  BOOT_MENU_RESULT="$("$BOOT_MENU" install "$BOOT_ESP_ROOT" "${ROOT_FS_UUID:-no-root-uuid}" "${menu_options[@]}")"
   if [ -n "$BOOT_MENU_RESULT" ]; then
-    log "  boot menu   : added safe shortcuts for existing operating systems on the Tilo ESP"
+    log "  boot menu   : existing systems on the Tilo ESP are available at startup"
   elif [ "$GUIDED_ALONGSIDE" -eq 1 ]; then
     # systemd-boot intentionally operates on its own ESP. Copying Windows or a
     # distro shim from another ESP would break its update/BCD trust boundary;

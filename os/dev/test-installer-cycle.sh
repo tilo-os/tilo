@@ -220,12 +220,6 @@ EOF
   printf '%s\n' "$linux_offset" > "$cycle_dir/linux.offset-mib"
   truncate -s "$esp_size" "$esp"; mkfs.vfat -n SHARED-EFI "$esp" >/dev/null
   mmd -i "$esp" ::/EFI ::/EFI/Microsoft ::/EFI/Microsoft/Boot ::/EFI/Fedora
-  if [ "$install_mode" = prepared-alongside ]; then
-    # Model an existing dual-boot machine. The installed menu must keep
-    # the owner's countdown and remain usable without racing firmware.
-    mmd -i "$esp" ::/loader
-    printf 'timeout 8\neditor no\n' | mcopy -i "$esp" - ::/loader/loader.conf
-  fi
   case "$TILO_VM_ARCH" in x86_64) linux_loader=shimx64.efi;; aarch64) linux_loader=shimaa64.efi;; esac
   if [[ -n ${TILO_EFI_FIXTURES:-} ]]; then
     cp "$TILO_EFI_FIXTURES/windows.efi" "$cycle_dir/bootmgfw.efi"
@@ -297,11 +291,11 @@ for part, (uuid, start, size) in zip(parts, expected):
     assert part["uuid"].lower() == uuid and part["start"] * sector == start and part["size"] * sector == size
 PY
     MTOOLS_SKIP_CHECK=1 mtype -i "$raw@@1048576" ::/loader/loader.conf \
-      | grep -Fx 'timeout 8' > "$out/foreign-menu-timeout.txt" \
-      || die "installation lost the existing boot menu countdown"
-    MTOOLS_SKIP_CHECK=1 mtype -i "$raw@@1048576" ::/loader/entries/tilo-windows.conf \
-      | grep -Fqx 'efi /EFI/Microsoft/Boot/bootmgfw.efi' \
-      || die "Windows chainloader entry has the wrong EFI target"
+      | grep -Ex 'timeout [1-9][0-9]*' > "$out/foreign-menu-timeout.txt" \
+      || die "installation left the shared boot menu hidden"
+    if MTOOLS_SKIP_CHECK=1 mdir -i "$raw@@1048576" ::/loader/entries/tilo-windows.conf >/dev/null 2>&1; then
+      die "duplicate shortcut for the automatic Windows Boot Manager entry"
+    fi
     MTOOLS_SKIP_CHECK=1 mtype -i "$raw@@1048576" ::/loader/entries/tilo-linux-fedora.conf \
       | grep -Fqx "efi /EFI/Fedora/$linux_loader" \
       || die "Linux chainloader entry has the wrong EFI target"
@@ -396,7 +390,7 @@ open_foreign_menu() {
 # a keyboard/framebuffer black-box proof: it does not edit the installed disk,
 # inject a guest command, or infer execution from an entry file alone.
 prove_prepared_foreign_boot_entries() {
-  local index image marker expected windows_index=3 linux_index=4
+  local index image marker expected windows_index=4 linux_index=3
   [ "$install_mode" = prepared-alongside ] || return 0
   if [ "$software_tpm" -eq 1 ]; then
     printf '%s\n' \
@@ -410,8 +404,7 @@ prove_prepared_foreign_boot_entries() {
   fi
 
   phase=foreign-loader-proof
-  # The fixture has Tilo and Repair first, then our two entries. Never
-  # count systemd-boot's automatic Windows Boot Manager as our chainloader.
+  # Tilo and Repair come first, then Fedora and the automatic Windows Boot Manager.
   for expected in windows linux; do
     if [ "$expected" = windows ]; then index=$windows_index; else index=$linux_index; fi
     open_foreign_menu "$index"

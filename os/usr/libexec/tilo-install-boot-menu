@@ -49,8 +49,28 @@ write_entry() {
   printf '%s\n' "$relative"
 }
 
+# A shared ESP can already have a menu policy, including a deliberately
+# hidden menu. Never replace it or claim it as a removable Tilo entry.
+install_menu_default() {
+  local conf="$1" temporary
+  install -d -m 0755 "${conf%/*}"
+  temporary="$(mktemp "${conf%/*}/.tilo-menu.XXXXXX")"
+  (
+    trap 'rm -f -- "$temporary"' EXIT
+    printf 'timeout 5\neditor no\n' > "$temporary"
+    if [ -f "$conf" ]; then
+      # Preserve other defaults written by the boot tools, including the
+      # selected entry. A generated file can lack a trailing newline.
+      sed -E '/^[[:space:]]*(timeout|editor)([[:space:]]|$)/d' "$conf" >> "$temporary"
+    fi
+    chmod 0644 "$temporary"
+    mv -fT -- "$temporary" "$conf"
+  )
+}
+
 install_entries() {
-  [ "$#" -eq 2 ] || die "usage: $0 install ESP_ROOT ROOT_FILESYSTEM_UUID"
+  [[ $# == 2 || ( $# == 3 && $3 == --new-config ) ]] \
+    || die "usage: $0 install ESP_ROOT ROOT_FILESYSTEM_UUID [--new-config]"
   local esp="$1" root_uuid="$2" machine suffix efi windows_count windows_path
   local vendor vendor_name slug candidate candidate_name chosen priority matches entry
   local -a windows=() vendors=() planned_entries=()
@@ -73,7 +93,6 @@ install_entries() {
   if [ "$windows_count" -eq 1 ]; then
     windows_path="${windows[0]#"$esp"/}"
     plain_beneath "$esp" "$windows_path" || die "unsafe Windows EFI loader path"
-    planned_entries+=("loader/entries/tilo-windows.conf" "Windows" "$windows_path")
   fi
 
   # A shim is preferred to its distro's GRUB binary because it retains that
@@ -108,10 +127,29 @@ install_entries() {
     planned_entries+=("$entry" "Linux ($vendor_name)" "$candidate")
   done
 
+  ((windows_count || ${#planned_entries[@]})) || return 0
+  local conf="$esp/loader/loader.conf"
+  [ ! -L "$esp/loader" ] && [ ! -L "$conf" ] && { [ ! -e "$conf" ] || [ -f "$conf" ]; } \
+    || die "unsafe systemd-boot configuration"
+  # systemd-boot already offers the canonical Windows loader. Only add
+  # an explicit shortcut when automatic entries have been disabled.
+  if ((windows_count)); then
+    if [ -f "$conf" ] && awk '
+        tolower($1) == "auto-entries" { disabled = tolower($2) ~ /^(no|off|false|0)$/ }
+        END { exit !disabled }
+      ' "$conf"; then
+      write_entry "$esp" loader/entries/tilo-windows.conf Windows "$windows_path" "$root_uuid"
+    else
+      printf '%s\n' auto-windows
+    fi
+  fi
   for ((i=0; i<${#planned_entries[@]}; i+=3)); do
     write_entry "$esp" "${planned_entries[i]}" "${planned_entries[i+1]}" \
       "${planned_entries[i+2]}" "$root_uuid"
   done
+  if [ "${3:-}" = --new-config ]; then
+    install_menu_default "$conf"
+  fi
 }
 
 # Read the complete efivarfs representation, including its four-byte variable

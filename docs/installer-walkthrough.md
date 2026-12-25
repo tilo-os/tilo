@@ -352,14 +352,26 @@ or weak passphrase slot. FIDO2 can be enrolled as an additional convenience
 factor, never a replacement for recovery. Save the displayed recovery key away
 from the computer before rebooting.
 
+### Choosing a system at startup
+
+If you reuse an EFI partition that holds a Windows or Linux loader Tilo
+recognizes, you can choose that system at startup. Tilo uses the built-in
+Windows Boot Manager entry when available. When there is no existing
+systemd-boot configuration, the menu appears for five seconds. Use the arrow
+keys and Enter to choose a system. If you already configured a timeout or
+hid the menu, your setting stays in place.
+
+If the other system has its own EFI partition, choose it in your computer's
+firmware boot picker. Tilo leaves that partition alone.
+
 ### What the automated dual-boot check proves
 
 The native release VM runs both prepared and guided alongside installs against
 a GPT containing an NTFS filesystem, a Linux filesystem, and a foreign ESP. It
 checks their partition identities and bytes before the first target boot and
-again after desktop acceptance. The prepared disk starts with an eight-second
-systemd-boot countdown and two EFI test applications built for the machine's
-architecture. The check verifies that the countdown survives installation,
+again after desktop acceptance. The prepared disk starts with two EFI test
+applications built for the machine's architecture and no menu configuration.
+The check verifies that installation adds a countdown,
 waits for both operating systems to appear in the menu, and selects each by
 number on a separate boot. Each application must display its own success
 message on the firmware screen. This test does not cover opening a hidden menu.
