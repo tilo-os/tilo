@@ -1239,9 +1239,7 @@ fn a_send_heard_in_unread_leaves_the_conversation_unread() {
     assert_eq!(receive(&mut window, "Come in"), Value::Int(0));
     window.close_detail();
     window.sync();
-    // Chat counts from the first unread message by creation time. Give the
-    // later message its own instant on the fixture's otherwise fixed clock.
-    host.set_clock(|| "2026-11-23T09:01:00Z".to_owned());
+    // All four messages share a creation second, including the three already read.
     assert_eq!(receive(&mut window, "Back outside"), Value::Int(1));
 }
 

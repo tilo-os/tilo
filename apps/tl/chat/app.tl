@@ -1015,16 +1015,17 @@ action unread_count(d: Direct) -> Int (icon: .mail, label: "Unread") {
 /// How many of `d`'s messages the person looking has not seen: those from the first they have
 /// not ([`first_unseen`]) to the last.
 fn unread_of(d: Direct) -> Int {
-    if let first = first_unseen(d) {
-        d.messages.len() - d.messages.filter(m -> made_before(m, first)).len()
-    } else { 0 }
+    if let first = first_unseen(d) { unread_from(d.messages, first) } else { 0 }
 }
 
 /// How many of `c`'s messages the person looking has not seen.
 fn unread_of_channel(c: TextChannel) -> Int {
-    if let first = first_unseen(c) {
-        c.messages.len() - c.messages.filter(m -> made_before(m, first)).len()
-    } else { 0 }
+    if let first = first_unseen(c) { unread_from(c.messages, first) } else { 0 }
+}
+
+/// Count from the transcript's divider. Messages on either side can share a creation second.
+fn unread_from(messages: List<Message>, first: Message) -> Int {
+    if let at = messages.index_of(first) { messages.len() - at } else { 0 }
 }
 
 /// Conversations waiting for the reader, in sidebar order. The sidebar,
@@ -1227,13 +1228,6 @@ fn member_here(member: Option<Actor>, me: Actor) -> Bool {
     if let p = member {
         p.kind() == .person and in_workspace(p, me)
     } else { true }
-}
-
-/// Whether `x` was made before `y`.
-fn made_before(x: host.Resource, y: host.Resource) -> Bool {
-    if let made = created(x)?.at {
-        if let later = created(y)?.at { made < later } else { true }
-    } else { false }
 }
 
 /// Whether `d` is the draft `me` writes in: theirs, whether they made it or Chat made it for them

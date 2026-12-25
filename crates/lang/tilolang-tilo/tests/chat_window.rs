@@ -405,6 +405,70 @@ fn a_selected_row_shows_selection_and_the_keyboard_rings_its_edge() {
     );
 }
 
+/// A new post can share both the text and the creation second of a post already read.
+#[test]
+fn the_channel_badge_follows_the_read_message_across_restart_and_replay() {
+    use crate::fixtures::{Replica, Workspace, rich, target};
+    use tilolang_runtime::Value;
+    use tilolang_runtime::store::Store as _;
+    use tilolang_tilo::personal::{self, PersonalState};
+
+    let (ben, _) = Replica::new("ben", Workspace::new(), &[crate::fixtures::CHAT]);
+    ben.host.set_clock(|| "2026-11-28T09:00:00Z".to_owned());
+    let root = Value::resource(&ben.host.root_of(CHAT).unwrap());
+    let channel = ben.call(CHAT, "new_channel", vec![root, Value::text("design")]);
+    let at = target(&channel);
+    let send = || {
+        let message = ben.call(
+            CHAT,
+            "send",
+            vec![channel.clone(), rich("Ready"), Value::none()],
+        );
+        ben.commit();
+        target(&message)
+    };
+    let first = send();
+    let ada = Workspace::new();
+    assert!(ada.take_in_as(&ben.doc, Some("ada"), None));
+    let port = ada.port();
+    {
+        let (mut window, mut driver) = open_chat_in(None, ada.store());
+        click(&mut window, &mut driver, "design");
+        assert_eq!(window.detail_target(), Some(&at));
+        window.close_detail();
+        exchange(&mut window, &mut driver);
+        let edits = window.take_personal(&PersonalState::default(), 1, &window.level_resources());
+        personal::keep(&*port, CHAT, "ada", &edits).unwrap();
+    }
+
+    let second = send();
+    assert_ne!(first, second);
+    let created = |message| ben.host.store().versions(message).unwrap()[0].at.clone();
+    assert_eq!(created(&first), created(&second));
+    assert!(ada.take_in_as(&ben.doc, Some("ada"), None));
+    assert!(!ada.take_in_as(&ben.doc, Some("ada"), None));
+
+    let (mut window, mut driver) = open_chat_in(None, ada.store());
+    let saved = personal::read(&*port, CHAT, "ada").unwrap();
+    assert!(window.bring_personal(&saved, 1));
+    exchange(&mut window, &mut driver);
+    let host = window.host().unwrap();
+    assert_eq!(
+        chat_records(&host, &at, "messages"),
+        [first, second.clone()]
+    );
+    let reading = host.runtime().unseen_reading(host.viewer(), &at).unwrap();
+    assert_eq!(reading["first"], second.item.unwrap());
+    assert_eq!(reading["count"], 1);
+    let tree = window.root_tree().unwrap();
+    let row = tree
+        .of_kind("ui.NavItem")
+        .into_iter()
+        .find(|row| row.props.get("label") == Some(&Value::text("design")))
+        .unwrap();
+    assert_eq!(row.props.get("count"), Some(&Value::Int(1)));
+}
+
 /// The bar and system search both use the default name. Selecting the top sidebar row
 /// must reach the first channel even when the second has a draft of its own.
 #[test]
