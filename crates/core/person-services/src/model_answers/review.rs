@@ -10,9 +10,54 @@ use super::{Interaction, ModelAnswerer, ModelDescriptor, ModelRefusal, ProviderP
 /// The selected model, the origin of the provider request, and a digest of
 /// the full selection, including the parts of its URL we never display.
 pub struct ModelReview {
+    pub profile_limits: Option<ProfileLimits>,
     pub model: ModelDescriptor,
     pub destination: String,
     pub binding: blake3::Hash,
+}
+
+/// Independent ceilings for a full device profile, after applying any
+/// narrower limits on the actual route. No credentials or stored overrides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileLimits {
+    pub context: u32,
+    pub input: u32,
+    pub output: u32,
+}
+
+impl Resolved {
+    pub(super) fn profile_limits(&self) -> Option<ProfileLimits> {
+        // https://developers.openai.com/api/docs/models/gpt-6.2-sol
+        if self.model.id != "gpt-6.2-sol"
+            || !agent_provider_config::transform::is_openai_api(&self.profile)
+            || self.profile.omit_params.iter().any(|field| {
+                matches!(
+                    field.as_str(),
+                    "max_tokens" | "max_completion_tokens" | "max_output_tokens"
+                )
+            })
+        {
+            return None;
+        }
+        let limits = self.model.request_limits.as_ref();
+        let context = self
+            .model
+            .context_window
+            .into_iter()
+            .chain(limits.and_then(|l| l.runtime_context_tokens))
+            .fold(1_050_000, u32::min);
+        let output = self
+            .model
+            .max_output_tokens
+            .into_iter()
+            .chain(limits.map(|l| l.max_output_tokens))
+            .fold(128_000, u32::min);
+        Some(ProfileLimits {
+            context,
+            input: 922_000,
+            output,
+        })
+    }
 }
 
 impl ModelAnswerer {
@@ -61,6 +106,7 @@ impl Resolved {
         let selection = serde_json::to_vec(&(kind.id(), &self.profile, &self.model))
             .map_err(|_| ModelRefusal::SettingsUnreadable)?;
         Ok(ModelReview {
+            profile_limits: self.profile_limits(),
             model: self.model.clone(),
             destination: destination.as_str().to_owned(),
             binding: blake3::hash(&selection),

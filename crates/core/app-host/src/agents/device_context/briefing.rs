@@ -1,13 +1,16 @@
 //! A single explicitly approved reading of one already verified upload.
 //! No discovery of other devices, live sources, turns or follow-up work.
-use super::{evidence, handoff};
+use super::{
+    coverage::prices::{Quote, allocate},
+    evidence, handoff,
+};
 
 use std::time::Duration;
 use tilo_actions::remote::{
     person_device_context::{AnalysisDayLimit, AnalysisHold},
     person_initiative::SnapshotOptions,
 };
-use tilo_person_services::model_answers::{ModelDescriptor, estimated_text_tokens};
+use tilo_person_services::model_answers::{ModelDescriptor, ProfileLimits, estimated_text_tokens};
 use tilo_person_services::person_device_context::analysis::{
     AnalysisCheck, AnalysisInput, AnalysisScope,
 };
@@ -47,10 +50,11 @@ impl Prepared {
         let time =
             jiff::Timestamp::from_millisecond(observed).map_err(|_| AnalysisHold::Incomplete)?;
         let name = format!("Saved Mac upload recorded {time}");
-        let mut base = super::build_distill_input(&name, &evidence);
+        let audit = DeterministicAudit::analyze(&evidence);
+        let slices = super::build_section_slices(&name, &evidence);
+        let mut base = super::assembled(&slices, &evidence, &audit.format_prompt_ledger()).finish();
         let counts = evidence::coverage(sections);
         base.push_str(&counts);
-        let audit = DeterministicAudit::analyze(&evidence);
         let shards =
             prompts::build_stage2_shard_inputs(&name, &evidence, &counts, "", "", &audit, observed);
         Ok(Self {
@@ -62,10 +66,14 @@ impl Prepared {
         })
     }
 
-    fn estimate(&self, model: &ModelDescriptor) -> Result<Vec<(u64, u32)>, AnalysisHold> {
+    fn estimate(
+        &self,
+        model: &ModelDescriptor,
+        profile: Option<ProfileLimits>,
+    ) -> Result<Vec<(u64, u32)>, AnalysisHold> {
         use super::truth_audit::synthesis::{ProfileGraph, TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT};
         use tilo_actions::remote::person_device_context::{
-            ANALYSIS_MAX_CALLS, CompanyBlueprintRecord, Stage2SortSummaryRecord,
+            ANALYSIS_MAX_CALLS, Stage2SortSummaryRecord,
         };
         let instructions = ground_instructions();
         let plan = super::profile::plan_prompt(&instructions);
@@ -77,12 +85,8 @@ impl Prepared {
             ..Default::default()
         };
         let graph = ProfileGraph::new(&self.evidence, &sort, &self.audit);
-        let mut handoff = graph.input(&self.base);
-        let graph_bytes = handoff.len();
-        handoff.append_company(&CompanyBlueprintRecord::default());
-        let plan_bytes = handoff.len();
-        handoff.append_ceo(&DistillOutput::default());
-        let critique_bytes = handoff.len();
+        let [graph_bytes, company_bytes, plan_bytes, critique_bytes] =
+            super::profile::stage_sizes(&graph, &self.base);
         let prompts: [(&str, usize); ANALYSIS_MAX_CALLS as usize] = [
             (
                 prompts::STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT,
@@ -97,7 +101,7 @@ impl Prepared {
                 self.shards.goals_input.len(),
             ),
             (TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT, graph_bytes),
-            (prompts::STAGE3_COMPANY_DIAGRAM_PROMPT, graph_bytes),
+            (prompts::STAGE3_COMPANY_DIAGRAM_PROMPT, company_bytes),
             (&plan, plan_bytes),
             (&critical, critique_bytes),
         ];
@@ -105,11 +109,11 @@ impl Prepared {
             .into_iter()
             .zip(1..=ANALYSIS_MAX_CALLS)
             .map(|((prompt, size), stage)| {
-                if size > handoff::stage_limit(stage) {
+                if profile.is_none() && size > handoff::stage_limit(stage) {
                     return Err(AnalysisHold::Incomplete);
                 }
                 let (output, _, bytes) =
-                    limits(model, size.saturating_add(prompt.len()), i64::MAX)?;
+                    limits(model, profile, size.saturating_add(prompt.len()), i64::MAX)?;
                 Ok((bytes, output))
             })
             .collect()
@@ -136,7 +140,15 @@ pub(in crate::agents) async fn analysis_route(
         observed_at_ms,
     } = check
     {
-        let reserve = Prepared::new(sections, observed_at_ms)?.estimate(&route.descriptor)?;
+        let mut reserve = Prepared::new(sections, observed_at_ms)?
+            .estimate(&route.descriptor, route.profile_limits)?;
+        if route.profile_limits.is_some() {
+            let mut prices = quotes(&route.descriptor, &reserve);
+            allocate(&mut prices, route.available().await?)?;
+            for ((_, output), q) in reserve.iter_mut().zip(prices) {
+                *output = q.output;
+            }
+        }
         route.check_reserve(reserve).await?;
     }
     Ok((route.options, route.limit))
@@ -160,6 +172,13 @@ fn check(
     Ok(())
 }
 
+fn quotes(model: &ModelDescriptor, sizes: &[(u64, u32)]) -> Vec<Quote> {
+    sizes
+        .iter()
+        .map(|&(bytes, output)| Quote::saved(&model.id, bytes, output))
+        .collect()
+}
+
 fn saved_output(model: &ModelDescriptor) -> u32 {
     model.output_tokens().min(16_384).min(
         model
@@ -173,18 +192,26 @@ fn saved_output(model: &ModelDescriptor) -> u32 {
 // Use the answerer's text estimate, both before approval and at each stage.
 fn limits(
     model: &ModelDescriptor,
+    profile: Option<ProfileLimits>,
     bytes: usize,
     remaining_ms: i64,
 ) -> Result<(u32, Duration, u64), AnalysisHold> {
     let limits = model.request_limits.as_ref();
-    let output = saved_output(model);
     let bytes = u64::try_from(bytes)
         .ok()
         .and_then(|b| b.checked_add(SAVED.len() as u64)?.checked_add(2))
         .ok_or(AnalysisHold::Incomplete)?;
-    if output < 128 || estimated_text_tokens(bytes) > handoff::input_tokens(model, output) as u64 {
-        return Err(AnalysisHold::Incomplete);
-    }
+    let output = if let Some(limits) = profile {
+        handoff::profile_output(limits, bytes)?
+    } else {
+        let output = saved_output(model);
+        if output < 128
+            || estimated_text_tokens(bytes) > handoff::input_tokens(model, output) as u64
+        {
+            return Err(AnalysisHold::Incomplete);
+        }
+        output
+    };
     let timeout = limits.and_then(|l| l.plan_timeout_ms).unwrap_or(60_000);
     let millis = u64::try_from(remaining_ms)
         .unwrap_or_default()
@@ -203,6 +230,7 @@ fn remaining(input: &AnalysisInput) -> i64 {
 }
 
 pub(super) struct Review<'a> {
+    prices: Vec<Quote>,
     evidence: &'a DeviceContextSections,
     workspaces: &'a Workspaces,
     input: &'a AnalysisInput,
@@ -227,19 +255,35 @@ impl Review<'_> {
         .await?;
         check(scope, &selected.options, selected.limit)?;
         let system = format!("{instructions}\n\n{SAVED}");
-        let body = body.fit(
-            stage,
-            handoff::capacity(
-                &selected.descriptor,
-                saved_output(&selected.descriptor),
-                system.len(),
-            ),
-        )?;
-        let (output, timeout, _) = limits(
+        let body = if let Some(limits) = selected.profile_limits {
+            body.fit_window(handoff::profile_capacity(limits, 128, system.len()))?
+        } else {
+            body.fit(
+                stage,
+                handoff::capacity(
+                    &selected.descriptor,
+                    saved_output(&selected.descriptor),
+                    system.len(),
+                ),
+            )?
+        };
+        let (mut output, timeout, bytes) = limits(
             &selected.descriptor,
+            selected.profile_limits,
             body.len().saturating_add(instructions.len()),
             remaining(input),
         )?;
+        if selected.profile_limits.is_some() {
+            let mut pending = self
+                .prices
+                .get(usize::from(stage.saturating_sub(1))..)
+                .ok_or(AnalysisHold::Changed)?
+                .to_vec();
+            *pending.first_mut().ok_or(AnalysisHold::Changed)? =
+                Quote::saved(&selected.descriptor.id, bytes, output);
+            allocate(&mut pending, selected.available().await?)?;
+            output = pending.first().ok_or(AnalysisHold::Incomplete)?.output;
+        }
         let raw = selected
             .ask(
                 self.workspaces,
@@ -269,14 +313,33 @@ pub(in crate::agents) async fn execute_analysis(
     workspaces: &Workspaces,
     input: &AnalysisInput,
 ) -> Result<(), AnalysisHold> {
+    let prepared = Prepared::new(&input.sections, input.observed_at_ms)?;
+    let selected = briefing_model(
+        workspaces,
+        &input.workspace,
+        &input.person,
+        &input.scope.assistant,
+        true,
+    )
+    .await?;
+    check(&input.scope, &selected.options, selected.limit)?;
+    let prices = if selected.profile_limits.is_some() {
+        quotes(
+            &selected.descriptor,
+            &prepared.estimate(&selected.descriptor, selected.profile_limits)?,
+        )
+    } else {
+        Vec::new()
+    };
     let Prepared {
         evidence,
         mut audit,
         shards,
         base,
         ..
-    } = Prepared::new(&input.sections, input.observed_at_ms)?;
+    } = prepared;
     let review = Review {
+        prices,
         workspaces,
         input,
         evidence: &evidence,

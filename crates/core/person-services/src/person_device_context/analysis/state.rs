@@ -229,7 +229,9 @@ fn offer(
     signer: &[u8; 32],
     expires: i64,
 ) -> Result<String, AnalysisHold> {
-    let domain = ("learn-saved-context-v3-profile-limits", ANALYSIS_MAX_CALLS);
+    // Only a new choice may use a full provider window. Version the
+    // expiring offer, never the fingerprint of a completed review.
+    let domain = ("learn-saved-context-v3-profile-window", ANALYSIS_MAX_CALLS);
     fingerprint((
         domain,
         binding,

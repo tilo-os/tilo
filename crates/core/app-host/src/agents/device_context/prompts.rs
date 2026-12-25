@@ -2,11 +2,11 @@
 //! the 5-stage causal personal & company distillation pipeline.
 
 use tilo_actions::remote::person_device_context::{
-    CompanyBlueprintRecord, DeviceContextSections, Stage2SortSummaryRecord, truncate_utf8,
+    CompanyBlueprintRecord, DeviceContextSections, Stage2SortSummaryRecord,
 };
 
 use super::{
-    DistillOutput, build_project_analysis_input, build_section_slices,
+    Block, DistillOutput, SectionSlices, build_project_analysis_input, build_section_slices,
     truth_audit::{DeterministicAudit, synthesis::ProfileGraph},
 };
 
@@ -301,9 +301,9 @@ Emit ONLY one valid JSON object matching the exact DistillOutput schema (includi
     reason = "explicit shard input labels match Stage 2 parallel shard prompts"
 )]
 pub(super) struct Stage2ShardInputs {
-    pub people_input: String,
-    pub projects_input: String,
-    pub goals_input: String,
+    pub people_input: Block,
+    pub projects_input: Block,
+    pub goals_input: Block,
 }
 
 #[must_use]
@@ -316,67 +316,88 @@ pub(super) fn build_stage2_shard_inputs(
     audit: &DeterministicAudit,
     observed: i64,
 ) -> Stage2ShardInputs {
-    const SHARD_CAP: usize = 450 * 1024;
     let slices = build_section_slices(device_name, sections);
+    let mut inputs = shard_blocks(
+        &slices,
+        device_name,
+        sections,
+        decision_triage,
+        &Block::from(ai_chats_block.to_owned()),
+        live_mcp,
+    );
+    let empty = Stage2SortSummaryRecord {
+        updated_at_ms: observed,
+        ..Default::default()
+    };
+    let master = ProfileGraph::new(sections, &empty, audit).baseline(&inputs.people_input);
+    inputs.people_input.push_str(&master);
+    inputs
+}
+
+pub(super) const SHARD_CAP: usize = 450 * 1024;
+
+pub(super) fn shard_blocks(
+    slices: &SectionSlices,
+    device_name: &str,
+    sections: &DeviceContextSections,
+    decision_triage: &str,
+    ai_chats_block: &Block,
+    live_mcp: &str,
+) -> Stage2ShardInputs {
     let (longitudinal, company_signals) = sections.profile.as_ref().map_or(("", ""), |p| {
         (p.longitudinal_report.as_str(), p.company_signals.as_str())
     });
     let proj_analysis = build_project_analysis_input(device_name, sections).unwrap_or_default();
 
-    let join = |parts: &[&str]| -> String {
-        let combined = parts
-            .iter()
-            .copied()
-            .filter(|s| !s.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-        truncate_utf8(&combined, SHARD_CAP)
+    let join = |parts: &[&Block]| {
+        let mut combined = Block::default();
+        for part in parts.iter().filter(|s| !s.trim().is_empty()) {
+            if !combined.is_empty() {
+                combined.push('\n');
+            }
+            combined.append(part);
+        }
+        combined
     };
-
-    // The profiler appends the deterministic master after capping the people
-    // shard. Its citations must be visible in this shard, before any sort or
-    // model guesses exist. Saved reviews price this same assembled input.
-    let mut people_input = join(&[
+    let mut digest = Block::default();
+    digest.redundant(&proj_analysis);
+    let company_signals = Block::from(company_signals.to_owned());
+    let live_mcp = Block::from(live_mcp.to_owned());
+    let people_input = join(&[
         &slices.header,
         &slices.profile,
-        company_signals,
+        &company_signals,
         &slices.contacts,
         &slices.mail,
         &slices.messages,
         &slices.calendar,
-        live_mcp,
+        &live_mcp,
     ]);
-    let empty = Stage2SortSummaryRecord {
-        updated_at_ms: observed,
-        ..Default::default()
-    };
-    let master = ProfileGraph::new(sections, &empty, audit).baseline(&people_input);
-    people_input.push_str(&master);
     Stage2ShardInputs {
         people_input,
         projects_input: join(&[
             &slices.header,
             &slices.profile,
-            &proj_analysis,
-            company_signals,
-            longitudinal,
+            &digest,
+            &company_signals,
+            &Block::from(longitudinal.to_owned()),
             &slices.files,
             &slices.apps,
             &slices.browsing,
-            live_mcp,
+            &live_mcp,
         ]),
         goals_input: join(&[
             &slices.header,
             &slices.profile,
-            company_signals,
+            &company_signals,
             &slices.notes,
             &slices.files,
             ai_chats_block,
-            decision_triage,
+            &Block::from(decision_triage.to_owned()),
             &slices.mail,
             &slices.messages,
             &slices.calendar,
-            live_mcp,
+            &live_mcp,
         ]),
     }
 }

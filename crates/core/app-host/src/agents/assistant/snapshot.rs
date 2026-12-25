@@ -14,11 +14,11 @@ use tilo_clock::time::Duration;
 use tilo_image_codec::{AdmissionLimits, Format};
 use tilo_member_types::Actor;
 use tilo_person_services::PersonServices;
-use tilo_person_services::model_answers::ModelDescriptor;
 use tilo_person_services::model_answers::protocol::{
     Content, ErrorKind, Message, ModelRequest, Role, StopReason, ToolChoice,
 };
 use tilo_person_services::model_answers::{ModelAnswerer, ModelRefusal, Spender};
+use tilo_person_services::model_answers::{ModelDescriptor, ProfileLimits};
 use tilo_person_services::person_device_context::analysis::AnalysisInput;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_agent::Agent;
@@ -71,6 +71,7 @@ fn refusal(error: &ModelRefusal) -> &'static str {
 }
 
 struct Selected {
+    profile_limits: Option<ProfileLimits>,
     descriptor: ModelDescriptor,
     options: pi::SnapshotOptions,
     model: ModelAnswerer,
@@ -139,6 +140,7 @@ async fn selected(
     digest.update(&identity);
     digest.update(review.binding.as_bytes());
     Ok(Selected {
+        profile_limits: review.profile_limits,
         options: pi::SnapshotOptions {
             route: digest.finalize().to_hex().to_string(),
             model: name.to_owned(),
@@ -155,6 +157,7 @@ async fn selected(
 /// The same private selection as a reviewed snapshot. Only the execution
 /// path holds an answerer. Route disclosure is passive.
 pub(in crate::agents) struct BriefingModel {
+    pub profile_limits: Option<ProfileLimits>,
     pub options: pi::SnapshotOptions,
     pub descriptor: ModelDescriptor,
     pub limit: AnalysisDayLimit,
@@ -187,6 +190,7 @@ pub(in crate::agents) async fn briefing_model(
             .map_err(|_| AnalysisHold::Budget)?;
     }
     Ok(BriefingModel {
+        profile_limits: selected.profile_limits,
         options: selected.options.clone(),
         descriptor: selected.descriptor.clone(),
         limit,
@@ -195,6 +199,17 @@ pub(in crate::agents) async fn briefing_model(
 }
 
 impl BriefingModel {
+    pub(in crate::agents) async fn available(&self) -> Result<Option<u64>, AnalysisHold> {
+        let model = self.selected.model.clone();
+        let payer = self.selected.spender.clone();
+        let prior = self.selected.agent.spent_on(&payer.day);
+        tokio::task::spawn_blocking(move || {
+            crate::agents::device_context::remaining_budget(&model, &payer, prior)
+        })
+        .await
+        .map_err(|_| AnalysisHold::Unavailable)?
+    }
+
     pub(in crate::agents) async fn check_reserve(
         &self,
         calls: Vec<(u64, u32)>,
@@ -221,6 +236,12 @@ impl BriefingModel {
             ..
         } = self.selected;
         let (tokens, timeout) = limits;
+        // The verified profile route already bounds the entire serialized
+        // answer at the gateway. A raw-input limit cannot bound decoded JSON.
+        let max_bytes = self
+            .profile_limits
+            .is_none()
+            .then_some(crate::agents::device_context::MAX_DISTILL_INPUT_BYTES);
         // The normal answerer prices and reserves the actual assembled request
         // before consuming its single handoff, then reconciles provider usage.
         let model = model.for_analysis_once(input, stage);
@@ -234,7 +255,7 @@ impl BriefingModel {
             let asked = Reviewed {
                 model,
                 jpeg: None,
-                max_bytes: crate::agents::device_context::MAX_DISTILL_INPUT_BYTES,
+                max_bytes,
                 stop: &stopped,
                 cost: AtomicU64::new(0),
             };
@@ -314,7 +335,7 @@ fn valid_image(image: &pi::SnapshotImage) -> bool {
 struct Reviewed<'a> {
     model: ModelAnswerer,
     jpeg: Option<&'a str>,
-    max_bytes: usize,
+    max_bytes: Option<usize>,
     stop: &'a AtomicBool,
     cost: AtomicU64,
 }
@@ -369,7 +390,7 @@ impl TransformModel for Reviewed<'_> {
             return Err(INVALID.to_owned());
         }
         let text = said.text();
-        if text.len() > self.max_bytes {
+        if self.max_bytes.is_some_and(|max| text.len() > max) {
             return Err(INVALID.to_owned());
         }
         Ok(text)
@@ -428,7 +449,7 @@ pub(in crate::agents) async fn assess_snapshot(
         }
         let asked = Reviewed {
             model,
-            max_bytes: 32 * 1024,
+            max_bytes: Some(32 * 1024),
             jpeg: image.as_ref().map(|image| image.jpeg.as_str()),
             stop: &stopped,
             cost: AtomicU64::new(0),

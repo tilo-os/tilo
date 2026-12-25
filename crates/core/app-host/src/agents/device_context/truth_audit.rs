@@ -1123,6 +1123,27 @@ impl DeterministicAudit {
         )
     }
 
+    pub(super) fn retain_chats(&mut self, promoted: &HashSet<String>) {
+        self.valid_refs
+            .retain(|id, _| !id.starts_with("src:ai-") || promoted.contains(id));
+    }
+
+    // Negative knowledge (closures and vetoes) still covers the upload.
+    // Only the rendered rows may supply positive provenance or a direction.
+    pub(super) fn exclude(&mut self, omitted: &HashSet<String>) {
+        self.valid_refs.retain(|id, _| !omitted.contains(id));
+        self.outgoing.retain(|id, _| !omitted.contains(id));
+        self.thread_directions.retain(|dir| {
+            [
+                &dir.last_inbound_ref,
+                &dir.last_outbound_ref,
+                &dir.closed_by_ref,
+            ]
+            .into_iter()
+            .all(|id| !omitted.contains(id))
+        });
+    }
+
     /// References are issued by the grant-checked reader, never by the model, the
     /// connection catalogue, an empty response or a token embedded in service text.
     pub(super) fn include_reads(&mut self, sweep: &mcp_sweep::Sweep) {

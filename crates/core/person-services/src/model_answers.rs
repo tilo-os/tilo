@@ -50,7 +50,7 @@ pub mod destinations;
 pub use destinations::{AllowedDestination, DestinationPolicy};
 mod kept;
 mod review;
-pub use review::ModelReview;
+pub use review::{ModelReview, ProfileLimits};
 #[cfg(feature = "agents")]
 mod live;
 #[cfg(any(test, feature = "test-support"))]
@@ -434,6 +434,14 @@ pub struct Linked {
     /// The model, with what its provider says of it (its context size,
     /// whether it reads pictures and calls tools).
     pub model: ModelDescriptor,
+}
+
+/// The resolved upload with any narrower route or full profile limits.
+/// These never change a descriptor shared with unrelated calls.
+pub struct UploadRoute {
+    pub linked: Linked,
+    pub output_limit: Option<u32>,
+    pub profile_limits: Option<ProfileLimits>,
 }
 
 impl From<spend::ReserveRefusal> for ModelRefusal {
@@ -1213,10 +1221,16 @@ impl ModelAnswerer {
     ///
     /// # Errors
     /// As for [`Self::linked`].
-    pub fn linked_for_upload(&self) -> Result<(Linked, Option<u32>), ModelRefusal> {
+    pub fn linked_for_upload(&self) -> Result<UploadRoute, ModelRefusal> {
         let resolved = self.resolve()?;
-        let limit = resolved.upload_limit(self.scheduled.as_ref());
-        Ok((resolved.linked(), limit))
+        let dispatch = self.scheduled.as_ref();
+        Ok(UploadRoute {
+            linked: resolved.linked(),
+            output_limit: resolved.upload_limit(dispatch),
+            profile_limits: dispatch
+                .filter(|d| d.profile_review() == Some(true))
+                .and_then(|_| resolved.profile_limits()),
+        })
     }
 
     /// Ask the person's model `request`, handing what streams to `events` as
@@ -2419,7 +2433,13 @@ impl Resolved {
         &self,
         dispatch: Option<&crate::person_device_context::ReviewDispatch>,
     ) -> Option<u32> {
-        if dispatch?.scheduled()
+        let dispatch = dispatch?;
+        if dispatch.profile_review() == Some(true)
+            && let Some(limits) = self.profile_limits()
+        {
+            return Some(limits.output);
+        }
+        if dispatch.scheduled()
             || self.model.max_output_tokens.is_some()
             || self.model.request_limits.is_some()
             || !agent_provider_config::transform::is_openai_api(&self.profile)

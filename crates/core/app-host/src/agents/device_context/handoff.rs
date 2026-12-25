@@ -5,11 +5,13 @@ use std::ops::{Deref, Range};
 
 use serde_json::Value;
 use tilo_actions::remote::person_device_context::AnalysisHold;
-use tilo_person_services::model_answers::{Linked, ModelDescriptor, ProviderProtocol};
+use tilo_person_services::model_answers::{
+    ModelDescriptor, ProfileLimits, ProviderProtocol, UploadRoute,
+};
 
 use super::MAX_DISTILL_INPUT_BYTES;
 
-// Keep the original application ceilings even with a very large model.
+// Legacy routes keep the original application ceilings.
 pub(super) fn stage_limit(stage: u8) -> usize {
     let extra = match stage {
         5 => 96 * 1024,
@@ -36,6 +38,30 @@ pub(super) fn capacity(model: &ModelDescriptor, output: u32, system: usize) -> u
     input_tokens(model, output)
         .saturating_mul(4)
         .saturating_sub(system)
+}
+
+// A verified route supplies both limits directly. Do not start from the
+// generic context_chars preview: it already subtracts an output allowance.
+pub(super) fn profile_capacity(limits: ProfileLimits, output: u32, system: usize) -> usize {
+    let tokens = limits.input.min(limits.context.saturating_sub(output));
+    (tokens.saturating_sub(512) as usize)
+        .saturating_mul(4)
+        .saturating_sub(system)
+}
+
+// A smaller configured context can be narrower than the provider's
+// maximum answer. Account for each input first and fit the output once.
+pub(super) fn profile_output(limits: ProfileLimits, bytes: u64) -> Result<u32, AnalysisHold> {
+    let input = tilo_person_services::model_answers::estimated_text_tokens(bytes);
+    let framed = u32::try_from(input)
+        .ok()
+        .and_then(|n| n.checked_add(512))
+        .ok_or(AnalysisHold::Incomplete)?;
+    let output = limits.output.min(limits.context.saturating_sub(framed));
+    if framed > limits.input || output < 128 {
+        return Err(AnalysisHold::Incomplete);
+    }
+    Ok(output)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,33 +104,23 @@ impl Input {
     pub(super) fn ordinary(
         self,
         stage: Option<u8>,
-        (linked, hosted): &(Linked, Option<u32>),
+        route: &UploadRoute,
         max_output: u32,
         system: usize,
     ) -> Option<(String, u32)> {
-        let model = &linked.model;
-        let fallback = if linked.protocol == ProviderProtocol::Anthropic {
-            64_000
-        } else {
-            128_000
-        };
-        let requested = max_output
-            .min(model.max_output_tokens.unwrap_or(fallback))
-            .max(1);
+        let (requested, output, known) = ordinary_output(route, max_output);
         let Some(stage) = stage else {
             return Some((self.text, requested));
         };
-        let limits = model.request_limits.as_ref();
-        let output = requested
-            .min(hosted.unwrap_or(u32::MAX))
-            .min(limits.map_or(u32::MAX, |l| l.max_output_tokens));
-        // A legacy provider may supply neither a window nor a hosted cap.
-        // Its requested output alone can exceed the fallback window.
-        let known = model.context_window.is_some()
-            || hosted.is_some()
-            || limits.is_some_and(|l| l.runtime_context_tokens.is_some());
+        if let Some(limits) = route.profile_limits {
+            let text = self
+                .fit_window(profile_capacity(limits, 128, system))
+                .ok()?;
+            let bytes = u64::try_from(text.len().checked_add(system)?).ok()?;
+            return Some((text, output.min(profile_output(limits, bytes).ok()?)));
+        }
         let allowance = if known {
-            capacity(model, output, system)
+            capacity(&route.linked.model, output, system)
         } else {
             usize::MAX
         };
@@ -112,7 +128,10 @@ impl Input {
     }
 
     pub(super) fn fit(self, stage: u8, allowance: usize) -> Result<String, AnalysisHold> {
-        let allowance = allowance.min(stage_limit(stage));
+        self.fit_window(allowance.min(stage_limit(stage)))
+    }
+
+    pub(super) fn fit_window(self, allowance: usize) -> Result<String, AnalysisHold> {
         if self.len() <= allowance {
             return Ok(self.text);
         }
@@ -209,4 +228,34 @@ fn omit_narrative(value: &mut Value) {
             }
         }
     }
+}
+
+pub(super) fn ordinary_output(route: &UploadRoute, max_output: u32) -> (u32, u32, bool) {
+    let linked = &route.linked;
+    let hosted = route.output_limit;
+    if let Some(limits) = route.profile_limits {
+        let output = max_output
+            .min(limits.output)
+            .min(hosted.unwrap_or(u32::MAX));
+        return (output, output, true);
+    }
+    let model = &linked.model;
+    let fallback = if linked.protocol == ProviderProtocol::Anthropic {
+        64_000
+    } else {
+        128_000
+    };
+    let requested = max_output
+        .min(model.max_output_tokens.unwrap_or(fallback))
+        .max(1);
+    let limits = model.request_limits.as_ref();
+    let output = requested
+        .min(hosted.unwrap_or(u32::MAX))
+        .min(limits.map_or(u32::MAX, |l| l.max_output_tokens));
+    // A legacy provider may supply neither a window nor a hosted cap.
+    // Its requested output alone can exceed the fallback window.
+    let known = model.context_window.is_some()
+        || hosted.is_some()
+        || limits.is_some_and(|l| l.runtime_context_tokens.is_some());
+    (requested, output, known)
 }
