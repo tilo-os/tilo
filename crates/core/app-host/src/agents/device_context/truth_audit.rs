@@ -1419,6 +1419,15 @@ impl DeterministicAudit {
         relations.retain_mut(|rel| {
             let refs = self.extract_valid_refs(&rel.source_refs, &rel.explanation);
             let pred_low = rel.predicate.trim().to_ascii_lowercase();
+            // Neither a document of unknown authorship nor app activity
+            // establishes an employer or a company's technology stack.
+            if matches!(pred_low.as_str(), "works_at" | "uses_tool")
+                && refs
+                    .iter()
+                    .all(|id| id.starts_with("src:note-") || id == "src:apps")
+            {
+                return false;
+            }
             if matches!(pred_low.as_str(), "blocked_by" | "risk_is")
                 && self
                     .matches_closed(&refs, &rel.subject, &rel.explanation)
@@ -1608,14 +1617,26 @@ impl DeterministicAudit {
                 && normalize_ref_token(&conflict.source_ref_a)
                     != normalize_ref_token(&conflict.source_ref_b)
         });
-        // A lasting fact with a fabricated citation cannot become private memory.
-        out.facts.retain(|fact| {
-            let refs = scan_src_tokens(&fact.source);
-            !refs.is_empty()
-                && refs
+        // The Profiler supplies sourceRefs. Older reviews cite the row in
+        // source. Resolve both together before any property or author lookup.
+        // Dropping one invalid pointer could silently reassign a statement.
+        out.facts.retain_mut(|fact| {
+            let refs = self.extract_valid_refs(&fact.source_refs, &fact.source);
+            let [id] = refs.as_slice() else { return false };
+            if fact
+                .source_refs
+                .iter()
+                .any(|r| normalize_ref_token(r) != *id)
+                || scan_src_tokens(&fact.source)
                     .iter()
                     .chain(scan_src_tokens(&fact.text).iter())
-                    .all(|token| self.is_valid_ref(token))
+                    .any(|token| token != id)
+            {
+                return false;
+            }
+            fact.source = format!("[{id}]");
+            fact.source_refs.clear();
+            true
         });
 
         // Audit typed knowledge-graph relations emitted by Stage 4/5

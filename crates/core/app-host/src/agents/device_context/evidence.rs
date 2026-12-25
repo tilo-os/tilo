@@ -318,6 +318,7 @@ pub(super) fn ground_profile(
                     } else {
                         fact.value.clone()
                     },
+                    ..Default::default()
                 };
                 if let Some(text) = sources::reviewed_note(sections, id, &claim) {
                     claim.text = text;

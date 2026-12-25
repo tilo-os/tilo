@@ -229,6 +229,8 @@ pub(super) struct DistilledBlockerInput {
 pub(super) struct DistilledFact {
     pub(super) text: String,
     pub(super) source: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    source_refs: Vec<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     value: String,
 }

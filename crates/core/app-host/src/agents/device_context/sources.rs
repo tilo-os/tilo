@@ -680,6 +680,7 @@ mod tests {
                 text: text.into(),
                 source: id.into(),
                 value: value.into(),
+                ..Default::default()
             };
             observations("studio", &sections, &fact)?
                 .pop()
@@ -803,6 +804,7 @@ mod tests {
                     text: quote.into(),
                     source: "[src:note-001]".into(),
                     value: hint.into(),
+                    ..Default::default()
                 },
             )
             .unwrap_or_default()

@@ -27,9 +27,12 @@ async fn setup(host: &Host) -> (Member, Arc<ScriptedProvider>) {
 }
 
 fn output(script: &ScriptedProvider, answer: Value) {
-    for _ in 0..4 {
+    for _ in 0..3 {
         script.then(Reply::text("{}"));
     }
+    let company =
+        json!({"relations":answer.get("relations").cloned().unwrap_or_else(|| json!([]))});
+    script.then(Reply::text(&company.to_string()));
     for _ in 0..2 {
         script.then(Reply::text(&answer.to_string()));
     }
@@ -58,13 +61,14 @@ fn untrusted(text: &str) -> bool {
 fn the_first_profile_uses_measured_activity_and_direct_documentary_evidence() {
     host::run(|host| async move {
         let (owner, script) = setup(&host).await;
+        let second = "The printing workshop opens in May.";
         let sections = json!({
             "profile":{"fullName":"Jamie Doe","organization":"Atlas Studio",
                        "companySignals":format!("[Note] {OCR}"),"longitudinalReport":UNUSED},
             "notes":[
                 {"title":"Shift change","folder":"Notes","modifiedIso":"2025-03-04T15:00:00Z","excerpt":OCR},
                 {"title":"Interview","origin":"appleNotes","modifiedIso":"2025-03-03T15:00:00Z","excerpt":format!("Morgan said: “{QUOTE}”")},
-                {"title":"Storage","folder":"Workshop","modifiedIso":"2025-03-02T15:00:00Z","origin":"appleNotes","excerpt":LINE},
+                {"title":"Storage","folder":"Workshop","modifiedIso":"2025-03-02T15:00:00Z","origin":"appleNotes","excerpt":format!("{LINE} {second}")},
                 {"title":"Label","modifiedIso":"2025-03-01T10:00:00Z","excerpt":"Recovery code: outside-scope"}
             ],
             "apps":{"apps":[{"name":UNUSED,"installed":true},{"name":"Sketchpad","minutes30d":43}]},
@@ -80,7 +84,8 @@ fn the_first_profile_uses_measured_activity_and_direct_documentary_evidence() {
                 {"text":"Invented job","source":"[src:note-003]"},
                 {"text":"Invented role","source":"[src:profile]"},
                 {"text":"Invented owner"},
-                {"text":LINE,"source":"Owner says [src:note-003]"},
+                {"text":LINE,"source":"Owner says","sourceRefs":["src:note-003"],"provenance":"inferred"},
+                {"text":second,"source":"[src:note-003]","sourceRefs":["src:note-001"],"provenance":"source-verified"},
                 {"text":FILE_LINE,"source":"[src:file-002]"},
                 {"text":UNUSED,"source":"[src:apps]","value":UNUSED},
                 {"text":"Invented preference","source":"[src:apps]","value":"Sketchpad"},
@@ -88,6 +93,7 @@ fn the_first_profile_uses_measured_activity_and_direct_documentary_evidence() {
             ],
             "relations":[
                 {"subject":"Jamie Doe","predicate":"works_at","objectEntity":"Copperstrand","sourceRefs":["src:note-001"]},
+                {"subject":"Atlas Studio","predicate":"uses_tool","objectEntity":UNUSED,"sourceRefs":["src:apps"]},
                 {"subject":"Patternbook","predicate":"uses_tool","objectEntity":"Lua","sourceRefs":["src:file-001"]}
             ]
         });
@@ -104,6 +110,7 @@ fn the_first_profile_uses_measured_activity_and_direct_documentary_evidence() {
                 && f.source == "Apple Notes excerpt (author unknown) [src:note-003]")
         );
         let summary = status["lifeSummary"].as_str().unwrap();
+        assert!(!summary.contains(second));
         for marker in [
             LINE,
             FILE_LINE,
