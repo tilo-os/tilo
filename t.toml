@@ -9371,9 +9371,11 @@ name = "os-compile-release-{arch}"
 # so a store that does not answer fails that small step, not an hour of compile.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/compile.sh --cold /target/os/{arch}/compiled-release"
-needs = ["font-seed", "test-assets", "os-chromium-{arch}"]
+# Both release and preview payloads take os-chromium directly. Copying it
+# here also makes a cold Rust build wait for the browser and pay for its disk.
+needs = ["font-seed", "test-assets"]
 image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder-base/oci" }
-env = { TILO_APP_SOURCES = "apart", TILO_BOOT_GREETER = "apart", TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/{arch}/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
+env = { TILO_APP_SOURCES = "apart", TILO_BOOT_GREETER = "apart", TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "apart", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch={arch}"]
 outputs = ["/target/os/{arch}/compiled-release/**"]
 timeout_secs = 10800
