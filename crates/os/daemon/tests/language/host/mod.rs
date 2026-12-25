@@ -59,7 +59,7 @@ mod second;
     unused_imports,
     reason = "re-exported for split test binaries that use Second"
 )]
-pub use second::Second;
+pub use second::{Second, invitation_for};
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -318,6 +318,12 @@ pub fn also_trace(layer: AlsoTraced) {
 /// Run `test` again, alone, in a process whose home, identity and profile are a new
 /// directory's: what [`run`] does everywhere but in that process.
 fn own_process(test: &str, apps: &[&str], rust: &[(&str, &str)]) {
+    sibling(test, apps, rust, None);
+}
+
+/// Run the same fixture as a second independent device. The socket lets the two test
+/// processes coordinate joining the workspace without sharing a runtime or identity.
+pub(crate) fn sibling(test: &str, apps: &[&str], rust: &[(&str, &str)], peer: Option<&Path>) {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
     // A short path: the launcher names its service sockets below this one, and a Unix socket's
     // path has a small bound. The test environment's own temporary directory is deep enough to
@@ -389,6 +395,8 @@ fn own_process(test: &str, apps: &[&str], rust: &[(&str, &str)]) {
             "--test-threads",
             "1",
         ])
+        .env_remove("TILO_TEST_PEER")
+        .envs(peer.map(|path| ("TILO_TEST_PEER", path)))
         .env(OWN, test)
         .env(PROFILE, profile)
         .env("HOME", place("h"))

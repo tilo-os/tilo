@@ -362,7 +362,7 @@ fn show(env: &[(String, OsString)], workspace: &str) {
 
 /// The invitation link a person's `tilo login` takes, for `person` (hex) to join the host's
 /// workspace with `role`: the owner's governance invitation, as the workspace's entry renders it.
-async fn invitation_for(
+pub async fn invitation_for(
     host: &Host,
     workspace: &str,
     role: Role,

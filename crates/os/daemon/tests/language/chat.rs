@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 use crate::language::host;
 
+mod direct;
+
 const CHAT: &str = tilo_app_id::apps::CHAT;
 /// Chat's package under the tree's `apps/tl`, which the device installs to run it: the start a
 /// test makes reaches the app's windowless instance.
