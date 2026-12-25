@@ -130,6 +130,22 @@ impl DeviceContextStore {
                 device.life_summary.clear();
             }
         }
+        Self::summarize(devices)
+    }
+
+    // Owner status needs the hold. A conversation may use only the same
+    // devices as scoped reads, including when other devices remain available.
+    fn turn_status(&self) -> DeviceContextStatus {
+        Self::summarize(
+            self.devices
+                .values()
+                .filter(|device| !self.isolated(device))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    fn summarize(mut devices: Vec<DeviceSummary>) -> DeviceContextStatus {
         devices.sort_by(|l, r| {
             r.updated_at_ms
                 .cmp(&l.updated_at_ms)
@@ -249,6 +265,10 @@ impl DeviceContextRuntime {
             status.distillation_detail.clone_from(&e.detail);
             status.briefing_ready = e.briefing_ready;
         }
+        Self::finish_status(status);
+    }
+
+    fn finish_status(status: &mut DeviceContextStatus) {
         if !status.distillation_pending && status.distillation_stage.as_deref() == Some("queued") {
             status.distillation_stage = None;
             status.distillation_detail = None;
@@ -644,6 +664,7 @@ impl PersonServices {
             .map_err(|_| "The device context could not be decoded.".to_owned())
     }
 
+    #[cfg(test)]
     fn read_sealed_sections(&self, person: &[u8; 32], device_id: &str) -> DeviceContextSections {
         self.load_device_context_store(person)
             .and_then(|state| self.committed_sections(person, &state, device_id))
@@ -837,9 +858,15 @@ impl PersonServices {
     pub fn person_device_context_for_turn(
         &self,
         person: &[u8; 32],
-        workspace: Option<&str>,
+        _workspace: Option<&str>,
     ) -> Option<(String, Vec<ContextSource>)> {
-        let status = self.person_device_context_status(person, workspace);
+        let state = self
+            .load_device_context_store(person)
+            .inspect_err(|error| {
+                tracing::warn!(%error, "device context unavailable for enrichment");
+            })
+            .ok()?;
+        let status = state.turn_status();
         if !status.has_context {
             return None;
         }
@@ -873,7 +900,7 @@ impl PersonServices {
             ));
         }
         for block in [
-            self.format_imminent_meetings_for_turn(person, &status.devices, now_ms),
+            self.format_imminent_meetings_for_turn(person, &state, &status.devices, now_ms),
             open_loops::clean_summary_for_turn(&status.life_summary, &book),
             open_loops::format_open_loops_for_turn(&book, now_ms),
         ] {
@@ -1522,6 +1549,7 @@ impl PersonServices {
     fn format_imminent_meetings_for_turn(
         &self,
         person: &[u8; 32],
+        state: &DeviceContextStore,
         devices: &[DeviceSummary],
         now_ms: i64,
     ) -> String {
@@ -1531,7 +1559,16 @@ impl PersonServices {
         );
         let mut hits: Vec<(i64, String)> = Vec::new();
         for dev in devices.iter().take(3) {
-            let Some(cal) = self.read_sealed_sections(person, &dev.device_id).calendar else {
+            // Use the exact slot and digest admitted above. A new upload can
+            // replace the same device id between selection and the calendar read.
+            let sections = match self.committed_sections(person, state, &dev.device_id) {
+                Ok(sections) => sections,
+                Err(error) => {
+                    tracing::warn!(%error, "sealed device context could not be read");
+                    continue;
+                }
+            };
+            let Some(cal) = sections.calendar else {
                 continue;
             };
             for ev in cal.events {
@@ -2181,6 +2218,13 @@ impl PersonServices {
                 let revision = self.recovered_revision(person, retry_owner).await;
                 let _read = DeviceContextWrite::acquire(person).await;
                 answer(&self.load_device_context_store(person).map(|state| {
+                    // The pending attempt and runtime progress are person-wide. Neither
+                    // can be attributed to a visible device in a mixed store.
+                    if !asking.is_person() && state.devices.values().any(|d| state.isolated(d)) {
+                        let mut status = state.turn_status();
+                        DeviceContextRuntime::finish_status(&mut status);
+                        return status;
+                    }
                     self.context_status(person, &state, retry_owner.map(|w| (w, revision.as_ref())))
                 }))
             }
@@ -2315,8 +2359,11 @@ impl PersonServices {
         }
         let ws = resolved.caller.workspace();
         if !self
-            .person_device_context_status(resolved.caller.person(), Some(ws))
-            .has_context
+            .load_device_context_store(resolved.caller.person())
+            .inspect_err(|error| {
+                tracing::warn!(%error, "device context unavailable for discovery");
+            })
+            .is_ok_and(|state| state.turn_status().has_context)
         {
             return Vec::new();
         }

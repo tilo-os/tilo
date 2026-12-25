@@ -250,6 +250,38 @@ enum ConsentChange {
 }
 
 impl PersonServices {
+    /// Graph seeds identify a section, but not its device or version. While an
+    /// input is isolated only sections disjoint from every hold are attributable.
+    /// Unreadable metadata cannot establish that any import is independent.
+    pub(crate) fn independent_graph_sources(
+        &self,
+        person: &[u8; 32],
+    ) -> Option<Vec<super::ContextSource>> {
+        let Ok(state) = self.load_device_context_store(person) else {
+            return Some(Vec::new());
+        };
+        let mut held = state
+            .devices
+            .values()
+            .filter(|d| state.isolated(d))
+            .peekable();
+        held.peek()?;
+        let mut independent = super::ContextSource::ALL.to_vec();
+        independent.retain(|source| {
+            state
+                .devices
+                .values()
+                .any(|d| d.present_sources.contains(source))
+        });
+        for device in held {
+            if device.present_sources.is_empty() {
+                return Some(Vec::new());
+            }
+            independent.retain(|source| !device.present_sources.contains(source));
+        }
+        Some(independent)
+    }
+
     /// A context retry and the assistant acting on it require the same current membership.
     pub async fn owns_private_workspace(&self, person: &[u8; 32], workspace: &str) -> bool {
         if !self.owns_for_person(person, workspace) {

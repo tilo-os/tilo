@@ -688,6 +688,14 @@ impl KnowledgeBook {
         })
     }
 
+    pub(super) fn upsert_target(&self, req: &UpsertEntityRequest) -> (String, Option<String>) {
+        let canonical_name = clean_one_line(&req.canonical_name, 140);
+        let existing_id = self
+            .resolve_entity_id(&canonical_name)
+            .or_else(|| req.aliases.iter().find_map(|a| self.resolve_entity_id(a)));
+        (canonical_name, existing_id)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "entity mastering, alias resolution, authority guard, and reindexing"
@@ -701,7 +709,7 @@ impl KnowledgeBook {
         index: &mut KnowledgeIndex,
         dirty: &mut DirtySet,
     ) -> Result<UpsertEntityResult, String> {
-        let canonical_name = clean_one_line(&req.canonical_name, 140);
+        let (canonical_name, existing_id) = self.upsert_target(req);
         let source_ref = clean_one_line(&req.source_ref, 200);
         if canonical_name.is_empty() {
             return Err("upsert-entity requires a non-empty canonicalName.".to_owned());
@@ -712,10 +720,6 @@ impl KnowledgeBook {
         let eff_auth = effective_authority(caller_authority, req.authority);
         let summary = clean_text(&req.summary, 1_500);
         let status = clean_one_line(&req.status, 80);
-
-        let existing_id = self
-            .resolve_entity_id(&canonical_name)
-            .or_else(|| req.aliases.iter().find_map(|a| self.resolve_entity_id(a)));
 
         if let Some(eid) = existing_id
             && let Some(existing) = self.entities.get(&eid).cloned()

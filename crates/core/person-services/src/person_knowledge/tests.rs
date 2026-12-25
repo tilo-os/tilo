@@ -1511,3 +1511,444 @@ fn two_hop_ripple_impact_propagates_across_vendor_system_goal_chain() {
         res.ripples
     );
 }
+
+#[tokio::test]
+async fn held_upload_graph_comparison() {
+    use tilo_actions::remote::person_device_context as context;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let services = PersonServices::of(server.workspaces());
+    let (workspace, wid, host) = hosted(&services).await;
+    let person = &cert.user_public_key;
+    let scope = Some(workspace.as_str());
+    let owner = caller(&cert).in_workspace(&workspace);
+    let agent = Caller::authenticated(*person, cert.device_public_key)
+        .in_workspace(&workspace)
+        .delegated_to("agent-1")
+        .named("Assistant");
+    let query = "Juniper Wick";
+    let marker = "Prismatic Kite Curator";
+    let independent = "Birchloom";
+    invoke_as(
+        &host,
+        wid,
+        &cert,
+        &owner,
+        person_knowledge::UPSERT_ENTITY,
+        serde_json::to_value(upsert_req(
+            independent,
+            EntityKind::Company,
+            KnowledgeSphere::PrimaryCompany,
+            &[],
+        ))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let recall = |q: &str| {
+        services
+            .recall_knowledge_for_turn(person, scope, q, 3072, 1)
+            .unwrap_or_default()
+    };
+    assert!(recall(independent).contains(independent));
+    assert!(!recall(query).contains(marker));
+
+    // Reproduce the ordinary older host's unreviewed profile and its synchronous graph seed.
+    // No review, approval, model, calendar event, learned fact or prior upload.
+    let mut upload = context::SyncDeviceContext {
+        device_id: "paper-desk".into(),
+        device_name: "Synthetic desk".into(),
+        platform: String::new(),
+        os_version: String::new(),
+        content_hash: String::new(),
+        enabled_sources: vec![context::ContextSource::Profile],
+        clear_disabled: false,
+        transfer: None,
+        base_hash: None,
+        sections: context::DeviceContextSections {
+            profile: Some(context::ProfileData {
+                full_name: query.into(),
+                nickname: "WrenCode".into(),
+                job_title: marker.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    };
+    let uploaded = services
+        .sync_device_context((person, scope), upload.clone())
+        .await
+        .unwrap();
+    assert!(recall(query).contains(marker));
+    let graph = services.knowledge_root(person, scope).join("state.json");
+    let bytes = std::fs::read(&graph).unwrap();
+    assert_eq!(uploaded.devices.len(), 1);
+    assert!(uploaded.devices[0].distilled_hash.is_empty());
+
+    // Synthetic pre-attempt metadata (no uploadAttempts). Preserve the original
+    // sealed fixture, all hashes, graph, identity and workspace policy unchanged.
+    pre_dispatch_metadata(&services, person, dir.path());
+
+    let status = services.person_device_context_status(person, scope);
+    assert!(status.distillation_pending && !status.briefing_ready);
+    assert_eq!(
+        status.devices[0].content_hash,
+        uploaded.devices[0].content_hash
+    );
+    assert!(status.devices[0].distilled_hash.is_empty() && status.life_summary.is_empty());
+    assert!(
+        services
+            .person_pending_device_distillation(person, scope)
+            .await
+            .is_none()
+    );
+    let context_text = services
+        .person_device_context_for_turn(person, scope)
+        .map(|(text, _)| text)
+        .unwrap_or_default();
+    assert!(!context_text.contains(marker));
+    let page = host.device_page(wid, &cert);
+    for (action, args, field) in [
+        (context::READ, json!({"section":"profile"}), "devices"),
+        (context::SEARCH, json!({"query":query}), "hits"),
+    ] {
+        let mut request = crate::fixtures::asking("", args);
+        request.target = context::target(action);
+        let receipt = settled(page.invoke(&agent, request)).await.unwrap();
+        let ReceiptStatus::Completed { output } = receipt.status else {
+            panic!("expected a completed context read");
+        };
+        assert_eq!(output.value.unwrap()[field], json!([]));
+    }
+    let tool = invoke_as(
+        &host,
+        wid,
+        &cert,
+        &agent,
+        person_knowledge::RECALL,
+        json!({"query":query,"maxBytes":3072,"hops":1}),
+    )
+    .await
+    .unwrap();
+    let result: RecallResult = serde_json::from_value(tool).unwrap();
+    assert!(recall(independent).contains(independent));
+    assert!(!recall(query).contains(marker));
+    assert!(!result.dossier.contains(marker));
+    assert!(result.entities.is_empty() && result.claims.is_empty());
+    let read = |verb, value| invoke_as(&host, wid, &cert, &agent, verb, value);
+    assert!(
+        read(person_knowledge::GRAPH, json!({"entity":query}))
+            .await
+            .is_err()
+    );
+    let counts = read(person_knowledge::STATUS, json!({})).await.unwrap();
+    assert_eq!(counts["entitiesCount"], 1);
+    assert_eq!(counts["activeClaimsCount"], 0);
+    assert_eq!(counts["eventsCount"], 0);
+    assert_eq!(std::fs::read(&graph).unwrap(), bytes);
+    assert_eq!(services.person_device_context_status(person, scope), status);
+    // Same content on a renamed device, then a second version retaining
+    // the isolated profile. Neither is an independent review.
+    upload.device_name = "Paper desk upstairs".into();
+    services
+        .sync_device_context((person, scope), upload.clone())
+        .await
+        .unwrap();
+    assert!(!recall(query).contains(marker));
+    upload
+        .enabled_sources
+        .push(context::ContextSource::Contacts);
+    upload.sections.contacts = Some(vec![context::ContactItem {
+        name: "Cedar Vale".into(),
+        job_title: "Tabbed Binder".into(),
+        ..Default::default()
+    }]);
+    let changed = services
+        .sync_device_context((person, scope), upload.clone())
+        .await
+        .unwrap();
+    assert_ne!(
+        changed.devices[0].content_hash,
+        status.devices[0].content_hash
+    );
+    assert!(changed.distillation_pending);
+    assert!(
+        services
+            .person_pending_device_distillation(person, scope)
+            .await
+            .is_none()
+    );
+    assert!(!recall(query).contains(marker));
+    assert_eq!(std::fs::read(&graph).unwrap(), bytes);
+    // Current independent work must not clear the hold or expose its source.
+    upload.device_id = "ink-room".into();
+    upload.sections = context::DeviceContextSections {
+        files: Some(vec![
+            context::FileProjectItem {
+                name: "Plum Loom".into(),
+                kind: "git-repo".into(),
+                readme_excerpt: "Indigo harness".into(),
+                ..Default::default()
+            },
+            context::FileProjectItem {
+                // An independent record can match an old alias. The new file
+                // reference does not establish the original canonical identity.
+                name: "Frost Index".into(),
+                kind: "git-repo".into(),
+                remote_url: "https://repository.invalid/WrenCode.git".into(),
+                ..Default::default()
+            },
+        ]),
+        ..Default::default()
+    };
+    upload.enabled_sources = vec![context::ContextSource::Files];
+    services
+        .sync_device_context((person, scope), upload)
+        .await
+        .unwrap();
+    let pending = services
+        .person_pending_device_distillation(person, scope)
+        .await
+        .unwrap();
+    assert_eq!(pending.device_id, "ink-room");
+    let reviewed = services
+        .record_device_context_distillation(
+            person,
+            scope,
+            &pending.device_id,
+            &pending.record_hash,
+            "Independent",
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(reviewed.distillation_pending);
+    assert!(recall("Plum Loom").contains("Indigo harness"));
+    assert!(!recall("Frost Index").contains(query));
+    assert!(
+        read(person_knowledge::GRAPH, json!({"entity":query}))
+            .await
+            .is_err()
+    );
+    assert!(!recall(query).contains(marker));
+    assert!(recall(independent).contains(independent));
+    server.shutdown().await;
+}
+
+fn pre_dispatch_metadata(services: &PersonServices, person: &[u8; 32], root: &std::path::Path) {
+    let path = services
+        .person_settings_root(person)
+        .join("device-context/meta.json");
+    assert!(path.starts_with(root));
+    let mut legacy: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let attempts = legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("uploadAttempts")
+        .unwrap();
+    assert_eq!(attempts.as_object().unwrap().len(), 1);
+    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn isolated_enrichment_preserves_separate_owner_evidence_on_the_same_entity() {
+    use tilo_actions::remote::person_device_context as context;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let services = PersonServices::of(server.workspaces());
+    let (workspace, wid, host) = hosted(&services).await;
+    let person = &cert.user_public_key;
+    let scope = Some(workspace.as_str());
+    let owner = caller(&cert).in_workspace(&workspace);
+    let agent = Caller::authenticated(*person, cert.device_public_key)
+        .in_workspace(&workspace)
+        .delegated_to("agent-1")
+        .named("Assistant");
+    let write = |verb, value| invoke_as(&host, wid, &cert, &owner, verb, value);
+    let read = |verb, value| invoke_as(&host, wid, &cert, &agent, verb, value);
+
+    let name = "Mica Wing";
+    let mut entity = upsert_req(name, EntityKind::Person, KnowledgeSphere::General, &[]);
+    entity.summary.clear();
+    entity.source_ref = "doc:roster".into();
+    write(
+        person_knowledge::UPSERT_ENTITY,
+        serde_json::to_value(&entity).unwrap(),
+    )
+    .await
+    .unwrap();
+    let mut role = claim_req(
+        name,
+        Predicate::RoleIs,
+        None,
+        "Roster steward",
+        "doc:roster",
+        "2025-01-10",
+    );
+    role.slot_key = "default".into();
+    write(
+        person_knowledge::ASSERT_CLAIM,
+        serde_json::to_value(role).unwrap(),
+    )
+    .await
+    .unwrap();
+
+    services
+        .sync_device_context(
+            (person, scope),
+            context::SyncDeviceContext {
+                device_id: "quill".into(),
+                device_name: "Quill".into(),
+                platform: String::new(),
+                os_version: String::new(),
+                content_hash: String::new(),
+                enabled_sources: vec![context::ContextSource::Profile],
+                clear_disabled: false,
+                transfer: None,
+                base_hash: None,
+                sections: context::DeviceContextSections {
+                    profile: Some(context::ProfileData {
+                        full_name: name.into(),
+                        nickname: "Skylark".into(),
+                        job_title: "Cloud painter".into(),
+                        organization: "Pinewheel".into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+
+    let graph_args = json!({"entity":name,"hops":2,"includeSuperseded":true});
+    let before = read(person_knowledge::GRAPH, graph_args.clone())
+        .await
+        .unwrap()
+        .to_string();
+    for value in ["Skylark", "Cloud painter", "Pinewheel", "Roster steward"] {
+        assert!(
+            before.contains(value),
+            "missing positive graph control {value}"
+        );
+    }
+    let between = read(person_knowledge::READ_BETWEEN_LINES, json!({}))
+        .await
+        .unwrap();
+    assert!(between.to_string().contains("Cloud painter"));
+    pre_dispatch_metadata(&services, person, dir.path());
+    let state = services.knowledge_root(person, scope).join("state.json");
+    let bytes = std::fs::read(&state).unwrap();
+    let graph = read(person_knowledge::GRAPH, graph_args).await.unwrap();
+    assert_eq!(graph["center"]["canonicalName"], name);
+    assert!(graph.to_string().contains("Roster steward"));
+    let auto = services
+        .recall_knowledge_for_turn(person, scope, name, 4096, 2)
+        .unwrap();
+    assert!(auto.contains("Roster steward"));
+    for output in [
+        auto,
+        graph.to_string(),
+        read(
+            person_knowledge::RECALL,
+            json!({"query":name,"includeSuperseded":true}),
+        )
+        .await
+        .unwrap()
+        .to_string(),
+        read(
+            person_knowledge::READ_BETWEEN_LINES,
+            json!({"includeResolved":true}),
+        )
+        .await
+        .unwrap()
+        .to_string(),
+        services
+            .recall_knowledge_for_turn(person, scope, "NoSuchTerm", 4096, 2)
+            .unwrap_or_default(),
+    ] {
+        for hidden in ["Skylark", "Cloud painter", "Pinewheel"] {
+            assert!(!output.contains(hidden));
+        }
+    }
+    assert!(
+        read(person_knowledge::GRAPH, json!({"entity":"Skylark"}))
+            .await
+            .is_err()
+    );
+    let counts = read(person_knowledge::STATUS, json!({})).await.unwrap();
+    assert_eq!(counts["entitiesCount"], 1);
+    assert_eq!(counts["activeClaimsCount"], 1);
+    assert_eq!(counts["openContradictionsCount"], 0);
+    assert_eq!(std::fs::read(&state).unwrap(), bytes);
+
+    // Even a no-op upsert normally echoes the complete existing entity. A
+    // refusal must precede any edit, including resolution by a hidden alias.
+    for key in [name, "Skylark"] {
+        entity.canonical_name = key.into();
+        let result = read(
+            person_knowledge::UPSERT_ENTITY,
+            serde_json::to_value(&entity).unwrap(),
+        )
+        .await;
+        assert!(result.is_err());
+    }
+    assert!(
+        read(person_knowledge::SYNC_DISK, json!({"rebuildMarkdown":true}))
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&state).unwrap(), bytes);
+    let safe = upsert_req(
+        "Flaxford",
+        EntityKind::Company,
+        KnowledgeSphere::General,
+        &[],
+    );
+    let value = read(
+        person_knowledge::UPSERT_ENTITY,
+        serde_json::to_value(safe).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(value["entity"]["canonicalName"], "Flaxford");
+    assert!(!value.to_string().contains("Skylark"));
+    assert!(
+        services
+            .recall_knowledge_for_turn(person, scope, "Flaxford", 3072, 1)
+            .unwrap()
+            .contains("Flaxford")
+    );
+    server.shutdown().await;
+}
+
+#[test]
+fn an_unrelated_graph_keeps_independent_edits_during_isolation() {
+    let mut book = KnowledgeBook::default();
+    let mut index = KnowledgeIndex::default();
+    let mut dirty = DirtySet::default();
+    let mut row = upsert_req(
+        "Pinwheel",
+        EntityKind::Project,
+        KnowledgeSphere::General,
+        &["Flint"],
+    );
+    for (at, status) in [(10, "Ready"), (20, "Complete")] {
+        row.status = status.into();
+        book.upsert_entity(
+            &row,
+            KnowledgeAuthority::Person,
+            "person",
+            at,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    }
+    let visible = super::isolation::project(&book, &[]);
+    assert_eq!(visible, book);
+}

@@ -5,6 +5,7 @@
 //! alias + 1-2-hop typed adjacency index.
 
 pub mod index;
+mod isolation;
 pub mod markdown;
 pub mod model;
 pub mod seed;
@@ -183,6 +184,13 @@ impl PersonServices {
             .knowledge
             .loaded_slot(person, &ws_key, &state_path);
         let guard = slot.lock_recover();
+        if let Some(sources) = self.independent_graph_sources(person) {
+            // Filter before scoring, alias lookup, traversal and automatic fallback.
+            // Never replace the cached book or save a projected view.
+            let visible = isolation::project(&guard.book, &sources);
+            let index = KnowledgeIndex::build(&visible);
+            return f(&visible, &index, &root);
+        }
         f(&guard.book, &guard.index, &root)
     }
 
@@ -1775,6 +1783,7 @@ impl PersonServices {
                 let args: UpsertEntityRequest =
                     argument(request, "entity canonicalName, kind, and sourceRef")?;
                 let res = self.with_knowledge_write(person, workspace, |book, index, root| {
+                    self.check_graph_response(asking, book, Some(&args))?;
                     let mut dirty = DirtySet::default();
                     let mut out =
                         book.upsert_entity(&args, caller_authority, actor, ts, index, &mut dirty)?;
@@ -1788,6 +1797,7 @@ impl PersonServices {
                 let args: MergeEntitiesRequest =
                     argument(request, "fromId and intoId entities to merge")?;
                 let res = self.with_knowledge_write(person, workspace, |book, index, root| {
+                    self.check_graph_response(asking, book, None)?;
                     let mut dirty = DirtySet::default();
                     let mut out = book.merge_entities(&args, actor, ts, index, &mut dirty)?;
                     out.dirty_files = markdown::flush_dirty(root, book, index, &dirty)?;
@@ -1799,6 +1809,7 @@ impl PersonServices {
                 let args: AssertClaimRequest =
                     argument(request, "subject, predicate, object, and sourceRef")?;
                 let res = self.with_knowledge_write(person, workspace, |book, index, root| {
+                    self.check_graph_response(asking, book, None)?;
                     let mut dirty = DirtySet::default();
                     let mut out =
                         book.assert_claim(&args, caller_authority, actor, ts, index, &mut dirty)?;
@@ -1812,6 +1823,7 @@ impl PersonServices {
                 let args: SupersedeClaimRequest =
                     argument(request, "claimId to supersede and optional replacement")?;
                 let res = self.with_knowledge_write(person, workspace, |book, index, root| {
+                    self.check_graph_response(asking, book, None)?;
                     let mut dirty = DirtySet::default();
                     let mut out = book.supersede_claim(
                         &args,
@@ -1830,6 +1842,7 @@ impl PersonServices {
                 let args: IngestUpdateRequest =
                     argument(request, "event title, sourceRef, and delta payload")?;
                 let res = self.with_knowledge_write(person, workspace, |book, index, root| {
+                    self.check_graph_response(asking, book, None)?;
                     let mut dirty = DirtySet::default();
                     let mut out =
                         book.ingest_update(&args, caller_authority, actor, ts, index, &mut dirty)?;
@@ -1842,6 +1855,7 @@ impl PersonServices {
                 let args: SyncDiskRequest =
                     argument_or_default(request, "optional rebuildMarkdown flag")?;
                 let res = self.with_knowledge_write(person, workspace, |book, index, root| {
+                    self.check_graph_response(asking, book, None)?;
                     let out =
                         markdown::sync_from_disk(root, book, index, args.rebuild_markdown, ts)?;
                     let changed = out.concepts_promoted > 0 || out.entities_promoted > 0;
