@@ -566,7 +566,10 @@ impl Dispatch<cx::xdg_toplevel::XdgToplevel, SurfaceRef> for State {
                     .collect();
                 xdg.next_top = Some((width, height, states));
             }
-            cx::xdg_toplevel::Event::Close => top.toplevel.send_close(),
+            cx::xdg_toplevel::Event::Close => {
+                top.toplevel.send_close();
+                state.pings.sent_close(top.number, top.toplevel.client());
+            }
             cx::xdg_toplevel::Event::ConfigureBounds { width, height } => {
                 xdg.next_bounds = Some((width, height));
             }

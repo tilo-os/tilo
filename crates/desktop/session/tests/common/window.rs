@@ -67,6 +67,8 @@ pub const BTN_LEFT: u32 = 0x110;
 pub struct Toplevel {
     /// Whether the session configured it.
     pub configured: bool,
+    /// The compositor asked this window to close. The client chooses whether to accept.
+    pub close_requested: bool,
     /// The size the last configure named.
     pub size: Option<(i32, i32)>,
 }
@@ -228,6 +230,12 @@ impl Client {
         }
         let _ = self.queue.dispatch_pending(&mut self.seen);
         let _ = self.connection.flush();
+    }
+
+    /// For a separate client process only: let the server process the preceding requests
+    /// without dispatching the next batch of events on this client.
+    pub fn sync_requests(&self) {
+        self.connection.roundtrip().expect("the display answered");
     }
 
     /// Step the session and the client together until `done` holds.
@@ -568,10 +576,14 @@ impl Dispatch<XdgToplevel, usize> for Seen {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_toplevel::Event::Configure { width, height, .. } = event
-            && let Some(toplevel) = seen.toplevels.get_mut(*index)
-        {
-            toplevel.size = Some((width, height));
+        if let Some(toplevel) = seen.toplevels.get_mut(*index) {
+            match event {
+                xdg_toplevel::Event::Configure { width, height, .. } => {
+                    toplevel.size = Some((width, height));
+                }
+                xdg_toplevel::Event::Close => toplevel.close_requested = true,
+                _ => {}
+            }
         }
     }
 }

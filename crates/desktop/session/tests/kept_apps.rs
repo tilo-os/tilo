@@ -109,9 +109,50 @@ fn kept_app() {
     }
     let mut open = titles.len();
     let mut keys = 0;
+    let mut declined = false;
+    // Let the keeper finish the exchange before the test observes a windowless client.
+    let settled = |client: &mut Client, marker: &str| {
+        for _ in 0..3 {
+            client.sync_requests();
+            client.exchange();
+        }
+        fs::write(dir.join(marker), b"").unwrap();
+    };
     loop {
         client.exchange();
-        if CLOSE.swap(false, Ordering::AcqRel) && open > 1 {
+        // The fixture closes its windows newest first. Even after accepting the last close
+        // it keeps running, so only the keeper can retire the program.
+        if open > 0 && client.seen.toplevel(open - 1).close_requested && !declined {
+            if dir.join("accept-close").exists() {
+                open -= 1;
+                client.close(open);
+                if open == 0 && dir.join("replace").exists() {
+                    // The keeper has actually processed the destruction before the client
+                    // asks for the replacement. This cannot be one batch of Wayland requests.
+                    client.sync_requests();
+                    let next = client.open_toplevel_with(APP, |top| {
+                        top.set_title("Replacement".into());
+                    });
+                    while !client.seen.ready(next) {
+                        client.exchange();
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    let (width, height) = client.seen.size_at(next).unwrap_or((320, 200));
+                    client.show(next, width, height, WINDOW_BYTES);
+                } else if open == 0 {
+                    settled(&mut client, "closed");
+                }
+            } else {
+                declined = true;
+                // Remain responsive through the entire close exchange. Later destruction
+                // belongs to the app, after the refusal was observed by the test.
+                settled(&mut client, "declined");
+            }
+        } else if declined && open == 1 && dir.join("finish-editing").exists() {
+            open -= 1;
+            client.close(open);
+            settled(&mut client, "editing-done");
+        } else if CLOSE.swap(false, Ordering::AcqRel) && open > 1 {
             open -= 1;
             client.close(open);
         }
@@ -495,6 +536,142 @@ fn a_kept_program_only_starts_for_the_tab_left_open_while_the_daemon_decides() {
     assert_eq!(launches(), 1);
     assert_eq!(rig.starts(), [pid], "only the surviving open started");
     assert_eq!(tabs(&pass.session).len(), 1);
+    pass.end(Teardown::Logout);
+}
+
+#[test]
+fn a_kept_program_ends_only_after_accepting_its_last_close() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let titles = ["First", "Second"];
+    let rig = Rig::new(&titles);
+    fs::write(rig.app.join("accept-close"), b"").unwrap();
+    let mut pass = rig.desktop(false);
+    rig.launch(&pass);
+    let placed = shown_and_told(&rig, &mut pass, &titles);
+    let (dir, pid, at) = rig.kept();
+
+    close_window(&mut pass.session, placed[1].1);
+    until(&mut pass.session, "the keeper has only First", |_| {
+        rig.told() == [("First".to_owned(), Some(placed[0].1.to_string()))]
+    });
+    assert!(running(pid, at));
+    assert!(pass.session.handle().focus_tab(placed[0].1));
+    crate::common::wait_for(&mut pass.session, "First has the keyboard", |session| {
+        session
+            .compositor()
+            .focused_window()
+            .filter(|window| window.title.as_deref() == Some("First"))
+    });
+    crate::common::window::tap_key(&mut pass.session, KEY_A);
+    until(&mut pass.session, "First still takes input", |_| {
+        rig.keys() == 1
+    });
+
+    close_window(&mut pass.session, placed[0].1);
+    until(
+        &mut pass.session,
+        "the program and its keeper retire",
+        |_| !running(pid, at) && !dir.exists(),
+    );
+    assert!(tabs(&pass.session).is_empty(), "no crash card opens");
+    pass.end(Teardown::Logout);
+}
+
+#[test]
+fn closing_one_launch_leaves_another_of_the_same_app_running() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rig = Rig::new(&["First"]);
+    fs::write(rig.app.join("accept-close"), b"").unwrap();
+    let mut pass = rig.desktop(false);
+    rig.launch(&pass);
+    let first = shown_and_told(&rig, &mut pass, &["First"])[0].1;
+    let (dir, pid, at) = rig.kept();
+
+    fs::write(rig.app.join("titles"), b"Other").unwrap();
+    pass.apps
+        .start_beside(
+            &tilo_app_launch::Launch::Host {
+                desktop_id: APP.into(),
+                open: None,
+            },
+            &pass.apps.workspace_named(&rig.workspaces[0].to_string()),
+            None,
+            None,
+        )
+        .unwrap();
+    let other = shown_and_told(&rig, &mut pass, &["Other"])[0].1;
+    let starts = rig.starts();
+    assert_eq!(starts.len(), 2);
+    let resource = tilo_session_core::desktop::verbs::tab_resource_id(first);
+    invoke(
+        &mut pass.session,
+        &resource,
+        "close-tab",
+        serde_json::json!({}),
+    );
+    until(&mut pass.session, "only the first launch retires", |_| {
+        !running(pid, at) && !dir.exists()
+    });
+    let (_, survivor, since) = rig.kept();
+    assert_eq!(survivor, starts[1]);
+    assert!(running(survivor, since));
+    assert_eq!(rig.told(), [("Other".to_owned(), Some(other.to_string()))]);
+    pass.end(Teardown::Logout);
+}
+
+#[test]
+fn a_kept_program_that_declines_its_last_close_stays_running() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rig = Rig::new(&["Editing"]);
+    let mut pass = rig.desktop(false);
+    rig.launch(&pass);
+    let placed = shown_and_told(&rig, &mut pass, &["Editing"]);
+    let (_, pid, at) = rig.kept();
+    close_window(&mut pass.session, placed[0].1);
+    until(&mut pass.session, "the app declined the close", |_| {
+        rig.app.join("declined").exists()
+    });
+    assert_eq!(rig.told().len(), 1);
+    assert!(running(pid, at));
+    pass.end(Teardown::Logout);
+}
+
+#[test]
+fn a_kept_program_can_replace_its_last_window_in_a_later_dispatch() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rig = Rig::new(&["First"]);
+    fs::write(rig.app.join("accept-close"), b"").unwrap();
+    fs::write(rig.app.join("replace"), b"").unwrap();
+    let mut pass = rig.desktop(false);
+    rig.launch(&pass);
+    let placed = shown_and_told(&rig, &mut pass, &["First"]);
+    let (_, pid, at) = rig.kept();
+    close_window(&mut pass.session, placed[0].1);
+    let back = shown_and_told(&rig, &mut pass, &["Replacement"]);
+    assert_ne!(back[0].1, placed[0].1);
+    assert_eq!(rig.starts(), [pid]);
+    assert!(running(pid, at));
+    pass.end(Teardown::Logout);
+}
+
+#[test]
+fn a_kept_program_can_destroy_a_window_later_after_declining_close() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rig = Rig::new(&["Editing"]);
+    let mut pass = rig.desktop(false);
+    rig.launch(&pass);
+    let placed = shown_and_told(&rig, &mut pass, &["Editing"]);
+    let (_, pid, at) = rig.kept();
+    close_window(&mut pass.session, placed[0].1);
+    until(&mut pass.session, "the app is still editing", |_| {
+        rig.app.join("declined").exists()
+    });
+    assert_eq!(rig.told().len(), 1);
+    fs::write(rig.app.join("finish-editing"), b"").unwrap();
+    until(&mut pass.session, "the app closed its own window", |_| {
+        rig.app.join("editing-done").exists() && rig.told().is_empty()
+    });
+    assert!(running(pid, at));
     pass.end(Teardown::Logout);
 }
 
@@ -1593,7 +1770,17 @@ fn a_services_window_takes_the_keyboard_on_a_click_and_hears_the_keys() {
     until(&mut desktop.session, "the app hears the key", |_| {
         rig.keys() == 1
     });
+    // The service owns its forwarder, even when the guest accepts its last close.
+    let (_, pid, at) = rig.kept();
+    let tab = tab_showing(&mut desktop.session, "Guest").expect("the guest's tab");
+    fs::write(rig.app.join("accept-close"), b"").unwrap();
+    close_window(&mut desktop.session, tab);
+    until(&mut desktop.session, "the guest window closed", |_| {
+        rig.app.join("closed").exists() && rig.told().is_empty()
+    });
+    let stayed = running(pid, at) && keeper.try_wait().unwrap().is_none();
     let _ = keeper.kill();
     let _ = keeper.wait();
     desktop.end(Teardown::Logout);
+    assert!(stayed, "the service still owns the running program");
 }

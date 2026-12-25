@@ -383,7 +383,13 @@ fn the_apps_end_is_reported_and_recorded() {
         FromKeeper::Ended { end } => Some(end),
         _ => None,
     });
-    assert_eq!(end, End::Exited { code: 3 });
+    assert_eq!(
+        end,
+        End::Exited {
+            code: 3,
+            closed: false
+        }
+    );
     rig.pump(&mut [], |rig, _| rig.keeper.finished());
 
     // Nobody listening: the end is in the directory for a later session.
@@ -395,7 +401,8 @@ fn the_apps_end_is_reported_and_recorded() {
         end,
         End::Signalled {
             signal: 9,
-            memory: false
+            memory: false,
+            closed: false,
         }
     );
 }
@@ -429,7 +436,8 @@ fn an_app_whose_desktop_never_comes_back_ends_with_the_login() {
         end,
         End::Signalled {
             signal: 15,
-            memory: false
+            memory: false,
+            closed: false,
         },
         "asked to end, not killed"
     );
@@ -478,7 +486,8 @@ fn a_session_at_another_version_holds_the_app_while_it_stays_connected() {
         end,
         End::Signalled {
             signal: 15,
-            memory: false
+            memory: false,
+            closed: false,
         },
         "once it went, the app ends after the bound"
     );

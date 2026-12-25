@@ -31,11 +31,96 @@ pub(crate) struct Pings {
     /// The X11 programs were asked and have not all answered.
     x11_waiting: bool,
     next_serial: u32,
+    closing: Vec<Closing>,
+    retire: bool,
+}
+
+/// XDG has no close reply. Only destruction of this role can be an acceptance.
+/// Pongs delimit the client's dispatches, never substitute for destruction.
+struct Closing {
+    number: u64,
+    client: ShellClient,
+    phase: Phase,
+}
+
+enum Phase {
+    EarlierPing,
+    CloseSent,
+    Dispatched,
+    Destroyed,
+    CheckReplacement,
 }
 
 impl Pings {
+    /// A new role, including one made in a later dispatch, supersedes the close.
+    pub(crate) fn window_opened(&mut self) {
+        self.closing.clear();
+        self.retire = false;
+    }
+
+    pub(crate) fn sent_close(&mut self, number: u64, client: ShellClient) {
+        self.closing.retain(|close| close.number != number);
+        self.next_serial = self.next_serial.wrapping_add(1);
+        let phase = match client.send_ping(Serial::from(self.next_serial)) {
+            Ok(()) => Phase::CloseSent,
+            Err(PingError::PingAlreadyPending(_)) => Phase::EarlierPing,
+            Err(PingError::DeadSurface) => return,
+        };
+        self.closing.push(Closing {
+            number,
+            client,
+            phase,
+        });
+    }
+
+    pub(crate) fn destroyed(&mut self, number: u64, last: bool) {
+        self.closing.retain_mut(|close| {
+            if close.number != number {
+                return true;
+            }
+            close.phase = Phase::Destroyed;
+            last
+        });
+    }
+
+    fn answered_close(&mut self, client: &ShellClient) {
+        let mut again = false;
+        self.closing.retain_mut(|close| {
+            if &close.client != client {
+                return true;
+            }
+            close.phase = match close.phase {
+                Phase::EarlierPing => Phase::CloseSent,
+                // Toolkits may send pong before running their window callbacks.
+                // If the role survives the next round trip, forget the request.
+                Phase::CloseSent => Phase::Dispatched,
+                Phase::Dispatched => return false,
+                // Order a fresh round trip *after* destruction. A replacement
+                // arriving before its reply revokes retirement.
+                Phase::Destroyed => Phase::CheckReplacement,
+                Phase::CheckReplacement => {
+                    self.retire = true;
+                    return false;
+                }
+            };
+            again = true;
+            true
+        });
+        if again {
+            self.next_serial = self.next_serial.wrapping_add(1);
+            if client.send_ping(Serial::from(self.next_serial)).is_err() {
+                self.closing.retain(|close| &close.client != client);
+            }
+        }
+    }
+
+    pub(crate) fn take_retirement(&mut self) -> bool {
+        std::mem::take(&mut self.retire)
+    }
+
     /// The desktop went away: its pings cannot be answered any more.
     pub(crate) fn clear(&mut self) {
+        self.window_opened();
         self.desktop.clear();
         self.waiting.clear();
         self.x11_waiting = false;
@@ -76,6 +161,7 @@ impl State {
 
     /// One app connection answered the keeper's ping.
     pub(crate) fn app_ponged(&mut self, client: &ShellClient) {
+        self.pings.answered_close(client);
         self.pings.waiting.retain(|(_, waiting)| waiting != client);
         self.answer_pings();
     }

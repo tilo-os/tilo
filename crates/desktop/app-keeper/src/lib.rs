@@ -119,7 +119,7 @@ pub struct Options {
     /// The keeper's private directory (mode 0700): its Wayland socket, its control socket and
     /// the record of how the app ended.
     pub dir: PathBuf,
-    /// What the session calls this launch, opaque to the keeper.
+    /// The session's encoded launch. Only a known, session-owned program ends with its windows.
     pub launch: String,
     /// Prefixed to every app id the desktop is given.
     pub app_id_prefix: Option<String>,
@@ -201,6 +201,11 @@ pub struct Keeper {
     data: Data,
 }
 
+enum Termination {
+    Signal,
+    LastWindow,
+}
+
 struct Data {
     state: State,
     display: Display<State>,
@@ -225,10 +230,8 @@ struct Data {
     desktop_lost: Option<(Instant, Option<Instant>)>,
     delivered: bool,
     finished: bool,
-    /// When the keeper was told to end (SIGTERM, SIGHUP or SIGINT, as a login's end sends them):
-    /// it ends once its app did, so what it holds of the display (its X11 lock and socket) goes
-    /// with it.
-    told_to_end: Option<Instant>,
+    /// Why the keeper asked its app to end. The keeper ends with it, releasing its display.
+    told_to_end: Option<Termination>,
 }
 
 impl Keeper {
@@ -477,7 +480,7 @@ mod termination {
         super::insert(handle, read, |read, data: &mut Data| {
             let mut drained = [0_u8; 16];
             while rustix::io::read(read, &mut drained).is_ok_and(|count| count > 0) {}
-            data.terminate();
+            data.terminate(super::Termination::Signal);
         })?;
         Ok(())
     }
@@ -884,6 +887,16 @@ impl Data {
             let windows = self.state.windows();
             self.state.outbox.push(FromKeeper::Windows { windows });
         }
+        // Only this keeper owns the process. A hold or a service can outlive its windows.
+        if self.state.pings.take_retirement()
+            && self.state.up.is_some()
+            && !self.held()
+            && self.state.windows().is_empty()
+            && registry::KeptLaunch::decode(&self.options.launch)
+                .is_some_and(|launch| !launch.service)
+        {
+            self.terminate(Termination::LastWindow);
+        }
         let outbox = std::mem::take(&mut self.state.outbox);
         for message in outbox {
             let ids: Vec<u64> = self
@@ -922,12 +935,12 @@ impl Data {
     }
 
     /// The keeper was told to end: its app is asked to as well, and the keeper ends with it.
-    fn terminate(&mut self) {
+    fn terminate(&mut self, reason: Termination) {
         if self.told_to_end.is_some() {
             return;
         }
         tracing::info!("the keeper was told to end; its app ends too");
-        self.told_to_end = Some(Instant::now());
+        self.told_to_end = Some(reason);
         if let (Some(app), None) = (&self.app, self.ended) {
             app.signal(libc::SIGTERM);
         }
@@ -1002,7 +1015,10 @@ impl Data {
                 Ok(app) => app,
                 Err(error) => {
                     tracing::warn!(%error, "the app could not be started");
-                    self.app_ended(End::Exited { code: 127 });
+                    self.app_ended(End::Exited {
+                        code: 127,
+                        closed: false,
+                    });
                     return;
                 }
             };
@@ -1023,7 +1039,8 @@ impl Data {
     }
 
     fn check_app(&mut self) {
-        let Some(end) = self.app.as_mut().and_then(child::App::try_end) else {
+        let closed = matches!(self.told_to_end, Some(Termination::LastWindow));
+        let Some(end) = self.app.as_mut().and_then(|app| app.try_end(closed)) else {
             return;
         };
         if let Some(token) = self.app_token.take() {

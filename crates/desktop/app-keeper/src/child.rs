@@ -113,17 +113,19 @@ impl App {
     }
 
     /// How the process ended, once it did.
-    pub(crate) fn try_end(&mut self) -> Option<End> {
+    pub(crate) fn try_end(&mut self, closed: bool) -> Option<End> {
         let end = match self.child.try_wait() {
             Ok(Some(status)) => Some(match status.signal() {
                 // Read while the keeper still holds the cgroup open: once its last process ends
                 // the cgroup is removed, and with it what the kernel counted.
                 Some(signal) => End::Signalled {
+                    closed,
                     signal,
                     memory: signal == libc::SIGKILL
                         && own_oom_kills().is_some_and(|now| now > self.oom_kills.unwrap_or(0)),
                 },
                 None => End::Exited {
+                    closed,
                     code: status.code().unwrap_or_default(),
                 },
             }),

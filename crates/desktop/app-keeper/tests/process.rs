@@ -265,7 +265,13 @@ fn a_later_session_hears_the_end(keeper: &mut Keeper) {
         FromKeeper::Ended { end } => Some(end),
         _ => None,
     });
-    assert_eq!(end, End::Exited { code: 3 });
+    assert_eq!(
+        end,
+        End::Exited {
+            code: 3,
+            closed: false
+        }
+    );
 }
 
 /// What the keeper says of itself goes to its own bounded log in its directory: the streams the
@@ -340,7 +346,13 @@ fn an_app_that_ends_while_nobody_listens_is_recorded_and_waited_for_with_output_
         FromKeeper::Ended { end } => Some(end),
         _ => None,
     });
-    assert_eq!(end, End::Exited { code: 3 });
+    assert_eq!(
+        end,
+        End::Exited {
+            code: 3,
+            closed: false
+        }
+    );
 }
 
 #[test]

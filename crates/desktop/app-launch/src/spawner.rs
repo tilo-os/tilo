@@ -629,11 +629,14 @@ impl Spawner {
                 let end = ended(child, &ends);
                 // A kept launch the session let go of for a restart is the next run's to report.
                 #[cfg(target_os = "linux")]
-                let Some(end) = kept_end(kept.as_deref(), heard, end) else {
+                let Some((end, closed)) = kept_end(kept.as_deref(), heard, end) else {
                     return;
                 };
                 #[cfg(not(target_os = "linux"))]
-                drop(heard);
+                let closed = {
+                    drop(heard);
+                    false
+                };
                 // What the app said before it ended, which the session keeps
                 // for the report it makes of a launch that never opened: both
                 // pipes are read to their end first, so the tail is all of it.
@@ -648,7 +651,7 @@ impl Spawner {
                     title,
                     end,
                     killed: false,
-                    asked_to_end: asked_to_end.load(Ordering::Acquire),
+                    asked_to_end: closed || asked_to_end.load(Ordering::Acquire),
                     said,
                 });
                 if let Some(wake) = wake {
@@ -1069,7 +1072,7 @@ impl Spawner {
                 }
                 // A keeper gone without a word took its app with it: the signal that ended the
                 // app was the keeper's doing, not the app's.
-                let end = heard.unwrap_or(End::KeeperStopped);
+                let (end, closed) = heard.unwrap_or((End::KeeperStopped, false));
                 let end = match cgroup.and_then(|dir| memory::take_end(&ends, &dir)) {
                     Some(cause) if end.crashed() => end.remembering(cause),
                     _ => end,
@@ -1082,7 +1085,7 @@ impl Spawner {
                     title,
                     end,
                     killed: false,
-                    asked_to_end: asked_to_end.load(Ordering::Acquire),
+                    asked_to_end: closed || asked_to_end.load(Ordering::Acquire),
                     said,
                 });
                 if let Some(wake) = wake {
@@ -1151,8 +1154,8 @@ impl Spawner {
                     return;
                 }
                 running(&still_running).remove(&id);
-                let end =
-                    crate::kept::recorded_end(&kept.dir).unwrap_or(End::signalled(libc::SIGTERM));
+                let (end, closed) = crate::kept::recorded_end(&kept.dir)
+                    .unwrap_or((End::signalled(libc::SIGTERM), false));
                 kept.remove();
                 let _ = events.send(Event {
                     id,
@@ -1160,7 +1163,7 @@ impl Spawner {
                     title,
                     end,
                     killed: false,
-                    asked_to_end: asked_to_end.load(Ordering::Acquire),
+                    asked_to_end: closed || asked_to_end.load(Ordering::Acquire),
                     said: crate::output::OutputTail::default(),
                 });
                 if let Some(wake) = wake {
@@ -1199,15 +1202,15 @@ impl Spawner {
     /// Report the kept app in `dir`, which ended while no desktop was there, and remove its
     /// directory. A keeper that left no word of how its app ended was killed outright and took
     /// its app with it: the app never ended, so its tab stays and says it stopped working.
-    fn report_gone(&mut self, dir: &Path, end: Option<End>) {
+    fn report_gone(&mut self, dir: &Path, end: Option<(End, bool)>) {
         let launch = crate::kept::written_launch(dir);
         let heard = end.or_else(|| crate::kept::recorded_end(dir));
-        let end = heard.unwrap_or(End::KeeperStopped);
+        let (end, closed) = heard.unwrap_or((End::KeeperStopped, false));
         // An app that stopped working while no desktop was there — its keeper killed with no
         // word, or the app ended by a signal — keeps its tab to say so; one that closed as it
         // meant to leaves its saved tabs to close with it. Either way the restore places what it
         // says, so this end opens no notice of its own.
-        let stopped = end.crashed();
+        let stopped = !closed && end.crashed();
         // What it wrote while no desktop read it is in its keeper's files, which go with the
         // directory: its end carries their tail, as one this desktop saw would.
         let said = launch
@@ -1240,7 +1243,7 @@ impl Spawner {
             title: launch.title,
             end,
             killed: stopped,
-            asked_to_end: false,
+            asked_to_end: closed,
             said,
         });
     }
@@ -1390,9 +1393,13 @@ impl Spawner {
 /// said nothing was ended by a signal and took its app with it: for memory, which the launcher's
 /// end tells, or otherwise ([`End::KeeperStopped`]: the signal was the keeper's, not the app's).
 #[cfg(target_os = "linux")]
-fn kept_end(kept: Option<&crate::kept::Kept>, heard: Option<Heard>, end: End) -> Option<End> {
+fn kept_end(
+    kept: Option<&crate::kept::Kept>,
+    heard: Option<Heard>,
+    end: End,
+) -> Option<(End, bool)> {
     let Some(kept) = kept else {
-        return Some(end);
+        return Some((end, false));
     };
     if kept.released() {
         return None;
@@ -1400,16 +1407,18 @@ fn kept_end(kept: Option<&crate::kept::Kept>, heard: Option<Heard>, end: End) ->
     let heard = heard.and_then(|heard| heard.join().ok().flatten());
     kept.remove();
     Some(match (heard, end.memory()) {
-        (Some(heard), Some(cause)) if heard.crashed() => heard.remembering(cause),
+        (Some((heard, closed)), Some(cause)) if heard.crashed() => {
+            (heard.remembering(cause), closed)
+        }
         (Some(heard), _) => heard,
-        (None, None) if matches!(end, End::Signalled { .. }) => End::KeeperStopped,
-        (None, _) => end,
+        (None, None) if matches!(end, End::Signalled { .. }) => (End::KeeperStopped, false),
+        (None, _) => (end, false),
     })
 }
 
 /// The thread that reads a kept launch's keeper, which answers how the keeper said its app ended
 /// once the keeper is gone: `None` when it said nothing.
-type Heard = std::thread::JoinHandle<Option<End>>;
+type Heard = std::thread::JoinHandle<Option<(End, bool)>>;
 
 /// A started app the spawner can still end: a pidfd of it, where the kernel
 /// has them.

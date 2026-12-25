@@ -459,6 +459,11 @@ fn probe_program() {
             fs::write(dir.join(ANSWER), answer).expect("the answer");
         }
         window.exchange();
+        if window.seen.toplevel(0).close_requested && dir.join("accept-close").exists() {
+            fs::remove_file(dir.join("accept-close")).unwrap();
+            window.close(0);
+            // The window is gone, but its runtime would keep running.
+        }
         if let Ok(code) = fs::read_to_string(dir.join("exit")) {
             let _ = fs::remove_file(dir.join("exit"));
             if let Ok(said) = fs::read_to_string(dir.join("say")) {
@@ -1577,6 +1582,40 @@ fn parent(pid: u32) -> Option<u32> {
         .nth(1)?
         .parse()
         .ok()
+}
+
+#[test]
+fn closing_a_windows_programs_last_tab_ends_its_sound_and_reports_a_normal_stop() {
+    let rig = KeptRig::with_sound();
+    let mut desktop = rig.start(false);
+    let answers = desktop.manage(&rig, "first", &["launch"]);
+    assert_eq!(answers[0]["result"], "launched", "{answers:?}");
+    desktop.shown();
+    let daemons = rig.daemons(&mut desktop);
+    let (tab, _) = window_tab(&mut desktop.session);
+    let resource = tilo_session_core::desktop::verbs::tab_resource_id(tab);
+    fs::write(rig.probe.join("accept-close"), b"").unwrap();
+    crate::common::helpers::invoke(&mut desktop.session, &resource, "close-tab", json!({}));
+    KeptRig::ended(
+        &mut desktop,
+        daemons,
+        "the program's sound ends with its last window",
+    );
+    let answers = desktop.manage(&rig, "second", &["ended"]);
+    let end = &answers[0]["ended"][0];
+    assert_eq!(end["entry_id"], rig.entry, "{answers:?}");
+    assert_eq!(end["success"], true, "{answers:?}");
+    assert_eq!(
+        answers[0]["applications"][0]["running"], false,
+        "{answers:?}"
+    );
+    assert!(
+        desktop
+            .session
+            .invoke(&resource, "close-tab", &serde_json::Map::new())
+            .is_err()
+    );
+    desktop.end(tilo_app_launch::Teardown::Logout);
 }
 
 /// A program's private audio graph lives exactly as long as the program: its daemons are the

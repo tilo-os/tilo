@@ -129,21 +129,27 @@ pub(crate) fn dirs(root: &Path) -> Vec<PathBuf> {
 }
 
 /// How a kept app ended, from the record its keeper left.
-pub(crate) fn recorded_end(dir: &Path) -> Option<End> {
+pub(crate) fn recorded_end(dir: &Path) -> Option<(End, bool)> {
     let bytes = std::fs::read(dir.join("ended")).ok()?;
     serde_json::from_slice::<wire::End>(&bytes).ok().map(end_of)
 }
 
-pub(crate) fn end_of(end: wire::End) -> End {
+/// The actual process status and whether the keeper ended it for the person.
+pub(crate) fn end_of(end: wire::End) -> (End, bool) {
     match end {
-        wire::End::Exited { code } => End::exited(code),
-        wire::End::Signalled { signal, memory } => {
+        wire::End::Exited { code, closed } => (End::exited(code), closed),
+        wire::End::Signalled {
+            signal,
+            memory,
+            closed,
+        } => {
             let end = End::signalled(signal);
-            if memory {
+            let end = if memory {
                 end.remembering(crate::spawner::Cause::Kernel)
             } else {
                 end
-            }
+            };
+            (end, closed)
         }
     }
 }
@@ -748,7 +754,7 @@ impl Kept {
 
     /// Read the keeper's events until its app ended or the connection did; answer the end when
     /// it was heard (`None` when the run let go of the keeper, or it went without a word).
-    pub(crate) fn listen(&self, control: &UnixStream, mut buffer: Inbox) -> Option<End> {
+    pub(crate) fn listen(&self, control: &UnixStream, mut buffer: Inbox) -> Option<(End, bool)> {
         loop {
             match receive(control, &mut buffer) {
                 Ok(Some(FromKeeper::Ended { end })) => return Some(end_of(end)),
@@ -1090,12 +1096,14 @@ mod tests {
 
     #[test]
     fn an_end_the_keeper_saw_the_kernel_make_for_memory_says_so() {
-        let end = end_of(wire::End::Signalled {
+        let (end, _) = end_of(wire::End::Signalled {
+            closed: false,
             signal: libc::SIGKILL,
             memory: true,
         });
         assert_eq!(end.memory(), Some(crate::spawner::Cause::Kernel));
-        let killed = end_of(wire::End::Signalled {
+        let (killed, _) = end_of(wire::End::Signalled {
+            closed: false,
             signal: libc::SIGKILL,
             memory: false,
         });

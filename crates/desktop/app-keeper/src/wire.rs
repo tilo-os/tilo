@@ -103,18 +103,25 @@ pub struct Window {
     pub placement: Option<String>,
 }
 
-/// How the app's process ended.
+/// How the app's process ended. `closed` means the keeper asked it to end after the
+/// program accepted its last close. Older keepers never did that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum End {
     /// It exited with this status.
-    Exited { code: i32 },
+    Exited {
+        code: i32,
+        #[serde(default)]
+        closed: bool,
+    },
     /// This signal ended it; `memory` when the kernel ended it for memory (its cgroup counted an
     /// OOM kill while it ran).
     Signalled {
         signal: i32,
         #[serde(default)]
         memory: bool,
+        #[serde(default)]
+        closed: bool,
     },
 }
 
@@ -192,6 +199,16 @@ pub fn take_frames(buffer: &mut Vec<u8>) -> std::io::Result<Vec<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_launch_records_do_not_claim_the_person_closed_the_program() {
+        for frame in [r#"{"exited":{"code":3}}"#, r#"{"signalled":{"signal":15}}"#] {
+            assert!(matches!(
+                serde_json::from_str::<End>(frame),
+                Ok(End::Exited { closed: false, .. } | End::Signalled { closed: false, .. })
+            ));
+        }
+    }
 
     #[test]
     fn a_hello_is_read_at_any_version_and_frames_split_where_they_end() {

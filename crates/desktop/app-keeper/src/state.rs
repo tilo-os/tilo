@@ -375,6 +375,7 @@ impl XdgShellHandler for State {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        self.pings.window_opened();
         self.next_tag = self.next_tag.wrapping_add(1);
         let number = self.next_tag;
         let wl_surface = surface.wl_surface().clone();
@@ -476,7 +477,19 @@ impl XdgShellHandler for State {
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        self.role_destroyed(&surface.wl_surface().id());
+        let id = surface.wl_surface().id();
+        let number = self.surfaces.get(&id).and_then(|kept| match &kept.role {
+            Role::Toplevel(top) => Some(top.number),
+            _ => None,
+        });
+        self.role_destroyed(&id);
+        if let Some(number) = number {
+            let last = !self
+                .surfaces
+                .values()
+                .any(|kept| matches!(kept.role, Role::Toplevel(_)));
+            self.pings.destroyed(number, last);
+        }
         self.windows_changed = true;
     }
 
