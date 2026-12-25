@@ -6,6 +6,7 @@ use std::sync::{Arc, Weak};
 
 use tilo_action_policy::WorkspacePolicy;
 use tilo_actions::ActionParam;
+use tilo_actions::remote::person_device_context::{self, AnalysisHold};
 use tilo_actions::remote::person_initiative as pi;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CatalogueProvider, CatalogueQuery, CatalogueRow,
@@ -13,6 +14,9 @@ use tilo_actions::remote::{
     workspace_governance_child, workspace_governance_resource,
 };
 use tilo_person_services::person_device_context::ReviewEligibility;
+use tilo_person_services::person_device_context::analysis::{
+    AnalysisCheck, AnalysisFuture, AnalysisInput, AnalysisScope,
+};
 use tilo_person_services::{PersonServices, hosted_use};
 use tilo_server_protocol::WorkspaceId;
 use tilo_user_identity::DeviceCert;
@@ -330,49 +334,131 @@ fn activation(doc: &automerge::Automerge, agent: &str) -> Option<String> {
     Some(blake3::hash(identity.as_bytes()).to_hex().to_string())
 }
 
+impl Initiative {
+    async fn review_primary(&self, workspace: &str, person: &[u8; 32]) -> Option<(Agent, String)> {
+        use tilo_resource::Resource as _;
+        use tilo_workspace_agent::WorkspaceAgents;
+
+        // Read the typed roster and the state operation from the same snapshot.
+        // A resume restores the value, but never the earlier operation.
+        let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
+        let bytes = self
+            .inner
+            .workspaces
+            .resource_document(workspace, tilo_workspace_agent::OWNER, &record)
+            .await
+            .ok()??;
+        let mut doc = automerge::AutoCommit::load(&bytes).ok()?;
+        // Never derive authority from a field synthesized during a read.
+        if tilo_resource::founding::bring_up_resource::<WorkspaceAgents>(
+            workspace, &record, &mut doc,
+        )
+        .ok()?
+        {
+            return None;
+        }
+        let roster = WorkspaceAgents::read(&doc)
+            .ok()?
+            .agents
+            .into_iter()
+            .map(|agent| (agent.id.0.clone(), agent))
+            .collect();
+        let primary = discovery::primary_assistants(&roster).remove(person)?;
+        let state = activation(doc.document(), &primary.id.0)?;
+        Some((primary, state))
+    }
+}
+
 impl tilo_person_services::person_device_context::ReviewConsent for Initiative {
+    fn analysis_scope<'a>(
+        &'a self,
+        workspace: &'a str,
+        person: &'a [u8; 32],
+        check: AnalysisCheck<'a>,
+    ) -> AnalysisFuture<'a, AnalysisScope> {
+        Box::pin(async move {
+            let (primary, activation) = self
+                .review_primary(workspace, person)
+                .await
+                .ok_or(AnalysisHold::Unavailable)?;
+            let workspaces = &self.inner.workspaces;
+            // The assistant record selects the primary. Only the workspace
+            // membership resource admits it to a conversation with this owner.
+            let owner = hex::encode(person);
+            let caller = collab_types::MemberId::person(owner.clone());
+            let expected = collab_types::MemberId::agent(&primary.id.0, &owner);
+            if !workspaces.lists_member(workspace, &caller, &expected).await {
+                return Err(AnalysisHold::Paused);
+            }
+            let policy = workspaces
+                .policy_of(workspace)
+                .await
+                .ok_or(AnalysisHold::Unavailable)?;
+            if !permitted(
+                &policy,
+                workspace,
+                &primary,
+                &person_device_context::target(person_device_context::READ),
+            ) {
+                return Err(AnalysisHold::Paused);
+            }
+            let (options, day_limit_micros) =
+                crate::agents::device_context::briefing::analysis_route(
+                    workspaces,
+                    workspace,
+                    person,
+                    &primary.id.0,
+                    check,
+                )
+                .await?;
+            if day_limit_micros == 0 || primary.spend_limit_micros != Some(day_limit_micros) {
+                return Err(AnalysisHold::Budget);
+            }
+            let (current, now) = self
+                .review_primary(workspace, person)
+                .await
+                .ok_or(AnalysisHold::Changed)?;
+            if now != activation
+                || current.id != primary.id
+                || current.created_at != primary.created_at
+                || current.model != primary.model
+                || current.spend_limit_micros != primary.spend_limit_micros
+            {
+                return Err(AnalysisHold::Changed);
+            }
+            Ok(AnalysisScope {
+                assistant: primary.id.0,
+                activation,
+                route: options.route,
+                model: options.model,
+                destination: options.destination,
+                day_limit_micros,
+            })
+        })
+    }
+
+    fn execute_analysis<'a>(&'a self, input: &'a AnalysisInput) -> AnalysisFuture<'a, ()> {
+        Box::pin(crate::agents::device_context::briefing::execute_analysis(
+            &self.inner.workspaces,
+            input,
+        ))
+    }
+
     fn current<'a>(
         &'a self,
         workspace: &'a str,
         person: &'a [u8; 32],
     ) -> std::pin::Pin<Box<dyn Future<Output = Option<ReviewEligibility>> + Send + 'a>> {
         Box::pin(async move {
-            use tilo_resource::Resource as _;
-            use tilo_workspace_agent::WorkspaceAgents;
-
             let (grant, seconds) = self.context_grant(workspace, person).await?;
-            // Read the typed roster and the state operation from the same snapshot.
-            // A resume restores the value, but never the earlier operation.
-            let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
-            let bytes = self
-                .inner
-                .workspaces
-                .resource_document(workspace, tilo_workspace_agent::OWNER, &record)
-                .await
-                .ok()??;
-            let mut doc = automerge::AutoCommit::load(&bytes).ok()?;
-            // Never derive authority from a field synthesized during a read.
-            if tilo_resource::founding::bring_up_resource::<WorkspaceAgents>(
-                workspace, &record, &mut doc,
-            )
-            .ok()?
-            {
-                return None;
-            }
-            let roster = WorkspaceAgents::read(&doc)
-                .ok()?
-                .agents
-                .into_iter()
-                .map(|agent| (agent.id.0.clone(), agent))
-                .collect();
-            let primary = discovery::primary_assistants(&roster).remove(person)?;
+            let (primary, state) = self.review_primary(workspace, person).await?;
             if primary.member() != grant.assistant || primary.created_at != grant.created_at {
                 return None;
             }
             let choice = serde_json::to_vec(&(workspace, person, grant, seconds)).ok()?;
             Some(ReviewEligibility {
                 grant: blake3::hash(&choice).to_hex().to_string(),
-                state: activation(doc.document(), &primary.id.0)?,
+                state,
             })
         })
     }

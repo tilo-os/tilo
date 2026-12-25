@@ -23,7 +23,7 @@ pub(in crate::agents) struct Selected<T> {
     pub(super) observed_ms: Option<i64>,
 }
 
-fn slot(id: &str) -> Option<(&str, usize)> {
+pub(super) fn slot(id: &str) -> Option<(&str, usize)> {
     let (kind, index) = id.strip_prefix("src:")?.split_once('-')?;
     let number = index.parse::<usize>().ok()?;
     let max = match kind {
@@ -164,7 +164,7 @@ fn document<'a>(
 
 /// Only separate complete statements. In particular a period inside an
 /// identifier or number is part of the evidence.
-fn statements(mut text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn statements(mut text: &str) -> impl Iterator<Item = &str> {
     std::iter::from_fn(move || {
         text = text.trim_start();
         if text.is_empty() {
@@ -197,9 +197,8 @@ fn field_value(value: &str) -> bool {
 /// assignment still supplies the whole value up to the sentence boundary.
 fn property<'a>(text: &'a str, hint: &str) -> Option<(&'a str, &'a str)> {
     let statement = text.trim_end_matches('.');
-    if let Some(value) = [": ", " = ", " is "]
-        .iter()
-        .find_map(|sep| statement.split_once(sep).map(|(_, v)| v.trim()))
+    if let Some(value) = assignment(statement)
+        .map(|(_, v)| v.trim())
         .filter(|v| !v.contains(char::is_whitespace) || hint.is_empty())
     {
         let left = statement.strip_suffix(value)?;
@@ -213,6 +212,82 @@ fn property<'a>(text: &'a str, hint: &str) -> Option<(&'a str, &'a str)> {
     Some((left, right))
 }
 
+pub(super) fn usable_statement(body: &str) -> bool {
+    statements(body).any(|s| {
+        s.len() <= MAX_FACT
+            && s.chars().any(char::is_alphanumeric)
+            && !s.ends_with('？')
+            && truth_audit::completion_passage(body, s)
+    })
+}
+
+fn assignment(text: &str) -> Option<(&str, &str)> {
+    [": ", " = ", " is "]
+        .iter()
+        .find_map(|sep| text.split_once(sep))
+}
+
+pub(super) fn reviewed_note(
+    sections: &DeviceContextSections,
+    id: &str,
+    fact: &DistilledFact,
+) -> Option<String> {
+    let ("note", i) = slot(id)? else { return None };
+    let notes = sections.notes.as_ref()?;
+    let note = notes.get(i)?;
+    if note
+        .modified_iso
+        .parse::<jiff::Timestamp>()
+        .is_ok_and(|at| at.as_millisecond() > tilo_clock::unix_now_ms_i64())
+    {
+        return None;
+    }
+    let plain = |s: &str| clean_single_line(s.trim_end_matches(['.', '!', '。', '！']), usize::MAX);
+    let quote = plain(fact.text.trim());
+    let sentence = statements(&note.excerpt).find(|s| plain(s).eq_ignore_ascii_case(&quote))?;
+    if !usable_statement(sentence) || !truth_audit::completion_passage(&note.excerpt, sentence) {
+        return None;
+    }
+    let text = clean_single_line(sentence, MAX_FACT);
+    let value = fact.value.trim();
+    if !value.is_empty() && !text.contains(value) {
+        return None;
+    }
+    // A competing value or an explicit denial about the same subject
+    // needs clarification. An unrelated sentence is not a correction.
+    let key = assignment(&text)
+        .map(|(prefix, _)| prefix)
+        .or_else(|| property(&text, value).map(|(prefix, _)| prefix.trim_end()))
+        .filter(|k| !k.is_empty());
+    let subject = truth_audit::topic_tokens(&text);
+    for other in notes.iter().flat_map(|n| statements(&n.excerpt)) {
+        if plain(other).eq_ignore_ascii_case(&quote) {
+            continue;
+        }
+        let same_subject =
+            truth_audit::shares_entity_topic(&subject, &truth_audit::topic_tokens(other));
+        if key.is_some_and(|k| {
+            other
+                .get(..k.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(k))
+                && other
+                    .get(k.len()..)
+                    .is_some_and(|tail| tail.starts_with([' ', ':', '=']))
+        }) || (same_subject
+            && (!truth_audit::completion_passage(other, other)
+                || text
+                    .split_whitespace()
+                    .zip(other.split_whitespace())
+                    .take_while(|(a, b)| a.eq_ignore_ascii_case(b))
+                    .count()
+                    >= 3))
+        {
+            return None;
+        }
+    }
+    Some(text)
+}
+
 /// A model can select several statements in one entry or put each in a
 /// separate entry. Resolve each against the original document. Never use a
 /// scan-local citation as a permanent key or a reminder due time as evidence.
@@ -220,6 +295,17 @@ fn property<'a>(text: &'a str, hint: &str) -> Option<(&'a str, &'a str)> {
 pub(super) fn observations(
     device: &str,
     sections: &DeviceContextSections,
+    fact: &DistilledFact,
+) -> Option<Vec<ObservedFact>> {
+    scoped_observations(device, sections, sections, fact)
+}
+
+/// Resolve the statement only in the approved evidence. A private folder
+/// contributes to the ordinary durable document key, never to a prompt.
+pub(super) fn scoped_observations(
+    device: &str,
+    sections: &DeviceContextSections,
+    originals: &DeviceContextSections,
     fact: &DistilledFact,
 ) -> Option<Vec<ObservedFact>> {
     let refs = scan_src_tokens(&fact.source);
@@ -249,7 +335,7 @@ pub(super) fn observations(
         .filter_map(|quote| property(quote, hint).map(|key| (quote, key)))
         .peekable();
     selected.peek()?;
-    let Some(name) = document(sections, kind, index) else {
+    let Some(name) = document(originals, kind, index) else {
         return Some(Vec::new());
     };
     let Some(observed_ms) = passage(sections, id)?

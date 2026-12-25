@@ -3,7 +3,9 @@
 
 #[cfg(test)]
 mod bench;
+pub(super) mod briefing;
 mod mcp_sweep;
+mod profile;
 mod prompts;
 mod questions;
 mod sources;
@@ -127,7 +129,7 @@ struct WorkReview {
 
 const STAGE2_SHARD_OUTPUT_TOKENS: u32 = 65_536;
 const DISTILL_OUTPUT_TOKENS: u32 = 128_000;
-const MAX_DISTILL_INPUT_BYTES: usize = 1_600 * 1024;
+pub(super) const MAX_DISTILL_INPUT_BYTES: usize = 1_600 * 1024;
 const MAX_FACTS_PER_DISTILL: usize = 60;
 const AI_CHAT_IMPORTANCE_THRESHOLD_PCT: u8 = 75;
 const CHAT_CONVERSATIONS: &str = "root-lmdoxbnn";
@@ -1317,6 +1319,47 @@ fn infer_work_hours_from_histogram(hist: &[u32]) -> Option<(u8, u16, u16)> {
     .then_some((DEFAULT_WORKDAYS, work_start, work_end))
 }
 
+/// A full profile can also retain supported general facts without an
+/// editable property. Only dated, source-checked statements may update one.
+fn distilled_updates(
+    observations: impl Fn(&DistilledFact) -> Option<Vec<ObservedFact>>,
+    facts: &[DistilledFact],
+    quick: bool,
+) -> (Vec<ObservedFact>, Vec<(String, String)>) {
+    let mut observed = BTreeMap::<String, ObservedFact>::new();
+    let mut general = Vec::new();
+    for fact in facts.iter().take(MAX_FACTS_PER_DISTILL) {
+        if let Some(statements) = observations(fact) {
+            for update in statements {
+                if observed.len() == MAX_FACTS_PER_DISTILL {
+                    break;
+                }
+                observed
+                    .entry(update.observation.key.clone())
+                    .and_modify(|prior| {
+                        if prior.text != update.text {
+                            prior.text = None;
+                        }
+                    })
+                    .or_insert(update);
+            }
+        } else if !quick {
+            // Only the full review can keep general inferences.
+            let text = clean_single_line(&fact.text, MAX_FACT);
+            if !text.is_empty() {
+                let mut source = clean_single_line(&fact.source, MAX_SOURCE);
+                if source.is_empty() {
+                    source = "Mac & backups".into();
+                }
+                general.push((text, source));
+            }
+        }
+    }
+    general.truncate(MAX_FACTS_PER_DISTILL.saturating_sub(observed.len()));
+
+    (observed.into_values().collect(), general)
+}
+
 struct DistillInflightGuard {
     caches: std::sync::Arc<AgentCaches>,
     key: (String, String),
@@ -2400,7 +2443,13 @@ impl ServerAgents {
             .and_then(ReviewDispatch::profile_review)
             .unwrap_or_else(|| services.is_device_onboarding_held(&keeper));
         let quick = !profile && base_evidence.len() <= QUICK_REVIEW_BYTES;
-        let (mut parsed, critical_review_applied, sorted_universe, company_blueprint) = if quick {
+        let (
+            mut parsed,
+            critical_review_applied,
+            sorted_universe,
+            company_blueprint,
+            references_valid,
+        ) = if quick {
             services.set_device_distillation_progress(
                 &keeper,
                 Some("review"),
@@ -2445,15 +2494,9 @@ impl ServerAgents {
                 facts: review.facts,
                 ..Default::default()
             };
-            (parsed, false, None, None)
+            let valid = stage_audit.review_references_valid(&parsed);
+            (parsed, false, None, None, valid)
         } else {
-            // ── STAGE 2/5: Fast Parallel 3-Shard Sort & Label (People/Entities, Projects/Readiness, Goals/Noise) ──
-            services.set_device_distillation_progress(
-                &keeper,
-                Some("sort"),
-                Some("Connecting people, projects and goals…"),
-                false,
-            );
             let shards = build_stage2_shard_inputs(
                 &pending.device_name,
                 &pending.sections,
@@ -2461,212 +2504,45 @@ impl ServerAgents {
                 &ai_chats_block,
                 &combined_live_mcp,
             );
-            let (raw_people, raw_projects, raw_goals) = tokio::join!(
-                runner.ask_and_charge(
-                    fast_model.clone(),
-                    Interaction::OneShot,
-                    Prompt::Json(STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT),
-                    shards.people_input,
-                    STAGE2_SHARD_OUTPUT_TOKENS,
-                ),
-                runner.ask_and_charge(
-                    fast_model.clone(),
-                    Interaction::OneShot,
-                    Prompt::Json(STAGE2_SHARD_PROJECTS_CODE_PROMPT),
-                    shards.projects_input,
-                    STAGE2_SHARD_OUTPUT_TOKENS,
-                ),
-                runner.ask_and_charge(
-                    fast_model.clone(),
-                    Interaction::OneShot,
-                    Prompt::Json(STAGE2_SHARD_GOALS_COMMS_PROMPT),
-                    shards.goals_input,
-                    STAGE2_SHARD_OUTPUT_TOKENS,
-                ),
-            );
-            let mut sorted_universe = Stage2SortSummaryRecord {
-                updated_at_ms: now_ms,
-                ..Stage2SortSummaryRecord::default()
+            let mut profile = profile::Profile::Ordinary {
+                runner: &runner,
+                fast_model,
+                larger_model,
+                sweep: &mut sweep,
             };
-            if let Some(raw) = raw_people
-                && let Some(p) = parse_json_lenient::<Stage2PeopleShardOutput>(&raw)
-            {
-                sorted_universe.entities = p.entities;
-                sorted_universe.sorted_people = p.sorted_people;
-            }
-            if let Some(raw) = raw_projects
-                && let Some(p) = parse_json_lenient::<Stage2ProjectsShardOutput>(&raw)
-            {
-                sorted_universe.sorted_projects = p.sorted_projects;
-            }
-            if let Some(raw) = raw_goals
-                && let Some(g) = parse_json_lenient::<Stage2GoalsShardOutput>(&raw)
-            {
-                sorted_universe.sorted_goals = g.sorted_goals;
-                sorted_universe.noise_or_resolved = g.noise_or_resolved;
-            }
-            let has_stage2_sort = !sorted_universe.entities.is_empty()
-                || !sorted_universe.sorted_people.is_empty()
-                || !sorted_universe.sorted_projects.is_empty()
-                || !sorted_universe.sorted_goals.is_empty();
-            if has_stage2_sort {
-                stage_audit.audit_stage2_sort(&mut sorted_universe);
-                base_evidence.push_str(&format_stage2_sort_block(&sorted_universe));
-            }
-
-            if !runner.is_current().await {
-                return;
-            }
-            // ── STAGE 3/5: Company Diagram & Proposed Tilo Assistant Agent Org (ALWAYS built FIRST!) ──
-            services.set_device_distillation_progress(
-                &keeper,
-                Some("company"),
-                Some("Checking how your projects fit together…"),
-                false,
-            );
-            let stage3_input = truncate_utf8(&base_evidence, MAX_DISTILL_INPUT_BYTES + 96 * 1024);
-            let mut company_blueprint: Option<CompanyBlueprintRecord> = None;
-            if let Some(raw_company) = runner
-                .ask_and_charge(
-                    larger_model.clone(),
-                    Interaction::Task,
-                    Prompt::Json(STAGE3_COMPANY_DIAGRAM_PROMPT),
-                    stage3_input.clone(),
-                    DISTILL_OUTPUT_TOKENS,
-                )
-                .await
-                && let Some(mut parsed_company) =
-                    parse_json_lenient::<CompanyBlueprintRecord>(&raw_company)
-            {
-                stage_audit.audit_stage3_company(&mut parsed_company);
-                parsed_company.updated_at_ms = now_ms;
-                company_blueprint = Some(parsed_company);
-            }
-
-            if !runner.is_current().await {
-                return;
-            }
-            // ── STAGE 4/5: CEO / Chief of Staff Operational Plan (built on Stage 2 + Stage 3 Company Diagram!) ──
-            services.set_device_distillation_progress(
-                &keeper,
-                Some("profile"),
-                Some("Looking for work I can do…"),
-                false,
-            );
-            let mut stage4_buf = stage3_input;
-            if let Some(co) = &company_blueprint {
-                stage4_buf.push_str(&format_stage3_company_block(co));
-            }
-            let stage4_input = truncate_utf8(&stage4_buf, MAX_DISTILL_INPUT_BYTES + 160 * 1024);
-            let stage4_sys_prompt = format!(
-                "{DISTILL_SYSTEM_PROMPT}\n\n{STAGE4_CEO_DIRECTIVE}\n\nTreat inferred schedules and priorities as suggestions only. They require the person's confirmation and must never be represented as active settings.{question_instructions}"
-            );
-            let Some(raw_draft) = runner
-                .ask_and_charge(
-                    larger_model.clone(),
-                    Interaction::Task,
-                    Prompt::Json(&stage4_sys_prompt),
-                    stage4_input.clone(),
-                    DISTILL_OUTPUT_TOKENS,
+            let Ok(result) = profile
+                .run(
+                    shards,
+                    base_evidence,
+                    &mut stage_audit,
+                    now_ms,
+                    question_instructions,
                 )
                 .await
             else {
                 self.fail_distillation(
                     &keeper,
                     &pending,
-                    "I couldn't get a model response to prepare your plan.",
+                    "I couldn't verify the model's answer to prepare your plan.",
                 )
                 .await;
                 return;
             };
-            let Some(mut draft) = parse_json_lenient::<DistillOutput>(&raw_draft) else {
-                let trimmed = raw_draft.trim();
-                tracing::warn!(
-                    target: "tilo_app_host::agents", %workspace,
-                    raw_len = trimmed.len(), starts_with_brace = trimmed.starts_with('{'), ends_with_brace = trimmed.ends_with('}'),
-                    "device context stage-4 CEO plan response could not be parsed as JSON"
-                );
-                self.fail_distillation(
-                    &keeper,
-                    &pending,
-                    "I couldn't use the model's answer to prepare your plan.",
-                )
-                .await;
-                return;
-            };
-            stage_audit.audit_distill_output(&mut draft);
-
-            // Recheck against the remaining read allowance before the final review.
-            if !runner.is_current().await {
-                return;
-            }
-            let verify_mcp_block = sweep.verify(&runner, fast_model, &draft).await;
-
-            if !runner.is_current().await {
-                return;
-            }
-            // ── STAGE 5/5: Board Chairman Debate, Ownership Challenge & Final Red-Team Sign-Off ──
-            services.set_device_distillation_progress(
-                &keeper,
-                Some("review"),
-                Some("Checking the evidence…"),
-                false,
-            );
-            let mut stage5_buf = stage4_input;
-            if !verify_mcp_block.is_empty() {
-                stage5_buf.push_str(&verify_mcp_block);
-            }
-            stage5_buf.push_str(&format_stage4_ceo_block(&draft));
-            let stage5_input = truncate_utf8(&stage5_buf, MAX_DISTILL_INPUT_BYTES + 220 * 1024);
-
-            let (parsed, critical_review_applied) = if let Some(raw_review) = runner
-                .ask_and_charge(
-                    larger_model,
-                    Interaction::Task,
-                    Prompt::Json(&format!(
-                        "{CRITICAL_REVIEW_SYSTEM_PROMPT}{question_instructions}"
-                    )),
-                    stage5_input,
-                    DISTILL_OUTPUT_TOKENS,
-                )
-                .await
-            {
-                if let Some(reviewed) = parse_json_lenient::<DistillOutput>(&raw_review)
-                    .filter(|r| !r.life_summary.trim().is_empty() || !r.facts.is_empty())
-                {
-                    (reviewed, true)
-                } else {
-                    tracing::warn!(
-                        target: "tilo_app_host::agents", %workspace,
-                        raw_len = raw_review.trim().len(), ends_with_brace = raw_review.trim().ends_with('}'),
-                        "device context stage-5 Chairman review could not be parsed; using stage-4 CEO draft"
-                    );
-                    (draft, false)
-                }
-            } else {
-                tracing::warn!(
-                    target: "tilo_app_host::agents", %workspace,
-                    "device context stage-5 Chairman review unavailable; using stage-4 CEO draft"
-                );
-                (draft, false)
-            };
-
             (
-                parsed,
-                critical_review_applied,
-                has_stage2_sort.then_some(sorted_universe),
-                company_blueprint,
+                result.output,
+                result.reviewed,
+                result.sort,
+                result.company,
+                result.references_valid,
             )
         };
 
         // Deterministic post-Stage-5 Truthfulness Audit: verifies raw [src:...] provenance,
         // enforces mathematical whoseMove, strips closed items, bans unbacked imperatives,
         // separates hard vs. soft deadlines, and preserves raw source conflicts.
-        stage_audit.include_reads(&sweep);
-        // Check the original selections before the audit removes bad refs.
-        // An invalid resolution must not turn into a successful empty review.
-        let references_valid = stage_audit.review_references_valid(&parsed);
-        stage_audit.audit_distill_output(&mut parsed);
+        if quick {
+            stage_audit.audit_distill_output(&mut parsed);
+        }
         // A citation proves a passage exists. It does not prove the model's
         // alarm. Never promote a guessed emergency to an unsolicited task.
         parsed.calls_to_action.retain(|item| {
@@ -3156,41 +3032,14 @@ impl ServerAgents {
         quick: bool,
     ) -> Result<(u32, u32), String> {
         let keeper = runner.keeper;
-        let mut observed = BTreeMap::<String, ObservedFact>::new();
-        let mut general = Vec::new();
-        for fact in facts.iter().take(MAX_FACTS_PER_DISTILL) {
-            if let Some(statements) =
-                sources::observations(&runner.pending.device_id, &runner.pending.sections, fact)
-            {
-                for update in statements {
-                    if observed.len() == MAX_FACTS_PER_DISTILL {
-                        break;
-                    }
-                    observed
-                        .entry(update.observation.key.clone())
-                        .and_modify(|prior| {
-                            if prior.text != update.text {
-                                prior.text = None;
-                            }
-                        })
-                        .or_insert(update);
-                }
-            } else if !quick {
-                // Only the full review can keep general inferences.
-                let text = clean_single_line(&fact.text, MAX_FACT);
-                if !text.is_empty() {
-                    let mut source = clean_single_line(&fact.source, MAX_SOURCE);
-                    if source.is_empty() {
-                        source = "Mac & backups".into();
-                    }
-                    general.push((text, source));
-                }
-            }
-        }
+        let (observed, general) = distilled_updates(
+            |fact| sources::observations(&runner.pending.device_id, &runner.pending.sections, fact),
+            facts,
+            quick,
+        );
         if general.is_empty() && observed.is_empty() {
             return Ok((0, 0));
         }
-        general.truncate(MAX_FACTS_PER_DISTILL.saturating_sub(observed.len()));
         let write = PersonServices::of(&self.workspaces)
             .device_distillation_write(&keeper, runner.pending)
             .await?;
@@ -3205,7 +3054,7 @@ impl ServerAgents {
             // must hold the revision until the last local fact is recorded.
             let _write = write;
             let services = PersonServices::of(&workspaces);
-            let updates: Vec<_> = observed.into_values().collect();
+            let updates = observed;
             let mut kept_count = services.keep_observed_facts(&keeper, &workspace, &agent_id, &updates)?;
             if general.is_empty() {
                 return Ok((kept_count, 0));

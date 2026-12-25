@@ -7,16 +7,19 @@ use std::sync::{Arc, LazyLock};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
+use tilo_actions::remote::person_device_context::AnalysisHold;
 use tilo_actions::remote::{ActionCallError, person_initiative as pi};
 use tilo_agent_session::transform::{self, Interaction, TransformModel};
 use tilo_clock::time::Duration;
 use tilo_image_codec::{AdmissionLimits, Format};
 use tilo_member_types::Actor;
 use tilo_person_services::PersonServices;
+use tilo_person_services::model_answers::ModelDescriptor;
 use tilo_person_services::model_answers::protocol::{
     Content, ErrorKind, Message, ModelRequest, Role, StopReason, ToolChoice,
 };
 use tilo_person_services::model_answers::{ModelAnswerer, ModelRefusal, Spender};
+use tilo_person_services::person_device_context::analysis::AnalysisInput;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_agent::Agent;
 use tilo_workspace_service::workspaces::Workspaces;
@@ -68,6 +71,7 @@ fn refusal(error: &ModelRefusal) -> &'static str {
 }
 
 struct Selected {
+    descriptor: ModelDescriptor,
     options: pi::SnapshotOptions,
     model: ModelAnswerer,
     agent: Agent,
@@ -141,10 +145,124 @@ async fn selected(
             destination: review.destination,
             vision: review.model.vision,
         },
+        descriptor: review.model,
         model,
         agent,
         spender,
     })
+}
+
+/// The same private selection as a reviewed snapshot. Only the execution
+/// path holds an answerer. Route disclosure is passive.
+pub(in crate::agents) struct BriefingModel {
+    pub options: pi::SnapshotOptions,
+    pub descriptor: ModelDescriptor,
+    pub limit: u64,
+    selected: Selected,
+}
+
+pub(in crate::agents) async fn briefing_model(
+    workspaces: &Workspaces,
+    workspace: &str,
+    person: &[u8; 32],
+    assistant: &str,
+    check_budget: bool,
+) -> Result<BriefingModel, AnalysisHold> {
+    let id = WorkspaceId::parse(workspace).ok_or(AnalysisHold::Changed)?;
+    let selected = selected(workspaces, id, person, false)
+        .await
+        .map_err(|_| AnalysisHold::Unavailable)?;
+    if selected.agent.id.0 != assistant {
+        return Err(AnalysisHold::Changed);
+    }
+    let limit = selected
+        .spender
+        .limit_micros
+        .filter(|cap| *cap > 0)
+        .ok_or(AnalysisHold::Budget)?;
+    if check_budget {
+        if tilo_model_gateway::pricing::listed_price_of(&selected.descriptor.id).is_none() {
+            return Err(AnalysisHold::Budget);
+        }
+        let model = selected.model.clone();
+        tokio::task::spawn_blocking(move || model.within_day())
+            .await
+            .map_err(|_| AnalysisHold::Unavailable)?
+            .map_err(|_| AnalysisHold::Budget)?;
+    }
+    Ok(BriefingModel {
+        options: selected.options.clone(),
+        descriptor: selected.descriptor.clone(),
+        limit,
+        selected,
+    })
+}
+
+impl BriefingModel {
+    pub(in crate::agents) async fn check_reserve(&self, reserve: u64) -> Result<(), AnalysisHold> {
+        let model = self.selected.model.clone();
+        tokio::task::spawn_blocking(move || model.check_analysis_reserve(reserve))
+            .await
+            .map_err(|_| AnalysisHold::Unavailable)?
+    }
+
+    pub(in crate::agents) async fn ask(
+        self,
+        workspaces: &Workspaces,
+        input: &AnalysisInput,
+        stage: u8,
+        instructions: String,
+        evidence: String,
+        limits: (u32, Duration, u64),
+    ) -> Result<String, AnalysisHold> {
+        let Selected {
+            model,
+            agent,
+            spender,
+            ..
+        } = self.selected;
+        let (tokens, timeout, reserve) = limits;
+        let model = model.reserving(reserve).for_analysis_once(input, stage);
+        let store = workspaces.clone();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let mut cancel = CancelOnDrop(Some(Arc::clone(&stopped)));
+        let result = tokio::task::spawn_blocking(move || {
+            if spender.day != today() {
+                return Err(AnalysisHold::Changed);
+            }
+            let asked = Reviewed {
+                model,
+                jpeg: None,
+                max_bytes: crate::agents::device_context::MAX_DISTILL_INPUT_BYTES,
+                stop: &stopped,
+                cost: AtomicU64::new(0),
+            };
+            let result = asked.answer(Interaction::Task, &instructions, &evidence, tokens, timeout);
+            let cost = asked.cost.load(Ordering::Relaxed);
+            if cost > 0 {
+                // Never log a workspace, identity, request or raw failure for this call.
+                tokio::runtime::Handle::current()
+                    .block_on(crate::agents::count_spend(
+                        &store,
+                        &spender.workspace,
+                        &agent,
+                        &spender.day,
+                        cost,
+                    ))
+                    .map_err(|_| AnalysisHold::Budget)?;
+            }
+            result.map_err(|_| {
+                asked
+                    .model
+                    .analysis_refusal()
+                    .unwrap_or(AnalysisHold::Incomplete)
+            })
+        })
+        .await
+        .map_err(|_| AnalysisHold::Unavailable)?;
+        cancel.0 = None;
+        result
+    }
 }
 
 pub(in crate::agents) async fn snapshot_options(
@@ -195,6 +313,7 @@ fn valid_image(image: &pi::SnapshotImage) -> bool {
 struct Reviewed<'a> {
     model: ModelAnswerer,
     jpeg: Option<&'a str>,
+    max_bytes: usize,
     stop: &'a AtomicBool,
     cost: AtomicU64,
 }
@@ -249,7 +368,7 @@ impl TransformModel for Reviewed<'_> {
             return Err(INVALID.to_owned());
         }
         let text = said.text();
-        if text.len() > 32 * 1024 {
+        if text.len() > self.max_bytes {
             return Err(INVALID.to_owned());
         }
         Ok(text)
@@ -286,6 +405,7 @@ pub(in crate::agents) async fn assess_snapshot(
         model,
         agent,
         spender,
+        ..
     } = selected(workspaces, workspace, person, true).await?;
     if options.route != route {
         return Err(refused(pi::SNAPSHOT_ROUTE_CHANGED));
@@ -307,6 +427,7 @@ pub(in crate::agents) async fn assess_snapshot(
         }
         let asked = Reviewed {
             model,
+            max_bytes: 32 * 1024,
             jpeg: image.as_ref().map(|image| image.jpeg.as_str()),
             stop: &stopped,
             cost: AtomicU64::new(0),

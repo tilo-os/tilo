@@ -1,0 +1,456 @@
+//! Check what the approved review can see and which results are grounded.
+
+use super::evidence::ground;
+use super::*;
+use serde_json::json;
+use tilo_actions::remote::person_device_context::{
+    AiChatCandidateItem, AppUsageItem, AppsData, BrowsingData, CalendarData, CalendarEventItem,
+    ContactItem, DevAuthBinding, DeviceContextSections, FileProjectItem, MailThreadItem,
+    MessageThreadItem, NoteItem, ProfileData, ReminderItem, WebPageItem,
+};
+
+const OMIT: &str = "field-outside-the-projection";
+const SOL: &str = "gpt-6.2-sol";
+fn saved() -> DeviceContextSections {
+    DeviceContextSections {
+        profile: Some(ProfileData {
+            full_name: "Arden Kite".into(),
+            job_title: "Textile designer".into(),
+            timezone: "Europe/Berlin".into(),
+            languages: vec!["Cymraeg".into()],
+            emails: vec![OMIT.into()],
+            wallet_signals: vec![OMIT.into()],
+            dev_auth: vec![DevAuthBinding {
+                vault_ref: OMIT.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        contacts: Some(vec![
+            ContactItem {
+                name: OMIT.into(),
+                ..Default::default()
+            },
+            ContactItem {
+                is_me: true,
+                organization: OMIT.into(),
+                ..Default::default()
+            },
+        ]),
+        calendar: Some(CalendarData {
+            events: ["2020-01-02T11:30:00Z", "2020-01-09T11:30:00Z"]
+                .map(|start| CalendarEventItem {
+                    title: "Weaving circle".into(),
+                    start_iso: start.into(),
+                    recurring: true,
+                    attendees: vec![OMIT.into()],
+                    ..Default::default()
+                })
+                .to_vec(),
+            ..Default::default()
+        }),
+        reminders: Some(vec![
+            ReminderItem {
+                title: OMIT.into(),
+                completed: true,
+                ..Default::default()
+            },
+            ReminderItem {
+                title: "Review dye samples".into(),
+                due_iso: "2020-01-14".into(),
+                ..Default::default()
+            },
+        ]),
+        notes: Some(vec![NoteItem {
+            title: "Indigo pattern".into(),
+            excerpt: "I keep spare thread in the sample drawer.".into(),
+            ..Default::default()
+        }]),
+        messages: Some(vec![MessageThreadItem {
+            handle: OMIT.into(),
+            message_count_30d: 42,
+            recent_snippets: vec![OMIT.into()],
+            ..Default::default()
+        }]),
+        mail: Some(
+            ["sent", "inbound", ""]
+                .map(|d| MailThreadItem {
+                    body: OMIT.into(),
+                    sender: OMIT.into(),
+                    subject: OMIT.into(),
+                    direction: d.into(),
+                    ..Default::default()
+                })
+                .to_vec(),
+        ),
+        browsing: Some(BrowsingData {
+            recent_pages: vec![WebPageItem {
+                path: OMIT.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        files: Some(vec![FileProjectItem {
+            name: "Pattern archive".into(),
+            stack: vec!["Kotlin".into()],
+            local_path: OMIT.into(),
+            remote_url: OMIT.into(),
+            ..Default::default()
+        }]),
+        apps: Some(AppsData {
+            apps: vec![AppUsageItem {
+                name: "Loom".into(),
+                minutes_30d: 235,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ai_chats: Some(vec![AiChatCandidateItem {
+            full_text: OMIT.into(),
+            ..Default::default()
+        }]),
+    }
+}
+
+#[test]
+fn only_enabled_profile_evidence_reaches_the_audit_and_critique() {
+    let mut raw = saved();
+    for excerpt in [
+        "Recovery code: ",
+        "Forwarded message from: ",
+        "Printed at /",
+        "Contact me at a@",
+        "A quote “",
+    ] {
+        raw.notes.as_mut().unwrap().push(NoteItem {
+            title: "Notes".into(),
+            excerpt: format!("{excerpt}{OMIT}"),
+            ..Default::default()
+        });
+    }
+    let prepared = Prepared::new(&raw, observed()).unwrap();
+    let audit = DeterministicAudit::analyze(&prepared.evidence);
+    let mut draft = DistillOutput::default();
+    audit.audit_distill_output(&mut draft);
+    for input in [
+        &prepared.base,
+        &prepared.shards.projects_input,
+        &prepared.shards.people_input,
+        &prepared.shards.goals_input,
+        &prompts::format_stage4_ceo_block(&draft),
+    ] {
+        assert!(!input.contains(OMIT));
+    }
+    for marker in [
+        "Arden Kite",
+        "Europe/Berlin",
+        "Weaving circle",
+        "Review dye samples",
+        "Indigo pattern",
+        "42 messages",
+        "3 mail records",
+        "Pattern archive",
+        "Kotlin",
+        "Loom",
+    ] {
+        assert!(prepared.base.contains(marker), "{marker}");
+    }
+}
+#[test]
+fn no_unpriced_overflow_or_expired_call_and_no_larger_output_than_declared() {
+    let mut model = ModelDescriptor::new(SOL);
+    model.max_output_tokens = Some(256);
+    model.context_window = Some(4096);
+    let (output, timeout, _) = limits(&model, 100, 725).unwrap();
+    assert_eq!((output, timeout), (256, Duration::from_millis(725)));
+    assert_eq!(limits(&model, 100, 0), Err(AnalysisHold::Expired));
+    assert_eq!(
+        limits(&model, usize::MAX, 725),
+        Err(AnalysisHold::Incomplete)
+    );
+    let mut s = saved();
+    s.notes.as_mut().unwrap()[0].excerpt = "We wrote the report. ".repeat(380);
+    assert!(matches!(
+        Prepared::new(&s, observed()).and_then(|p| p.estimate(&model)),
+        Err(AnalysisHold::Incomplete)
+    ));
+    assert_eq!(
+        limits(&ModelDescriptor::new("gemini-unlisted"), 1, 100),
+        Err(AnalysisHold::Budget)
+    );
+    assert_eq!(
+        limits(&ModelDescriptor::new("unlisted"), 1, 100),
+        Err(AnalysisHold::Budget)
+    );
+}
+
+#[test]
+fn route_and_finite_cap_remain_required_after_spend() {
+    let scope = AnalysisScope {
+        assistant: "a".into(),
+        activation: "v".into(),
+        route: "b".into(),
+        model: "model".into(),
+        destination: "origin".into(),
+        day_limit_micros: 2_000_000,
+    };
+    let options = SnapshotOptions {
+        route: scope.route.clone(),
+        model: scope.model.clone(),
+        destination: scope.destination.clone(),
+        vision: false,
+    };
+    assert_eq!(check(&scope, &options, 2_000_000), Ok(()));
+    for cap in [0, 1, 1_999_999, 2_000_001] {
+        assert_eq!(check(&scope, &options, cap), Err(AnalysisHold::Changed));
+    }
+    for field in ["route", "model", "destination"] {
+        let mut value = json!(&options);
+        value[field] = json!("different");
+        assert_eq!(
+            check(&scope, &serde_json::from_value(value).unwrap(), 2_000_000),
+            Err(AnalysisHold::Changed)
+        );
+    }
+}
+
+fn observed() -> i64 {
+    "2020-01-10T11:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_millisecond()
+}
+#[test]
+fn volume_cannot_turn_locale_or_other_speakers_into_personal_evidence() {
+    let mut s = DeviceContextSections {
+        profile: Some(ProfileData {
+            locale: "fr-CA".into(),
+            ..Default::default()
+        }),
+        contacts: Some(vec![
+            ContactItem {
+                job_title: "Guide".into(),
+                ..Default::default()
+            };
+            2000
+        ]),
+        mail: Some(vec![
+            MailThreadItem {
+                direction: "inbound".into(),
+                subject: "I will call".into(),
+                ..Default::default()
+            };
+            8000
+        ]),
+        ..Default::default()
+    };
+    assert!(matches!(
+        Prepared::new(&s, observed()),
+        Err(AnalysisHold::Incomplete)
+    ));
+    s.files = saved().files;
+    assert!(
+        !Prepared::new(&s, observed())
+            .unwrap()
+            .base
+            .contains("I will call")
+    );
+}
+
+#[test]
+fn the_critical_review_must_agree_with_the_source_property() {
+    let sections = evidence::approved(&saved()).unwrap();
+    let model = |tool: &str| {
+        serde_json::from_value::<DistillOutput>(json!({
+        "lifeSummary":"A new program [src:file-001]",
+        "facts":[{"text":"I won the design prize","source":"[src:file-001]"}],
+        "relations":[{"subject":"Pattern archive","predicate":"uses_tool","objectEntity":tool,"sourceRefs":["src:file-001"]}]
+    })).unwrap()
+    };
+    for (a, b) in [("Python", "Python"), ("Kotlin", "Python")] {
+        assert_eq!(
+            ground(&sections, &model(a), &mut model(b)),
+            Err(AnalysisHold::Incomplete)
+        );
+    }
+    let mut review = model("Kotlin");
+    ground(&sections, &model("Kotlin"), &mut review).unwrap();
+    assert_eq!(review.facts.len(), 1);
+    assert_eq!(review.facts[0].text, "Pattern archive uses Kotlin.");
+    assert!(
+        review
+            .life_summary
+            .contains("Pattern archive uses Kotlin. [src:file-001]")
+    );
+    assert!(!review.life_summary.contains("prize"));
+}
+
+#[test]
+fn a_long_note_and_recurring_calendar_entry_yield_independently_checkable_properties() {
+    const STATEMENT: &str = "I teach evening workshops in the west annex of Willow Mill.";
+    let mut raw = saved();
+    raw.notes = Some(vec![NoteItem {
+        title: "Meeting notes".into(),
+        folder: "Private cabinet".into(),
+        excerpt: format!(
+            "{} {STATEMENT} Printed maps leave out the covered entrance.",
+            "We inspected the weaving frames. ".repeat(95)
+        ),
+        modified_iso: "2024-06-07T10:00:00Z".into(),
+    }]);
+    let prepared = Prepared::new(&raw, observed()).unwrap();
+    let model = |quote: &str, claim: &str| {
+        serde_json::from_value::<DistillOutput>(json!({
+            "lifeSummary":"Workshops [src:note-001]\nWeaving [src:cal-002]",
+            "facts":[{"text":quote,"source":"[src:note-001]","value":"west annex of Willow Mill"},
+                {"text":claim,"source":"[src:cal-002]","value":"Weaving circle"}]
+        }))
+        .unwrap()
+    };
+    let draft = model(STATEMENT, "A weaving group meets here.");
+    let mut review = model(STATEMENT, "This is a recurring calendar event.");
+    ground(&prepared.evidence, &draft, &mut review).unwrap();
+    assert_eq!(review.facts.len(), 2);
+    assert!(review.life_summary.contains("2 entries"));
+    assert!(!review.life_summary.contains("meets here"));
+    assert!(!review.life_summary.contains("Printed maps"));
+    assert!(!prepared.base.contains("Private cabinet"));
+    let fact = &review.facts[0];
+    let selected =
+        super::super::sources::scoped_observations("studio", &prepared.evidence, &raw, fact)
+            .unwrap();
+    let ordinary = super::super::sources::observations("studio", &raw, fact).unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].text.as_deref(), Some(STATEMENT));
+    assert_eq!(selected[0].observation.key, ordinary[0].observation.key);
+    assert!(prepared.base.contains(STATEMENT));
+    let mut fabricated = model("I own the west annex of Willow Mill.", "");
+    fabricated.facts.truncate(1);
+    assert_eq!(
+        ground(&prepared.evidence, &draft, &mut fabricated),
+        Err(AnalysisHold::Incomplete)
+    );
+}
+
+#[test]
+fn the_critique_can_supply_ordinary_cited_facts_without_a_summary_or_value_slot() {
+    for (excerpt, text, source, expected) in [
+        (
+            "My favourite podcast is 99% Invisible.",
+            "My favourite podcast is 99% Invisible",
+            "Notes [src:note-001]",
+            "My favourite podcast is 99% Invisible.",
+        ),
+        (
+            "I keep the bicycle keys in a side pocket. The bicycle keys have a blue tag.",
+            "I keep the bicycle keys in a side pocket.",
+            "Workshop list (src:note-001)",
+            "I keep the bicycle keys in a side pocket.",
+        ),
+        (
+            "For labels I usually buy 2.5 mm tape",
+            "For labels I usually buy 2.5 mm tape.",
+            "[src:note-001]",
+            "For labels I usually buy 2.5 mm tape",
+        ),
+        (
+            "La radio est dans le placard !",
+            "La radio est dans le placard !",
+            "Notes [SRC:NOTE-001]",
+            "La radio est dans le placard !",
+        ),
+    ] {
+        let sections = DeviceContextSections {
+            notes: Some(vec![NoteItem {
+                title: "Personal notes".into(),
+                excerpt: excerpt.into(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let approved = Prepared::new(&sections, observed()).unwrap().evidence;
+        let mut review: DistillOutput =
+            serde_json::from_value(json!({"facts":[{"text":text,"source":source}]})).unwrap();
+        let audit = DeterministicAudit::analyze(&approved);
+        audit.audit_distill_output(&mut review);
+        ground(&approved, &DistillOutput::default(), &mut review).unwrap();
+        assert_eq!(review.facts.len(), 1);
+        assert_eq!(review.facts[0].text, expected);
+        assert_eq!(review.facts[0].source, "[src:note-001]");
+        assert!(
+            review
+                .life_summary
+                .contains(&format!("{expected} [src:note-001]"))
+        );
+    }
+}
+
+#[test]
+fn a_citation_cannot_resolve_missing_competing_or_conditional_evidence() {
+    for (excerpt, claim, source) in [
+        (
+            "The press is in the yard. The press is in the studio.",
+            "The press is in the yard.",
+            "[src:note-001]",
+        ),
+        (
+            "If we move, the press is in the studio.",
+            "The press is in the studio.",
+            "[src:note-001]",
+        ),
+        (
+            "The press is in the studio?",
+            "The press is in the studio.",
+            "[src:note-001]",
+        ),
+        (
+            "The press is in the studio.",
+            "The press is in the studio.",
+            "[src:note-002]",
+        ),
+        (
+            "The press is in the studio.",
+            "The press is in the studio.",
+            "[src:note-001] [src:file-001]",
+        ),
+        (
+            "The press is 2.5 metres wide.",
+            "The press is 2.",
+            "Notes [src:note-001]",
+        ),
+        (
+            "The press is in the studio.",
+            "The press is in the kitchen.",
+            "Notes [src:note-001]",
+        ),
+    ] {
+        let sections = DeviceContextSections {
+            notes: Some(vec![NoteItem {
+                title: "Personal notes".into(),
+                excerpt: excerpt.into(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let mut review: DistillOutput =
+            serde_json::from_value(json!({"facts":[{"text":claim,"source":source}]})).unwrap();
+        assert_eq!(
+            ground(&sections, &DistillOutput::default(), &mut review),
+            Err(AnalysisHold::Incomplete)
+        );
+    }
+    for excerpt in ["", "   ", "!!!", "The assignment is unconfirmed."] {
+        let sections = DeviceContextSections {
+            notes: Some(vec![NoteItem {
+                title: "Personal notes".into(),
+                excerpt: excerpt.into(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        assert!(matches!(
+            Prepared::new(&sections, observed()),
+            Err(AnalysisHold::Incomplete)
+        ));
+    }
+}
