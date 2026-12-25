@@ -350,3 +350,72 @@ fn replacing_an_offer_keeps_the_profile_but_changing_the_note_does_not() {
         close(owner).await;
     });
 }
+
+#[test]
+fn first_profile_and_signed_chat_need_no_standing_task_permission() {
+    use super::{PersonServices, WORKSPACE_AGENT_CREATE};
+
+    host::run(|host| async move {
+        let owner = host.member("Notebook", host.workspace()).await;
+        let create =
+            RemoteActionTarget::workspace_governance(host.workspace(), WORKSPACE_AGENT_CREATE);
+        call(&owner, create, json!({"name":"Scout","id":"scout"})).await;
+        let script = host.scripted_models([]);
+        call(
+            &owner,
+            context::target(context::DISTILL),
+            json!({"holdIntro":true}),
+        )
+        .await;
+        profile(&script, false);
+        let receipt = call(&owner, context::target(context::SYNC), note()).await;
+        reviewed(&host).await;
+        let ready = call(&owner, context::target(context::STATUS), json!({})).await;
+        assert_eq!(ready["briefingReady"], true);
+        assert_eq!(
+            ready["devices"][0]["distilledHash"],
+            receipt["devices"][0]["contentHash"]
+        );
+        assert_eq!(facts(&owner).await.facts[0].text, FIRST);
+        let settings = call(
+            &owner,
+            initiative::target(initiative::PROPOSALS, initiative::LIST),
+            json!({}),
+        )
+        .await;
+        assert_eq!(settings["contextSuggestions"], false);
+        assert_eq!(settings["draftSeconds"], 0);
+        call(
+            &owner,
+            person_day::target(person_day::FINISH_INTRO),
+            json!({}),
+        )
+        .await;
+        call(
+            &owner,
+            context::target(context::DISTILL),
+            json!({"holdIntro":false}),
+        )
+        .await;
+        close(owner).await;
+        host.daemon().workspaces().stop();
+        host.restart().await;
+        let fresh = ScriptedProvider::answering([]);
+        PersonServices::of(host.daemon().workspaces()).answer_models_with(fresh.clone());
+        let owner = host.member("Chat", host.workspace()).await;
+        let who = tilo_member_types::MemberId::agent("scout", host.person());
+        call(
+            &owner,
+            RemoteActionTarget {
+                provider: "so.tilo.chat".into(),
+                address: ActionAddress::new("tl:so.tilo.chat", "message_person"),
+            },
+            json!({"who":who}),
+        )
+        .await;
+        check_chat(&host, &owner, &fresh).await;
+        assert_eq!(script.asked().len(), 6);
+        assert_eq!(fresh.asked().len(), 1);
+        close(owner).await;
+    });
+}
