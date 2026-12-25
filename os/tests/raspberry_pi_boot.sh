@@ -7,7 +7,7 @@ helper="$repo/os/dev/sd-boot.py"
 loader="${1:?supply an ARM64 EFI application}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-for board in raspberry-pi-4b raspberry-pi-400 raspberry-pi-cm4-io raspberry-pi-5 raspberry-pi-5-d0; do
+for board in raspberry-pi-4b raspberry-pi-400 raspberry-pi-cm4-io raspberry-pi-5 raspberry-pi-5-d0 raspberry-pi-500; do
   dir="$work/$board"
   stage="$dir/stage"
   esp="$dir/esp"
@@ -60,6 +60,7 @@ PY
     raspberry-pi-400) dtb=bcm2711-rpi-400.dtb ;;
     raspberry-pi-cm4-io) dtb=bcm2711-rpi-cm4.dtb ;;
     raspberry-pi-5) dtb=bcm2712-rpi-5-b.dtb ;;
+    raspberry-pi-500) dtb=bcm2712-rpi-500.dtb; other=raspberry-pi-5-d0 ;;
     raspberry-pi-5-d0) dtb=bcm2712-d-rpi-5-b.dtb ;;
   esac
   if [ "$board" != raspberry-pi-4b ]; then
@@ -112,16 +113,16 @@ PY
     exit 1
   fi
   grep -Fq 'unexpected device trees' "$dir/log"
-  # Keep the D0 firmware intact but give Linux the original Pi 5 tree.
-  if [[ $board == raspberry-pi-5-d0 ]]; then
+  # Keep the firmware intact but give Linux a different Pi 5 family tree.
+  if [[ $board == raspberry-pi-5-d0 || $board == raspberry-pi-500 ]]; then
     mkdir "$dir/swapped"
     read -r _ uki < "$dir/boot.conf"
     mcopy -o -i "$disk@@1048576" "$dir/$other.efi" "::$uki"
     if python3 -I "$helper" "$board" "$dir/swapped" --verify-disk "$disk" "$dir" 2>"$dir/log"; then
-      echo "accepted an original Pi 5 kernel image on a D0 disk" >&2
+      echo "accepted a $other kernel image on a $board disk" >&2
       exit 1
     fi
-    grep -Fq "bcm2712-d-rpi-5-b.dtb" "$dir/log"
+    grep -Fq "$dtb" "$dir/log"
     mcopy -o -i "$disk@@1048576" "$dir/$board.efi" "::$uki"
   fi
   mkdir "$dir/damaged"

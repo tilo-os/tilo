@@ -8854,6 +8854,7 @@ board = [
   { board = "raspberry-pi-cm4-io", boot = "pi" },
   { board = "raspberry-pi-5", boot = "pi" },
   { board = "raspberry-pi-5-d0", boot = "pi" },
+  { board = "raspberry-pi-500", boot = "pi" },
 ]
 
 [[check.matrix.set]]

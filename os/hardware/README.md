@@ -1457,7 +1457,7 @@ with at least 4 GiB of RAM and a spare microSD card. The boot partition carries
 listed above, which selects USB host mode. The initramfs includes `dwc2` for
 early USB input. Verify keyboard input at unlock, HDMI, Ethernet and SD
 recovery on the board before relying on it.
-The eMMC variants, other carrier boards and Pi 500 remain unqualified.
+The eMMC variants and other carrier boards remain unqualified.
 
 On a Pi 5, check the processor marking before choosing an image. Look for
 **D0** at the end of the marking as shown in [Raspberry Pi’s identification
@@ -1470,6 +1470,13 @@ changes the GPIO layout and pin controller. Each SD disk carries only the
 matching firmware tree alongside its board-specific UKI. On each stepping
 verify cold boot, SD access, USB keyboard, HDMI, networking and recovery from
 a second card before relying on the disk. Neither profile covers Pi 500 or CM5.
+
+For a **Pi 500**, build the separate `raspberry-pi-500` development disk.
+The firmware loads Raspberry Pi’s `bcm2712-rpi-500.dtb`. Linux uses its
+own D0 tree with the [Pi 500 changes](https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/arch/arm64/boot/dts/broadcom/bcm2712-rpi-500.dts)
+for board identity, power key debounce and GPIO names. Physical qualification
+is outstanding. Test the built-in keyboard at unlock and shutdown and restart
+with the power key in addition to the Pi 5 checks above.
 
 The hardware profile names kernel objects. For example, the Pi 5 RP1
 controller is `rp1_pci` in the kernel's module inventory. The corresponding

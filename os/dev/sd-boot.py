@@ -51,6 +51,7 @@ BOARD_FILES = {
     "raspberry-pi-400": ("start4.elf", "fixup4.dat", "bcm2711-rpi-400.dtb"),
     "raspberry-pi-cm4-io": ("start4.elf", "fixup4.dat", "bcm2711-rpi-cm4.dtb"),
     "raspberry-pi-5": ("bcm2712-rpi-5-b.dtb",),
+    "raspberry-pi-500": ("bcm2712-rpi-500.dtb",),
     "raspberry-pi-5-d0": ("bcm2712-d-rpi-5-b.dtb",),
 }
 # Pin the actual extracted bytes again at the privilege boundary.
