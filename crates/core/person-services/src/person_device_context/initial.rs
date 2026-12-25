@@ -178,6 +178,7 @@ impl DeviceContextStore {
         old: &Self,
         workspace: Option<&str>,
         inherited: Option<&str>,
+        retagged: Option<&str>,
     ) {
         let changed = self.publication.generation != old.publication.generation;
         if changed {
@@ -219,17 +220,24 @@ impl DeviceContextStore {
             } else if !changed {
                 continue;
             } else if let Some(d) = prior.filter(|d| {
-                same || !super::withdrawn_sources(
-                    d,
-                    &device.present_sources,
-                    &device.enabled_sources,
-                )
-                .is_empty()
+                same || retagged == Some(id)
+                    || !super::withdrawn_sources(
+                        d,
+                        &device.present_sources,
+                        &device.enabled_sources,
+                    )
+                    .is_empty()
             }) {
                 if let Some(a) = old
                     .attempt(d)
                     .filter(|a| d.distillation_pending && !a.legacy)
                 {
+                    // An origin tag alone cannot buy another dispatch. Keep
+                    // the original review depth, never its old approval or
+                    // terminal proof for the now different receipt.
+                    if retagged == Some(id) {
+                        next.profile = a.profile;
+                    }
                     next.workspace.clone_from(&a.workspace);
                     next.eligibility.clone_from(&a.eligibility);
                     next.state = match a.state {

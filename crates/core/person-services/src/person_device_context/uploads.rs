@@ -295,6 +295,53 @@ fn already_committed(
     Ok(false)
 }
 
+// A provenance tag cannot release a held record on an otherwise
+// identical scan. It remains part of every real receipt and digest.
+fn contents(sections: &DeviceContextSections) -> serde_json::Result<serde_json::Value> {
+    let mut value = serde_json::to_value(sections)?;
+    if let Some(notes) = value
+        .get_mut("notes")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for note in notes
+            .iter_mut()
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            note.remove("origin");
+        }
+    }
+    Ok(value)
+}
+
+/// Compare only the evidence for the dispatch decision. Keep the actual
+/// incoming origin on the sealed slot and on every signed batch digest.
+pub(super) fn merge_scan(
+    prior: &mut DeviceContextSections,
+    args: &SyncDeviceContext,
+) -> Result<bool, String> {
+    let compare = prior
+        .notes
+        .as_ref()
+        .zip(args.sections.notes.as_ref())
+        .is_some_and(|(old, new)| {
+            old.len() == new.len() && old.iter().zip(new).any(|(a, b)| a.origin != b.origin)
+        });
+    let before = compare
+        .then(|| contents(prior))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    merge_sections(
+        prior,
+        &args.sections,
+        &args.enabled_sources,
+        args.clear_disabled,
+    );
+    match before {
+        Some(old) => Ok(old == contents(prior).map_err(|e| e.to_string())?),
+        None => Ok(false),
+    }
+}
+
 /// A changed transfer or device name is not permission to ship a held
 /// section as part of a new upload. Check only at publication.
 pub(super) fn retains_section(first: &DeviceContextSections, next: &DeviceContextSections) -> bool {
@@ -318,23 +365,6 @@ pub(super) fn retains_section(first: &DeviceContextSections, next: &DeviceContex
             }),
             _ => false,
         }
-    }
-    // A provenance tag cannot release a held record on an otherwise
-    // identical scan. It remains part of every real receipt and digest.
-    fn contents(sections: &DeviceContextSections) -> serde_json::Result<serde_json::Value> {
-        let mut value = serde_json::to_value(sections)?;
-        if let Some(notes) = value
-            .get_mut("notes")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            for note in notes
-                .iter_mut()
-                .filter_map(serde_json::Value::as_object_mut)
-            {
-                note.remove("origin");
-            }
-        }
-        Ok(value)
     }
     if for_section_fields!(same) {
         return true;

@@ -2073,6 +2073,7 @@ impl PersonServices {
         mut next: DeviceContextStore,
         workspace: Option<&str>,
         inherited: Option<&str>,
+        retagged: Option<&str>,
     ) -> Result<bool, String> {
         if *current == next {
             return Ok(false);
@@ -2118,7 +2119,7 @@ impl PersonServices {
             }
         }
         current.retire_review(&mut next, changed);
-        next.carry_uploads(current, workspace, inherited);
+        next.carry_uploads(current, workspace, inherited, retagged);
         let ((), published, _) = self.inner.device_context.mutate_strict(
             person,
             &self.device_context_meta_path(person),
@@ -2199,12 +2200,7 @@ impl PersonServices {
         // Both a delta and a scan unable to read an enabled source may omit
         // sections. Only an explicit empty value or a withdrawal clears one.
         let mut merged = self.committed_sections(person, &current, id)?;
-        merge_sections(
-            &mut merged,
-            &args.sections,
-            &args.enabled_sources,
-            args.clear_disabled,
-        );
+        let retagged = uploads::merge_scan(&mut merged, &args)?.then_some(id.as_str());
         if let Some(previous) = current.devices.get(id)
             && !withdrawn_sources(previous, &merged.present_sources(), &args.enabled_sources)
                 .is_empty()
@@ -2262,7 +2258,8 @@ impl PersonServices {
         }
         // A metadata-only replay of a held input must not seed knowledge or
         // preferences, even when no new analysis would have been queued.
-        let held = inherited.is_some()
+        let held = retagged.is_some()
+            || inherited.is_some()
             || current.devices.get(id).is_some_and(|d| {
                 current.isolated(d)
                     && next
@@ -2275,7 +2272,8 @@ impl PersonServices {
         if let Some(device) = next.devices.get_mut(id) {
             scope_summary(&mut merged, device);
         }
-        let changed = self.publish_context(person, &current, next, workspace, inherited)? && !held;
+        let changed =
+            self.publish_context(person, &current, next, workspace, inherited, retagged)? && !held;
         accounts::sealed_blob::remove(&self.uploads_dir(person), &blob_name(id))?;
         if changed
             && !merged.present_sources().is_empty()
@@ -2347,7 +2345,7 @@ impl PersonServices {
                 next.forget(id);
             }
         }
-        self.publish_context(person, &current, next, workspace, None)?;
+        self.publish_context(person, &current, next, workspace, None, None)?;
         if args.source.is_none() {
             for slot in [false, true] {
                 if let Some(id) = &args.device_id {
