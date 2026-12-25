@@ -98,8 +98,8 @@ pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Co
         "installer-storage-allocation",
         &[("total", sized_up(total, Units::Gibibytes).into())],
     );
-    let reclaim = t_args(
-        "installer-storage-reclaim",
+    let setup = t_args(
+        "installer-storage-setup-amount",
         &[("temporary", sized_up(temporary, Units::Gibibytes).into())],
     );
     let retained = retained_bytes(plan);
@@ -118,11 +118,27 @@ pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Co
     };
     // The explanation can gain lines as the size changes. Keep it below
     // the picker so the controls stay under the pointer.
-    layout::related()
+    let summary = layout::related()
+        .push(Box::new(disk_line(
+            &t("installer-storage-setup"),
+            Text::new(&setup).with_id("installer.storage.temporary"),
+        )))
+        .push(Box::new(
+            Text::new(&t("installer-storage-reclaim")).with_role(TextRole::Caption),
+        ));
+    let distribution = layout::related()
         .push(Box::new(
             Text::new(&partition_effect(plan)).with_id("installer.storage.effect"),
         ))
         .push(Box::new(SetupArt::drive(plan, true)))
+        .push(Box::new(entry(
+            DiskSpace::Tilo,
+            "installer-storage-after",
+            Text::new(&impact)
+                .with_role(TextRole::Subheading)
+                .tone(tilo_ui_base::widget::Tone::Info)
+                .with_id("installer.storage.impact"),
+        )))
         .push(Box::new(entry(
             DiskSpace::Existing,
             "installer-storage-retained",
@@ -133,19 +149,11 @@ pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Co
             "installer-storage-unallocated",
             Text::new(&Formats::current().sized_down(remaining, Units::Binary))
                 .with_id("installer.storage.unallocated"),
-        )))
-        .push(Box::new(entry(
-            DiskSpace::Tilo,
-            "installer-storage-after",
-            Text::new(&impact)
-                .tone(tilo_ui_base::widget::Tone::Info)
-                .with_id("installer.storage.impact"),
-        )))
-        .push(Box::new(
-            Text::new(&reclaim)
-                .with_role(TextRole::Caption)
-                .with_id("installer.storage.temporary"),
-        ))
+        )));
+    layout::stack()
+        .with_rhythm(super::Rhythm::Group)
+        .push(Box::new(summary))
+        .push(Box::new(distribution))
 }
 
 pub(super) fn disk_details(plan: &crate::backend::plan::Plan) -> ui::widget::Column {
