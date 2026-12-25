@@ -361,6 +361,28 @@ final class MacOnboardingTests: XCTestCase {
         }
     }
 
+    func testContinueRejectsChangedCountUntilTheOriginalBriefingIsVerified() async throws {
+        let visit = try open("{held:true,stopped:true,full:3}")
+        defer { visit.close() }
+        try await review(visit)
+        visit.drive.press(approve, role: "AXButton")
+        let next = AssistantWords.setupMacContinue.said
+        await visit.drive.until("published briefing") { visit.drive.has(next, role: "AXButton") }
+        try await visit.run("records.wrongCount = true")
+        visit.drive.press(next, role: "AXButton")
+        await visit.drive.until("changed count blocked") { visit.model.macContext.contextCheck == .unavailable }
+        await visit.source.macContextCoordinator?.refreshRemoteStatus()
+        await visit.drive.settle()
+        XCTAssertFalse(visit.drive.has(next, role: "AXButton"))
+        try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
+        try await visit.run("records.wrongCount = false")
+        visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+        await visit.drive.until("consistent briefing") { visit.drive.has(next, role: "AXButton") }
+        visit.drive.press(next, role: "AXButton")
+        try await visit.finish()
+        try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once", "distill", "finish-intro"])
+    }
+
     func testFinishObservesCorrectionDuringIntroductionAndNeverUsesTheCachedBriefing() async throws {
         for change in ["corrected", "wrongCount", "replaced", "correctDuringFinish"] {
             snapshot.forget()

@@ -260,6 +260,9 @@ public final class MacContextCoordinator {
     private var continuing = false
     private var introHeld = false
     private var briefingRevisions: [String: String]?
+    // A later poll for this upload cannot contradict the signed count we
+    // just displayed. Only the host can establish readiness on a new session.
+    private var learnedReceipt: (upload: [String: String], count: Int)?
     private var releaseUnconfirmed = false
     private var current: MacContextScope? {
         guard !Task.isCancelled, let session, session.matches(engine.state) else { return nil }
@@ -427,6 +430,7 @@ public final class MacContextCoordinator {
         discardLearning()
         session = nil; retryingReview = nil; readingStatus = false; continuing = false; introHeld = false
         briefingRevisions = nil
+        learnedReceipt = nil
         releaseUnconfirmed = false
         verifyPrimary = { false }
         statusRevision += 1
@@ -497,10 +501,8 @@ public final class MacContextCoordinator {
             if current == scope, statusRevision == revision { unavailable() }
             return
         }
-        if let displayed, MacContextScope.check(latest) == .unavailable || MacContextScope.briefing(latest) != displayed {
-            unavailable()
-            return
-        }
+        // A newly verified replacement may be shown for a new press. This
+        // press can only release the exact briefing that was on screen.
         applyRemoteStatus(latest)
         guard briefingRevisions == displayed, state.canReleaseIntroduction == wasHeld else { return }
         if state.allowsLocalContext {
@@ -1326,6 +1328,7 @@ public final class MacContextCoordinator {
            status.devices.count == 1, status.devices.first?.distilledFactsCount == count {
             if status.briefingReady, !status.distillationPending, check == nil || check == .held,
                status.distillationStage != "failed" {
+                learnedReceipt = (expected, count)
                 scope.confirmLearning(in: defaults)
                 applyRemoteStatus(status)
                 return
@@ -1441,6 +1444,11 @@ public final class MacContextCoordinator {
         }
         let check = MacContextScope.check(status)
         guard check != .unavailable else { unavailable(); return }
+        if let learnedReceipt, status.briefingReady, MacContextScope.revisions(status) == learnedReceipt.upload,
+           status.devices.first?.distilledFactsCount != learnedReceipt.count {
+            unavailable()
+            return
+        }
         let offer = check == nil ? current?.retryOffer(for: status).flatMap { submittedOffers.contains($0.id) ? nil : $0 } : nil
         briefingRevisions = status.briefingReady && !status.distillationPending ? MacContextScope.briefing(status) : nil
         introHeld = status.introHeld
