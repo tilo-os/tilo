@@ -16,6 +16,7 @@ development_boards = [
   { name = "nanopi-r6s", medium = "sd" },
   { name = "nanopc-t6", medium = "sd" },
   { name = "nanopc-t6-lts", medium = "sd" },
+  { name = "odroid-m1s", medium = "sd" },
   { name = "odroid-m2", medium = "sd" },
   { name = "armsom-sige7", medium = "sd" },
   { name = "quartz64-a", medium = "sd" },

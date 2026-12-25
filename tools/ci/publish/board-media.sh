@@ -40,8 +40,8 @@ if [[ -n $config ]]; then
     grep -Fxq "$pin $digest" "$loader/pins.sha256" || { echo "wrong source for $pin" >&2; exit 1; }
     sources+=("$2")
   }
-  if [[ $board == orangepi-5b ]]; then
-    source_archive overlay os/dev/orangepi-5b-uboot.sh
+  if [[ $board == orangepi-5b || $board == odroid-m1s ]]; then
+    source_archive overlay "os/dev/$board-uboot.sh"
   fi
   source_archive license "$loader/LICENSE.rkbin"
   source_archive u-boot "$loader"/u-boot-*.tar.gz

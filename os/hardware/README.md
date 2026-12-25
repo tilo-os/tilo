@@ -338,6 +338,7 @@ a 16 GiB disk. Set `board` to the profile in the matching table.
   with at least 4 GB of RAM. On Pi 5, confirm the processor revision first.
   On CM4, use the official IO Board and a Lite module without eMMC.
 - [Orange Pi 3B](#orange-pi-3b). Check the v1.1 or v2.1 marking on the board.
+- [Hardkernel ODROID-M1S](#hardkernel-odroid-m1s). Check for the S on the board.
 - [PINE64 Quartz64 Model A and Model B](#pine64-quartz64). Check the model letter before writing a card.
 - [Radxa ROCK 3C, ZERO 3E and ZERO 3W](#radxa-rock-3c-zero-3e-and-zero-3w). Check the letters printed on the board.
 - [Orange Pi 5, Radxa ROCK 5, NanoPi R6C and R6S, NanoPC-T6, ODROID-M2 and ArmSoM Sige7](#rockchip-rk3588-family).
@@ -1036,6 +1037,21 @@ during U-Boot is expected. Verify HDMI, keyboard input, Ethernet and
 recovery with the original card. On v2.1 also verify Wi-Fi. Before using this disk for ongoing
 work, qualify cold boot and an authenticated update and rollback on the
 board, checking that the hardware profile, identity and data survive.
+
+## Hardkernel ODROID-M1S
+
+Check the board marking before writing a card. ODROID-M1 and ODROID-M2
+need different boot files. For **ODROID-M1S**, use a spare microSD card
+of at least 32 GB. Power off, insert the card, connect HDMI and a USB
+keyboard, then power on. If your usual system starts, power off and
+check the card and boot source. Leave the built-in eMMC intact.
+
+The development profile `odroid-m1s` pairs the RK3566 kernel tree
+`rockchip/rk3566-odroid-m1s.dtb` with `odroid-m1s-rk3566_defconfig`.
+Once the card's SPL runs, it loads U-Boot from microSD. Tilo's U-Boot
+uses a temporary environment and scans only that card. These settings
+cannot control which loader the board starts first. Physical boot,
+display, networking and recovery still need testing.
 
 ## PINE64 Quartz64
 

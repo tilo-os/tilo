@@ -91,6 +91,9 @@ usr_bytes = 8_800_000_000
 [flavour.board-nanopc-t6-lts]
 usr_bytes = 8_800_000_000
 
+[flavour.board-odroid-m1s]
+usr_bytes = 8_800_000_000
+
 [flavour.board-odroid-m2]
 usr_bytes = 8_800_000_000
 
