@@ -488,13 +488,74 @@ impl crate::PersonServices {
             |resource| {
                 let mut kept = 0_u32;
                 for update in updates {
-                    if apply_observation(resource, &owner, agent, update)? {
+                    if apply_observation(
+                        resource,
+                        &owner,
+                        agent,
+                        update.text.as_deref(),
+                        &update.source,
+                        Some(&update.observation),
+                    )?
+                    .is_some()
+                    {
                         kept = kept.saturating_add(1);
                     }
                 }
                 Ok(kept)
             },
         )
+    }
+
+    pub(crate) fn learned_version(&self, workspace: &str) -> Result<Option<blake3::Hash>, String> {
+        Ok(read(&self.learned_at(workspace)?)?.map(|bytes| blake3::hash(&bytes)))
+    }
+
+    /// The whole profile is one change to Learned. Do not refresh duplicates,
+    /// prune unrelated facts, or cross a correction or removal made mid-review.
+    /// Prepublish the receipt while holding the writer. It cannot verify until
+    /// the atomic resource save below succeeds, even after a crash.
+    pub(crate) fn keep_reviewed_facts(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        agent: &str,
+        version: Option<blake3::Hash>,
+        facts: &[(String, String, Option<Observation>)],
+        publish: impl FnOnce(Vec<String>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let owner = hex::encode(person);
+        self.change_learned(person, workspace, Some(agent), |resource| {
+            if self.learned_version(workspace)? != version || facts.is_empty() {
+                return Err("The learned facts changed during review.".into());
+            }
+            let before = state(resource)?;
+            let mut ids = Vec::new();
+            for (text, source, observation) in facts {
+                let id = apply_observation(
+                    resource,
+                    &owner,
+                    agent,
+                    Some(text),
+                    source,
+                    observation.as_ref(),
+                )?
+                .ok_or("The reviewed fact already exists or was corrected.")?;
+                if ids.contains(&id) {
+                    return Err("Conflicting observations.".into());
+                }
+                ids.push(id);
+            }
+            Self::stamp_authority(resource, &before, Some(agent), FactAuthority::LargeModel)?;
+            let after = state(resource)?;
+            let fingerprints = ids
+                .iter()
+                .map(|id| {
+                    let fact = after.facts.get(id).ok_or("The reviewed fact is missing.")?;
+                    review_fingerprint(id, fact)
+                })
+                .collect::<Result<_, String>>()?;
+            publish(fingerprints)
+        })
     }
 
     /// Correct a learned fact while respecting provenance authority and date-window validity.
@@ -774,20 +835,25 @@ fn apply_observation(
     resource: &mut Replica<Learned, AppNamed>,
     owner: &str,
     agent: &str,
-    update: &ObservedFact,
-) -> Result<bool, String> {
+    text: Option<&str>,
+    source: &str,
+    observation: Option<&Observation>,
+) -> Result<Option<Id>, String> {
     let before = state(resource)?;
-    let observation = &update.observation;
-    if before.was_forgotten(owner, observation) {
-        return Ok(false);
+    if observation.is_some_and(|o| before.was_forgotten(owner, o)) {
+        return Ok(None);
     }
     let own = || before.facts.iter().filter(|(_, f)| f.is_about(owner));
-    let prior = own().find(|(_, f)| {
-        f.observation
-            .as_ref()
-            .is_some_and(|o| o.key == observation.key)
+    let prior = observation.and_then(|observation| {
+        own()
+            .find(|(_, f)| {
+                f.observation
+                    .as_ref()
+                    .is_some_and(|o| o.key == observation.key)
+            })
+            .map(|row| (row, observation))
     });
-    let id = if let Some((id, fact)) = prior {
+    let id = if let Some(((id, fact), observation)) = prior {
         if fact.by.as_deref() != Some(agent)
             || fact.is_confirmed()
             || fact.starts_on.is_some()
@@ -797,28 +863,28 @@ fn apply_observation(
                 .as_ref()
                 .is_none_or(|o| o.observed_ms >= observation.observed_ms)
         {
-            return Ok(false);
+            return Ok(None);
         }
-        if let Some(text) = &update.text {
+        if let Some(text) = text {
             applied(resource.apply(Learned::CORRECT.with(learned::Correct {
                 fact: id.clone(),
                 text: said(text)?,
-                source: Some(update.source.clone()),
+                source: Some(source.to_owned()),
             })))?;
         }
         id.clone()
     } else {
-        let Some(text) = &update.text else {
-            return Ok(false);
+        let Some(text) = text else {
+            return Ok(None);
         };
         // LEARN renews identical text. A review cannot take over a personal
         // correction, a dated fact or an observation from another source.
         if own().any(|(_, f)| f.text.eq_ignore_ascii_case(text)) {
-            return Ok(false);
+            return Ok(None);
         }
         applied(resource.apply(Learned::LEARN.with(learned::Learn {
             text: said(text)?,
-            source: said(&update.source)?,
+            source: said(source)?,
         })))?;
         state(resource)?
             .facts
@@ -827,15 +893,17 @@ fn apply_observation(
             .map(|(id, _)| id.clone())
             .ok_or_else(|| "the learned fact was not kept".to_owned())?
     };
-    let doc = resource.doc_mut();
-    let item = fact_item(doc, &id)?;
-    tilo_resource::write_key(doc, &item, "observation", &Some(observation.clone()))
-        .map_err(|error| error.to_string())?;
-    if update.text.is_none() {
-        applied(resource.apply(Learned::FORGET.with(learned::Forget { fact: id })))?;
-        return Ok(false);
+    if let Some(observation) = observation {
+        let doc = resource.doc_mut();
+        let item = fact_item(doc, &id)?;
+        tilo_resource::write_key(doc, &item, "observation", &Some(observation.clone()))
+            .map_err(|error| error.to_string())?;
     }
-    Ok(true)
+    if text.is_none() {
+        applied(resource.apply(Learned::FORGET.with(learned::Forget { fact: id })))?;
+        return Ok(None);
+    }
+    Ok(Some(id))
 }
 
 /// `words` as a verb takes them: something, on one line.
@@ -968,3 +1036,20 @@ fn enforce_authority(
 #[cfg(test)]
 #[path = "person_learned_tests.rs"]
 pub(crate) mod person_learned_tests;
+
+pub(crate) fn review_fingerprint(id: &Id, fact: &Fact) -> Result<String, String> {
+    let bytes = serde_json::to_vec(&(
+        id,
+        &fact.text,
+        &fact.source,
+        fact.at,
+        &fact.by,
+        &fact.about,
+        &fact.authority,
+        &fact.starts_on,
+        &fact.ends_on,
+        fact.observation.as_ref().map(|o| (&o.key, o.observed_ms)),
+    ))
+    .map_err(|e| e.to_string())?;
+    Ok(blake3::hash(&bytes).to_hex().to_string())
+}

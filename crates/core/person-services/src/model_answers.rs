@@ -42,7 +42,9 @@ use tilo_history::FluentArgs;
 use tilo_lock::RwLockRecover as _;
 use tilo_server_protocol::WorkspaceId;
 
+use crate::person_device_context::analysis::AnalysisInput;
 use crate::person_settings::{ProviderKeys, key_kept, provider_config};
+use tilo_actions::remote::person_device_context::AnalysisHold;
 
 pub mod destinations;
 pub use destinations::{AllowedDestination, DestinationPolicy};
@@ -702,6 +704,7 @@ impl crate::PersonServices {
             reserve_micros: None,
             json_object: false,
             scheduled: None,
+            analysis: None,
             quiet: None,
         }
     }
@@ -724,6 +727,7 @@ impl crate::PersonServices {
             reserve_micros: None,
             json_object: false,
             scheduled: None,
+            analysis: None,
             quiet: None,
         }
     }
@@ -927,6 +931,16 @@ pub struct ModelAnswerer {
     /// whether one of them timed out already ([`Self::letting_go`]).
     quiet: Option<(Quiet, Arc<AtomicBool>)>,
     scheduled: Option<crate::person_device_context::ReviewDispatch>,
+    analysis: Option<Arc<AnalysisDispatch>>,
+}
+
+// All copies share a single handoff. There is no retry path, even after
+// local cancellation during the durable transition.
+struct AnalysisDispatch {
+    input: AnalysisInput,
+    stage: u8,
+    taken: AtomicBool,
+    refused: std::sync::OnceLock<AnalysisHold>,
 }
 
 impl std::fmt::Debug for ModelAnswerer {
@@ -938,6 +952,65 @@ impl std::fmt::Debug for ModelAnswerer {
 }
 
 impl ModelAnswerer {
+    /// Bind this reviewed model to one already claimed private analysis.
+    #[must_use]
+    pub fn for_analysis_once(mut self, input: &AnalysisInput, stage: u8) -> Self {
+        self.analysis = Some(Arc::new(AnalysisDispatch {
+            input: input.clone(),
+            stage,
+            taken: AtomicBool::new(false),
+            refused: std::sync::OnceLock::new(),
+        }));
+        self
+    }
+
+    /// Only a local decision can supply a reason. Provider diagnostics
+    /// may echo input and are never used for this status.
+    #[must_use]
+    pub fn analysis_refusal(&self) -> Option<AnalysisHold> {
+        self.analysis.as_ref()?.refused.get().copied()
+    }
+
+    fn analysis_budget_refused(&self) {
+        if let Some(call) = &self.analysis {
+            call.refused.get_or_init(|| AnalysisHold::Budget);
+        }
+    }
+
+    async fn begin_analysis(
+        &self,
+        call: &AnalysisDispatch,
+        deadline: Instant,
+    ) -> Result<(), AnalysisHold> {
+        let input = &call.input;
+        if self.reviewed.is_none()
+            || self.scheduled.is_some()
+            || self.workspace.as_ref().map(ToString::to_string).as_deref()
+                != Some(input.workspace.as_str())
+            || !matches!(self.spenders.as_slice(), [(payer, _)] if payer.workspace == input.workspace && payer.agent == input.scope.assistant
+                && payer.limit_micros == Some(input.scope.day_limit_micros))
+        {
+            return Err(AnalysisHold::Changed);
+        }
+        if deadline <= tilo_clock::now() {
+            return Err(AnalysisHold::Expired);
+        }
+        if call.taken.swap(true, Ordering::AcqRel) {
+            return Err(AnalysisHold::AlreadyAttempted);
+        }
+        let services = self.workspaces.upgrade().ok_or(AnalysisHold::Unavailable)?;
+        services.begin_learning_stage(input, call.stage).await?;
+        if input.lease.as_ref().is_some_and(|lease| !lease.is_live()) {
+            return Err(AnalysisHold::Changed);
+        }
+        if deadline <= tilo_clock::now()
+            || i64::try_from(tilo_clock::unix_now_ms()).unwrap_or(i64::MAX) >= input.expires_at_ms
+        {
+            return Err(AnalysisHold::Expired);
+        }
+        Ok(())
+    }
+
     /// Share the first dispatch of one device context review across its
     /// model stages. A local refusal must leave that opportunity unused.
     #[must_use]
@@ -952,6 +1025,12 @@ impl ModelAnswerer {
     /// Call only after all local checks, immediately before handing work to
     /// a provider. A refusal returns through the existing reservation guard.
     async fn begin_scheduled_review(&self, deadline: Instant) -> Result<(), ModelRefusal> {
+        if let Some(call) = &self.analysis {
+            return self.begin_analysis(call, deadline).await.map_err(|reason| {
+                call.refused.get_or_init(|| reason);
+                ModelRefusal::Provider(ModelError::new(ErrorKind::Cancelled))
+            });
+        }
         let Some(review) = &self.scheduled else {
             return Ok(());
         };
@@ -1141,7 +1220,8 @@ impl ModelAnswerer {
         deadline: Instant,
         events: Events<'_>,
     ) -> Result<Answer, ModelRefusal> {
-        self.within_day()?;
+        self.within_day()
+            .inspect_err(|_| self.analysis_budget_refused())?;
         // The settings and the vault are files: read off the runtime's
         // workers, which serve every other member meanwhile.
         let reading = self.clone();
@@ -1161,11 +1241,16 @@ impl ModelAnswerer {
             request.max_output_tokens,
         )
         .map_err(ModelRefusal::Provider)?;
-        let reservation = self.reserve(estimate_call_cost_micros(
-            &resolved.model.id,
-            request,
-            output_cap,
-        ))?;
+        let estimate = estimate_call_cost_micros(&resolved.model.id, request, output_cap);
+        if let Some(call) = &self.analysis
+            && estimate.is_none()
+        {
+            call.refused.get_or_init(|| AnalysisHold::Budget);
+            return Err(ModelRefusal::SpendUnreadable);
+        }
+        let reservation = self
+            .reserve(estimate)
+            .inspect_err(|_| self.analysis_budget_refused())?;
         let workspaces = self
             .workspaces
             .upgrade()
@@ -1687,6 +1772,21 @@ impl ModelAnswerer {
             timed_out.store(true, Ordering::Release);
         }
         answer
+    }
+
+    /// Preview the charge for one reviewed, single-payer assessment. This
+    /// grants no reservation. The normal atomic reservation still gates dispatch.
+    pub fn check_analysis_reserve(&self, estimate: u64) -> Result<(), AnalysisHold> {
+        let [(payer, prior)] = self.spenders.as_slice() else {
+            return Err(AnalysisHold::Budget);
+        };
+        if self.reviewed.is_none() || self.turn_budget.is_some() {
+            return Err(AnalysisHold::Unavailable);
+        }
+        self.models
+            .spend
+            .check_analysis_reserve(&self.spending_root(), payer, *prior, estimate)
+            .map_err(|_| AnalysisHold::Budget)
     }
 
     /// Refuses a call for an agent, or a piece of its work, that has used

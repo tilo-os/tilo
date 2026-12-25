@@ -3,6 +3,7 @@
 //! full raw [`DeviceContextSections`] and [`OpenLoopsBook`] are sealed at rest via
 //! `accounts::sealed_blob` and never logged.
 
+pub mod analysis;
 mod initial;
 pub mod open_loops;
 mod scheduled;
@@ -53,8 +54,8 @@ const DEVICE_CONTEXT_KEY_CONTEXT: &str = "tilo device context store key v1";
 pub(crate) struct DeviceContextStore {
     devices: BTreeMap<String, DeviceSummary>,
     /// An analysis may combine several devices. Any committed change invalidates its inputs.
-    #[serde(default)]
-    generation: u64,
+    #[serde(flatten)]
+    publication: analysis::Publication,
     /// Per-source retirement watermarks commit with the device metadata, so an
     /// interrupted rewrite of the sealed ledger cannot revive withdrawn evidence.
     #[serde(default)]
@@ -74,6 +75,64 @@ pub(crate) struct DeviceContextStore {
     upload_attempts: BTreeMap<String, initial::Attempt>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum AnalysisRecord {
+    // Earlier one-request reviews share this slot. A claim or start can
+    // already have spent money. A ready summary proves no learned facts.
+    // Keep the original encoding on every metadata round trip.
+    Claimed(String),
+    Started(String),
+    Ready {
+        binding: String,
+        signer: String,
+        digest: String,
+    },
+    CurrentClaimed(String),
+    CurrentStarted(String),
+    CurrentReady {
+        binding: String,
+        signer: String,
+        digest: String,
+    },
+    FullReview {
+        offer: String,
+        handed_off: u8,
+    },
+    Learned {
+        workspace: String,
+        binding: String,
+        signer: [u8; 32],
+        facts: Vec<String>,
+    },
+    Published {
+        workspace: String,
+        binding: String,
+        signer: [u8; 32],
+        facts: Vec<String>,
+        summary: String,
+        assistant: String,
+        revision: String,
+    },
+    // The generation may advance independently of this device. Retiring
+    // the briefing does not grant access to the underlying version.
+    Isolated {
+        device: String,
+        hash: String,
+    },
+    Retired,
+}
+
+fn finish_review(dev: &mut DeviceSummary, life_summary: &str, facts_count: u32, now_ms: i64) {
+    dev.distilled_hash.clone_from(&dev.content_hash);
+    dev.distilled_at_ms = now_ms;
+    dev.distilled_facts_count = facts_count;
+    let trimmed = life_summary.trim();
+    if !trimmed.is_empty() {
+        dev.life_summary = truncate_utf8(trimmed, MAX_SUMMARY_BYTES);
+    }
+    dev.distillation_pending = false;
+}
+
 impl DeviceContextStore {
     fn validate(&mut self) -> Result<(), String> {
         if self.devices.len() > MAX_DEVICES
@@ -88,7 +147,10 @@ impl DeviceContextStore {
                 .keys()
                 .chain(self.receipts.keys())
                 .any(|id| !self.devices.contains_key(id))
-            || self.withdrawn_at.values().any(|&at| at > self.generation)
+            || self
+                .withdrawn_at
+                .values()
+                .any(|&at| at > self.publication.generation)
         {
             return Err(ERR_META_UNAVAILABLE.to_owned());
         }
@@ -104,7 +166,10 @@ impl DeviceContextStore {
     }
 
     fn input_version(&self, dev: &DeviceSummary) -> String {
-        let key = format!("{}:{}:{}", self.generation, dev.device_id, dev.content_hash);
+        let key = format!(
+            "{}:{}:{}",
+            self.publication.generation, dev.device_id, dev.content_hash
+        );
         blake3::hash(key.as_bytes()).to_hex().to_string()
     }
 
@@ -118,6 +183,44 @@ impl DeviceContextStore {
         self.devices.remove(device_id);
         self.slots.remove(device_id);
         self.receipts.remove(device_id);
+    }
+
+    fn retire_review(&self, next: &mut Self, changed: bool) {
+        // Replacing even an identical upload's receipt breaks the approved binding.
+        if !self.single_review()
+            || !(changed || self.receipts != next.receipts || self.slots != next.slots)
+        {
+            return;
+        }
+        // A one-use review requires exactly one device. Remember it even
+        // after completion, when there is no pending attempt to carry.
+        let mut retired = AnalysisRecord::Retired;
+        if let Some((id, prior)) = self.devices.first_key_value()
+            && let Some(device) = next.devices.get_mut(id)
+            && device.content_hash == prior.content_hash
+        {
+            device.life_summary.clear();
+            device.distilled_hash.clear();
+            device.distilled_at_ms = 0;
+            device.distilled_facts_count = 0;
+            retired = AnalysisRecord::Isolated {
+                device: id.clone(),
+                hash: prior.content_hash.clone(),
+            };
+        }
+        next.publication.analysis_once = Some(retired);
+    }
+
+    fn single_review(&self) -> bool {
+        !matches!(
+            self.publication.analysis_once,
+            None | Some(AnalysisRecord::Retired | AnalysisRecord::Isolated { .. })
+        )
+    }
+
+    fn reviewed_version(&self, d: &DeviceSummary) -> bool {
+        matches!(&self.publication.analysis_once,
+            Some(AnalysisRecord::Isolated {device, hash}) if device == &d.device_id && hash == &d.content_hash)
     }
 
     fn status(&self) -> DeviceContextStatus {
@@ -201,6 +304,23 @@ pub struct ReviewEligibility {
 /// The initiative service owns the signed grant and the current primary
 /// assistant policy. A host without it cannot authorize a migrated retry.
 pub trait ReviewConsent: Send + Sync {
+    /// A read-only selection, independent of any standing suggestions permission.
+    fn analysis_scope<'a>(
+        &'a self,
+        _workspace: &'a str,
+        _person: &'a [u8; 32],
+        _check: analysis::AnalysisCheck<'a>,
+    ) -> analysis::AnalysisFuture<'a, analysis::AnalysisScope> {
+        Box::pin(async { Err(person_device_context::AnalysisHold::Unavailable) })
+    }
+
+    fn execute_analysis<'a>(
+        &'a self,
+        _input: &'a analysis::AnalysisInput,
+    ) -> analysis::AnalysisFuture<'a, ()> {
+        Box::pin(async { Err(person_device_context::AnalysisHold::Unavailable) })
+    }
+
     fn current<'a>(
         &'a self,
         workspace: &'a str,
@@ -454,6 +574,8 @@ fn caller_may_device_context(who: &PersonCaller, action: &str) -> bool {
                     person_device_context::SYNC
                         | person_device_context::CLEAR
                         | person_device_context::DISTILL
+                        | person_device_context::ANALYSIS_OFFER
+                        | person_device_context::ANALYZE_ONCE
                 )
         }
         PersonCaller::Agent { own: true, .. } => agent_ok,
@@ -866,6 +988,11 @@ impl PersonServices {
                 tracing::warn!(%error, "device context unavailable for enrichment");
             })
             .ok()?;
+        // Approval to learn does not grant future reads of the raw upload.
+        // Chat gets the resulting facts through its usual private resource.
+        if state.single_review() {
+            return None;
+        }
         let status = state.turn_status();
         if !status.has_context {
             return None;
@@ -939,7 +1066,7 @@ impl PersonServices {
         // Also applied to an empty ledger, so the first post-withdrawal edit
         // is born at the correct watermark.
         let state = self.load_device_context_store(person)?;
-        if book.withdrawn_through > state.generation {
+        if book.withdrawn_through > state.publication.generation {
             return Err(ERR_META_UNAVAILABLE.to_owned());
         }
         book.retire_sources(&state.withdrawn_at);
@@ -1315,6 +1442,9 @@ impl PersonServices {
         {
             return None;
         }
+        if self.load_device_context_store(person).ok()?.single_review() {
+            return None;
+        }
         let live = self
             .person_live_connections_summary(person, workspace)
             .await;
@@ -1413,18 +1543,22 @@ impl PersonServices {
         state: &'a DeviceContextStore,
         workspace: Option<&str>,
     ) -> Option<&'a DeviceSummary> {
+        if state.single_review() {
+            return None;
+        }
         state
             .devices
             .values()
             .filter(|d| {
-                !d.distillation_pending
-                    || state.attempt(d).is_some_and(|a| {
-                        a.reviewed.is_some()
-                            && a.workspace.as_deref() == workspace
-                            && workspace.is_some()
-                            && !a.legacy
-                            && a.state != initial::State::Paused
-                    })
+                !state.isolated(d)
+                    && (!d.distillation_pending
+                        || state.attempt(d).is_some_and(|a| {
+                            a.reviewed.is_some()
+                                && a.workspace.as_deref() == workspace
+                                && workspace.is_some()
+                                && !a.legacy
+                                && a.state != initial::State::Paused
+                        }))
             })
             .max_by_key(|d| (!d.distillation_pending, d.updated_at_ms))
     }
@@ -1481,7 +1615,7 @@ impl PersonServices {
         let mut others: Vec<&DeviceSummary> = state
             .devices
             .values()
-            .filter(|d| d.device_id != primary_id && !d.distillation_pending)
+            .filter(|d| d.device_id != primary_id && !d.distillation_pending && !state.isolated(d))
             .collect();
         others.sort_by_key(|d| std::cmp::Reverse(d.updated_at_ms));
         for other_meta in others.into_iter().take(3) {
@@ -1677,14 +1811,7 @@ impl PersonServices {
                 {
                     return Err(ERR_STALE_ANALYSIS.to_owned());
                 }
-                dev.distilled_hash.clone_from(&dev.content_hash);
-                dev.distilled_at_ms = now_ms;
-                dev.distilled_facts_count = facts_count;
-                let trimmed = life_summary.trim();
-                if !trimmed.is_empty() {
-                    dev.life_summary = truncate_utf8(trimmed, MAX_SUMMARY_BYTES);
-                }
-                dev.distillation_pending = false;
+                finish_review(dev, life_summary, facts_count, now_ms);
                 Ok(((), true))
             },
         )?;
@@ -1891,7 +2018,7 @@ impl PersonServices {
         // outstanding work, even when the same bytes remain on disk.
         let changed = Self::review_input_changed(current, &next);
         if changed {
-            next.generation = current.generation.saturating_add(1);
+            next.publication.generation = current.publication.generation.saturating_add(1);
             next.review_attempts.clear();
             for (id, old) in &current.devices {
                 let (present, enabled) = next
@@ -1905,7 +2032,8 @@ impl PersonServices {
                     })
                     .unwrap_or_default();
                 for source in withdrawn_sources(old, present, enabled) {
-                    next.withdrawn_at.insert(source, next.generation);
+                    next.withdrawn_at
+                        .insert(source, next.publication.generation);
                 }
             }
             if current.withdrawn_at != next.withdrawn_at {
@@ -1919,6 +2047,7 @@ impl PersonServices {
                 }
             }
         }
+        current.retire_review(&mut next, changed);
         next.carry_uploads(current, workspace, inherited);
         let ((), published, _) = self.inner.device_context.mutate_strict(
             person,
@@ -2191,14 +2320,59 @@ impl PersonServices {
             }
             return answer(&self.retry_upload(person, scope, &id).await);
         }
-        answer(&self.load_device_context_store(person).map(|state| {
+        let guard = DeviceContextWrite::acquire(person).await;
+        let state = self
+            .load_device_context_store(person)
+            .map_err(|reason| ActionCallError::Refused { reason })?;
+        if state.single_review() {
+            let mut status = self.verified_briefing(&guard, &state, retry_owner).await?;
             if let Some(held) = args.hold_intro {
                 self.set_device_onboarding_hold(person, held);
-            } else {
-                self.inner.device_context.notify();
+                status.intro_held = held;
             }
-            self.context_status(person, &state, None)
-        }))
+            drop(guard);
+            return answer(&Ok::<_, String>(status));
+        }
+        if let Some(held) = args.hold_intro {
+            self.set_device_onboarding_hold(person, held);
+        } else {
+            self.inner.device_context.notify();
+        }
+        let status = self.context_status(person, &state, None);
+        drop(guard);
+        answer(&Ok::<_, String>(status))
+    }
+
+    async fn review_status(
+        &self,
+        asking: &PersonCaller,
+        retry_owner: Option<&str>,
+    ) -> Result<Value, ActionCallError> {
+        let person = asking.person();
+        let revision = self.recovered_revision(person, retry_owner).await;
+        let guard = DeviceContextWrite::acquire(person).await;
+        let state = self
+            .load_device_context_store(person)
+            .map_err(|reason| ActionCallError::Refused { reason })?;
+        if matches!(
+            state.publication.analysis_once,
+            Some(AnalysisRecord::Published { .. })
+        ) {
+            return answer(&Ok::<_, String>(
+                self.verified_briefing(&guard, &state, retry_owner).await?,
+            ));
+        }
+        // A mixed store cannot attribute person-wide progress to a visible device.
+        if !asking.is_person() && state.devices.values().any(|d| state.isolated(d)) {
+            let mut status = state.turn_status();
+            DeviceContextRuntime::finish_status(&mut status);
+            return answer(&Ok::<_, String>(status));
+        }
+        answer(&Ok::<_, String>(self.context_status(
+            person,
+            &state,
+            retry_owner.map(|w| (w, revision.as_ref())),
+        )))
     }
 
     async fn invoke_device_context_action(
@@ -2214,20 +2388,7 @@ impl PersonServices {
             request.target.address.action.as_str(),
         );
         match act {
-            person_device_context::STATUS => {
-                let revision = self.recovered_revision(person, retry_owner).await;
-                let _read = DeviceContextWrite::acquire(person).await;
-                answer(&self.load_device_context_store(person).map(|state| {
-                    // The pending attempt and runtime progress are person-wide. Neither
-                    // can be attributed to a visible device in a mixed store.
-                    if !asking.is_person() && state.devices.values().any(|d| state.isolated(d)) {
-                        let mut status = state.turn_status();
-                        DeviceContextRuntime::finish_status(&mut status);
-                        return status;
-                    }
-                    self.context_status(person, &state, retry_owner.map(|w| (w, revision.as_ref())))
-                }))
-            }
+            person_device_context::STATUS => self.review_status(asking, retry_owner).await,
             person_device_context::READ => {
                 let args: ReadDeviceContext =
                     argument_or_default(request, "optional device id and section")?;
@@ -2324,6 +2485,20 @@ impl PersonServices {
             )
             .await?;
         let workspace = resolved.caller.workspace();
+        if matches!(
+            request.target.address.action.as_str(),
+            person_device_context::ANALYSIS_OFFER | person_device_context::ANALYZE_ONCE
+        ) {
+            let CallerAuth::Device(certificate) = auth else {
+                return Err(ActionCallError::UnknownAction);
+            };
+            let call = tilo_workspace_service::workspaces::providers::WorkspaceCall {
+                workspace: workspace_id,
+                caller,
+                certificate,
+            };
+            return self.signed_analysis_once(call, request).await;
+        }
         let retry_owner = if matches!(
             request.target.address.action.as_str(),
             person_device_context::STATUS | person_device_context::DISTILL
@@ -2464,7 +2639,7 @@ mod tests {
         assert!(check().await.is_none());
         let saved = services.load_device_context_store(person).unwrap();
         assert_eq!(saved.review_attempts, before.review_attempts);
-        assert_eq!(saved.generation, before.generation);
+        assert_eq!(saved.publication.generation, before.publication.generation);
         assert!(review.start(&services, None, deadline).await.unwrap());
 
         upload.enabled_sources.push(ContextSource::Calendar);

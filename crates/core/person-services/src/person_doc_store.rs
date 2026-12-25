@@ -181,11 +181,32 @@ impl<S: Clone + Default + Serialize + DeserializeOwned> PersonJsonCache<S> {
                 }
             }
         };
-        self.mutate_from(person, path, max_bytes, err_too_large, load, change)
+        let result = self.mutate_from(person, path, max_bytes, err_too_large, load, change)?;
+        if result.2 {
+            self.notify();
+        }
+        Ok(result)
     }
 
     /// Recheck the persisted revision under the writer lock even on a cache hit.
     pub(crate) fn mutate_strict<R>(
+        &self,
+        person: &[u8; 32],
+        path: &Path,
+        max_bytes: u64,
+        err_too_large: &str,
+        change: impl FnOnce(&mut S) -> Result<(R, bool), String>,
+    ) -> Result<(R, S, bool), String> {
+        let result = self.mutate_strict_quiet(person, path, max_bytes, err_too_large, change)?;
+        if result.2 {
+            self.notify();
+        }
+        Ok(result)
+    }
+
+    /// A private decision that must never trigger a background pass.
+    /// Uses the same strict reload, writer and cache publication.
+    pub(crate) fn mutate_strict_quiet<R>(
         &self,
         person: &[u8; 32],
         path: &Path,
@@ -217,9 +238,6 @@ impl<S: Clone + Default + Serialize + DeserializeOwned> PersonJsonCache<S> {
             .write_recover()
             .insert(*person, current.clone());
         drop(write_guard);
-        if changed {
-            self.notify();
-        }
         Ok((result, current, changed))
     }
 }

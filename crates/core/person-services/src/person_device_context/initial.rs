@@ -67,11 +67,14 @@ impl DeviceContextStore {
     }
 
     pub(super) fn isolated(&self, device: &DeviceSummary) -> bool {
-        device.distillation_pending && self.attempt(device).is_none_or(|a| a.legacy)
+        self.single_review()
+            || self.reviewed_version(device)
+            || (device.distillation_pending && self.attempt(device).is_none_or(|a| a.legacy))
     }
 
     pub(super) fn dispatchable(&self, device: &DeviceSummary, workspace: Option<&str>) -> bool {
         device.distillation_pending
+            && !self.reviewed_version(device)
             && self.attempt(device).is_some_and(|a| {
                 (a.state == State::Fresh
                     && (workspace.is_none()
@@ -147,11 +150,14 @@ impl DeviceContextStore {
         workspace: Option<&str>,
         inherited: Option<&str>,
     ) {
-        let changed = self.generation != old.generation;
+        let changed = self.publication.generation != old.publication.generation;
         if changed {
             self.upload_attempts.clear();
         }
         for device in self.devices.values().filter(|d| d.distillation_pending) {
+            if self.reviewed_version(device) {
+                continue;
+            }
             let id = &device.device_id;
             let prior = old.devices.get(id);
             let same = prior.is_some_and(|d| d.content_hash == device.content_hash);
@@ -265,7 +271,24 @@ impl PersonServices {
             .values()
             .filter(|d| state.isolated(d))
             .peekable();
-        held.peek()?;
+        if held.peek().is_none() {
+            if matches!(
+                state.publication.analysis_once,
+                Some(super::AnalysisRecord::Retired | super::AnalysisRecord::Isolated { .. })
+            ) && !state.withdrawn_at.is_empty()
+            {
+                // Older seeds and aliases have no version. No source affected
+                // by withdrawal can become visible merely by clearing a hold.
+                return Some(
+                    super::ContextSource::ALL
+                        .iter()
+                        .copied()
+                        .filter(|s| !state.withdrawn_at.contains_key(s))
+                        .collect(),
+                );
+            }
+            return None;
+        }
         let mut independent = super::ContextSource::ALL.to_vec();
         independent.retain(|source| {
             state
@@ -310,6 +333,14 @@ impl PersonServices {
         self.inner
             .device_context_runtime
             .overlay(person, &mut status);
+        // Only a signed owner status read under the source lock can confirm
+        // the briefing. Neither an upload acknowledgement nor a cached stage can.
+        if state.single_review() {
+            status.briefing_ready = false;
+            status.distillation_stage = Some("failed".into());
+            status.distillation_detail = Some("The saved review has not been verified.".into());
+            return status;
+        }
         // A sent, unfinished attempt with no live worker is an unknown
         // outcome. Only signed status can disclose the current retry ID.
         if let Some(device) = state.pending_upload(owner)
@@ -482,8 +513,14 @@ impl PersonServices {
             ERR_META_TOO_LARGE,
             |state| {
                 state.validate()?;
+                if state.single_review() {
+                    return Ok((false, false));
+                }
                 let mut changed = false;
                 for device in state.devices.values().filter(|d| d.distillation_pending) {
+                    if state.reviewed_version(device) {
+                        continue;
+                    }
                     let revision = state.input_version(device);
                     let previous = state.upload_attempts.get(&revision);
                     let legacy = if let Some(a) = previous {

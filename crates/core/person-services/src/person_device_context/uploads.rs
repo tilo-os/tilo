@@ -83,6 +83,17 @@ fn mac_scan_defaults(fields: &mut serde_json::Map<String, serde_json::Value>) {
 }
 
 impl Receipt {
+    // receive_context writes an untagged receipt only for a conditional
+    // update. A failed multipart proof alone says nothing about its cause.
+    pub(super) fn is_conditional_update(&self) -> bool {
+        self.id.is_empty()
+            && matches!(self.batches.as_slice(), [digest] if blake3::Hash::from_hex(digest).is_ok())
+    }
+
+    pub(super) fn part_count(&self) -> usize {
+        self.batches.len()
+    }
+
     /// For a full multi-part Mac scan, match the *entire*
     /// original receipt. An enabled section omitted on sync can still be in
     /// the merged store, so a matching first batch alone proves too little.

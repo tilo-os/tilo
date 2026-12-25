@@ -221,6 +221,37 @@ impl Log {
             .unwrap_or_default()
     }
 
+    /// Inspect one payer under the same mutex as reserve. Even a day rollover
+    /// or a higher workspace counter affects only this temporary view.
+    pub(super) fn check_analysis_reserve(
+        &self,
+        root: &Path,
+        spender: &Spender,
+        prior: u64,
+        estimate: u64,
+    ) -> Result<(), ReserveRefusal> {
+        let limit = spender.limit_micros.ok_or(ReserveRefusal::Unreadable)?;
+        let state = self.state.lock_recover();
+        let mut cold = BTreeMap::new();
+        let days = match state.people.get(root) {
+            Some(days) => days,
+            None => load_days(&mut cold, root).map_err(|_| ReserveRefusal::Unreadable)?,
+        };
+        let key = spender.key();
+        let mut preview = Days::new();
+        if let Some(counted) = days.get(&key) {
+            preview.insert(key.clone(), counted.clone());
+        }
+        let spent = observe_day(&mut preview, spender, prior)?;
+        let held = state
+            .in_flight
+            .get(&(root.to_path_buf(), key, spender.day.clone()))
+            .copied()
+            .unwrap_or_default();
+        drop(state);
+        checked_hold(estimate, limit.saturating_sub(spent.saturating_add(held))).map(|_| ())
+    }
+
     pub(super) fn check_available(
         &self,
         root: &Path,

@@ -187,8 +187,30 @@ impl PersonServices {
         if let Some(sources) = self.independent_graph_sources(person) {
             // Filter before scoring, alias lookup, traversal and automatic fallback.
             // Never replace the cached book or save a projected view.
-            let visible = isolation::project(&guard.book, &sources);
-            let index = KnowledgeIndex::build(&visible);
+            let mut visible = isolation::project(&guard.book, &sources);
+            let mut index = KnowledgeIndex::build(&visible);
+            if let Some(dossier) = workspace.and_then(|ws| self.learned_dossier(person, ws)) {
+                let projection = DistillationProjection {
+                    executive_dossier: Some(&dossier),
+                    ..Default::default()
+                };
+                if Self::project_profile(&projection, dossier.updated_at_ms, |req, ts| {
+                    visible.ingest_update(
+                        req,
+                        KnowledgeAuthority::LargeModel,
+                        "distillation",
+                        ts,
+                        &mut index,
+                        &mut DirtySet::default(),
+                    )?;
+                    Ok(())
+                })
+                .is_err()
+                {
+                    visible = isolation::project(&guard.book, &sources);
+                    index = KnowledgeIndex::build(&visible);
+                }
+            }
             return f(&visible, &index, &root);
         }
         f(&guard.book, &guard.index, &root)
