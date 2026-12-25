@@ -266,6 +266,7 @@ pub(crate) struct VirtualRows {
 
 /// How a boundary is rendered: under which key, and who renders its view calls.
 pub(crate) struct Scoped<'p, 'b> {
+    pub walked: Vec<crate::colls::Walked>,
     pub prefix: Option<&'p str>,
     /// Whether the tree rendered is a row of a `list` that stands a divider where its unseen
     /// part starts (`unseen_from:`) (see [`Walk::says_new`]).
@@ -454,11 +455,14 @@ impl Core {
             }
             _ => None,
         };
-        let open = scoped.as_ref().is_some_and(|scoped| scoped.open);
-        let menu = scoped.as_ref().is_none_or(|scoped| scoped.menu);
+        let (prefix, says_new, open, menu, hook, walked) = match scoped {
+            Some(s) => (s.prefix, s.says_new, s.open, s.menu, s.boundaries, s.walked),
+            None => (None, false, false, true, None, Vec::new()),
+        };
         self.frames.borrow_mut().push(
             author,
             FrameKind::View(ViewState {
+                walked,
                 space,
                 open,
                 menu,
@@ -490,15 +494,6 @@ impl Core {
         let cx = Build {
             nodes: &state.nodes,
             offer,
-        };
-        let (prefix, says_new, hook) = match scoped {
-            Some(Scoped {
-                prefix,
-                says_new,
-                boundaries,
-                ..
-            }) => (prefix, says_new, boundaries),
-            None => (None, false, None),
         };
         let scoped_prefix = prefix.zip(subject).map(|(key, id)| format!("{key}~{id}"));
         let walk = Walk {

@@ -170,11 +170,10 @@ pub struct ViewState {
     pub changes_at: Option<i64>,
     /// What the view saw of the collections it read item by item.
     pub(crate) colls: Vec<crate::colls::CollSeen>,
+    /// Fully walked collections from this boundary's preceding render.
+    pub(crate) walked: Vec<crate::colls::Walked>,
     /// The listings of those collections, read once per run.
-    pub(crate) listings: Vec<(
-        std::rc::Rc<crate::value::CollRef>,
-        std::rc::Rc<crate::store::Listing>,
-    )>,
+    pub(crate) listings: Vec<crate::colls::ViewListing>,
     /// Where the person looking is in a document this run draws, as the view declared it with
     /// `presence`: the resource, and the point and what they selected, in the document's own
     /// units. The host says it of the person after the view is drawn.
@@ -202,6 +201,7 @@ impl ViewState {
             holds_connection: false,
             changes_at: None,
             colls: Vec::new(),
+            walked: Vec::new(),
             listings: Vec::new(),
             declared_spot: None,
             nodes: Vec::new(),

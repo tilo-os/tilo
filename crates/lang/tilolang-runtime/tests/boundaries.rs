@@ -499,6 +499,39 @@ view deck(d: Deck) {
             assert_eq!(texts(view.tree()), ["A", "b", "Z", "åSA"]);
         }
 
+        phase a_growing_list_follows_the_current_reader_and_the_current_order;
+        {
+            let rows = Rows::new(3);
+            let mut view = rows.view("by_title");
+            let add = |title: &str| returned_ref(rows.call("add", vec![
+                Value::resource(&rows.bag), Value::text(title),
+            ]));
+            let first = add("A");
+            add("B");
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["A", "B", "item 0", "item 1", "item 2"]);
+
+            // A previously visible row and an arriving one are now private.
+            let arriving = add("C");
+            rows.rt.set_member_policy(
+                Vec::new(),
+                Some(std::rc::Rc::new(move |_, at| *at != first && *at != arriving)),
+            );
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["B", "item 0", "item 1", "item 2"]);
+
+            rows.call("remove", vec![
+                Value::resource(&rows.bag), Value::resource(&rows.items[1]),
+            ]);
+            add("D");
+            rows.retitle(2, "b");
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["b", "B", "D", "item 0"]);
+            rows.rt.set_member_policy(Vec::new(), None);
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["A", "b", "B", "C", "D", "item 0"]);
+        }
+
         phase a_draft_stays_with_the_resource_its_editor_was_drawn_for;
         {
             let rows = Rows::new(2);

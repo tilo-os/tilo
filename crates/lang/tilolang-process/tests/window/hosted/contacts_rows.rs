@@ -190,8 +190,12 @@ fn the_window_follows_a_growing_book() {
     let mut session = Session::in_window(app, "ada", (1080, 740));
     let address = format!("tl:{app}:{}", root_id(&session, app));
     let mut cards = String::new();
-    for n in 0..320 {
-        let name = if n % 2 == 0 { "Åsa" } else { "bernard" };
+    for n in 0..768 {
+        let name = match n {
+            500 => "Ada",
+            _ if n % 2 == 0 => "Åsa",
+            _ => "bernard",
+        };
         write!(
             cards,
             "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:{name} {n:04}\r\nEMAIL;TYPE=work:person{n}@example.org\r\nEND:VCARD\r\n"
@@ -217,10 +221,13 @@ fn the_window_follows_a_growing_book() {
         .view(tilo_render_protocol::patch::Level::Root)
         .unwrap();
     let mut previous = 0;
-    for _ in 0..4 {
+    let mut measured = false;
+    while previous < 600 {
         let before = root.borrow().stats().root_runs;
-        session.host.turn();
-        session.window.frame();
+        let (_, costs) = ui::tilo_actions::profiling::observe(|| {
+            session.host.turn();
+            session.window.frame();
+        });
         let view = root.borrow();
         let tree = view.tree();
         let Some(Value::Int(count)) = tree
@@ -230,6 +237,20 @@ fn the_window_follows_a_growing_book() {
             panic!("the book shows its count")
         };
         assert!(*count > previous);
+        // The visible rows stay put until Ada arrives. Once the book spans
+        // several pages an append should only query the tail and the counts.
+        if previous >= 400 && *count <= 500 {
+            let queries: usize = costs
+                .iter()
+                .filter(|s| s.phase == "store.ask.query")
+                .map(|s| s.calls)
+                .sum();
+            assert!(
+                queries <= 3,
+                "{queries} queries growing from {previous} to {count}"
+            );
+            measured = true;
+        }
         previous = *count;
         let progress = tree
             .first_of_kind("ui.ProgressBar")
@@ -241,6 +262,12 @@ fn the_window_follows_a_growing_book() {
             "each batch reaches the window once"
         );
     }
+    assert!(measured);
+    // The window asks for a newly visible row when it gets its place.
+    // Subsequent batches must show the answer even while the job runs.
+    let listed = rows(&mut session);
+    assert_eq!(listed.first().map(String::as_str), Some("Ada 0500"));
+    assert_eq!(listed.get(1).map(String::as_str), Some("bernard 0001"));
 
     // The queued stop follows the batch already running. No later batch starts.
     assert!(host.runtime().step_jobs_waiting());
@@ -256,5 +283,5 @@ fn the_window_follows_a_growing_book() {
         .unwrap()
         .props
         .get("overview_count");
-    assert!(matches!(count, Some(Value::Int(n)) if *n >= previous && *n < 320));
+    assert!(matches!(count, Some(Value::Int(n)) if *n >= previous && *n < 768));
 }

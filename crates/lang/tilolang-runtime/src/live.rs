@@ -1106,6 +1106,15 @@ impl Live {
         for change in changes {
             let reach = self.reached(core, change, &mut checked);
             self.dirty.extend(reach.hit);
+            // Walking a collection in full registers its field. Its readers
+            // are already dirty when the membership or order changes.
+            for id in self.dirty.depths.keys() {
+                if let Some(Some(bound)) = self.bounds.get_mut(*id) {
+                    for seen in &mut bound.colls {
+                        seen.follow(change);
+                    }
+                }
+            }
             self.pending.extend(reach.steps);
             self.mine_items.extend(reach.mine);
         }
@@ -1375,6 +1384,12 @@ impl Live {
             depth,
         };
         let held = self.lists_of(id);
+        let walked = self
+            .bound_mut(id)
+            .into_iter()
+            .flat_map(|b| &mut b.colls)
+            .filter_map(CollSeen::take_walk)
+            .collect();
         let mut builder = Builder {
             live: self,
             core,
@@ -1393,6 +1408,7 @@ impl Live {
             &args,
             offer,
             Some(Scoped {
+                walked,
                 prefix,
                 says_new,
                 open,

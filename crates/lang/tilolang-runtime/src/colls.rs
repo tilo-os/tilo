@@ -21,7 +21,7 @@ use std::rc::Rc;
 use crate::core::{Args, Core, HResult, trap};
 use crate::meta::FieldKind;
 use crate::run::{JournalEntry, ListingRead};
-use crate::store::{FieldRead, FieldSpec, Listing, Store, StoreError};
+use crate::store::{ChangeSummary, FieldRead, FieldSpec, Listing, Splice, Store, StoreError};
 use crate::value::{CollRef, RefValue, Value};
 
 /// What a view saw of one collection: its length, its first and last item, the item at each
@@ -56,6 +56,56 @@ pub(crate) struct CollSeen {
     /// its field) and what it reads of it item by item is no longer kept.
     sweep: usize,
     whole: bool,
+    walked: Option<Box<Walked>>,
+}
+
+/// The listing a frame read. Only an unabridged answer can stand for the
+/// store's positions when a later change appends items to the end.
+#[derive(Clone, Debug)]
+pub(crate) struct ViewListing {
+    coll: Rc<CollRef>,
+    items: Rc<Listing>,
+    source: Option<std::rc::Weak<Listing>>,
+}
+
+/// The identities a view walked to the end, in collection order. A later
+/// render still reads fields and decides visibility for the current viewer.
+#[derive(Clone, Debug)]
+pub(crate) struct Walked {
+    seen: ViewListing,
+    added: Vec<String>,
+}
+
+impl Walked {
+    fn continued(&self, now: &Rc<Listing>) -> Option<Rc<Listing>> {
+        let before = &self.seen.items;
+        if self.added.is_empty() {
+            let source = self.seen.source.as_ref()?.upgrade()?;
+            return Rc::ptr_eq(&source, now).then(|| Rc::clone(before));
+        }
+        let start = before.len();
+        if !now.len_is_exact() || now.len() != start.checked_add(self.added.len())? {
+            return None;
+        }
+        let mut items = before.items();
+        if items.len() != start {
+            return None;
+        }
+        // Check the tail against the store's current listing. A step that
+        // does not fit, or an identity seen twice, requires the full listing.
+        let mut added = std::collections::HashSet::with_capacity(self.added.len());
+        for id in &self.added {
+            let item = now.get(items.len())?;
+            if &*item != id || !added.insert(id.as_str()) {
+                return None;
+            }
+            items.push(item);
+        }
+        if items.get(..start)?.iter().any(|id| added.contains(&**id)) {
+            return None;
+        }
+        Some(Rc::new(Listing::from_items(items)))
+    }
 }
 
 impl CollSeen {
@@ -73,7 +123,44 @@ impl CollSeen {
             values: Vec::new(),
             sweep: 0,
             whole: false,
+            walked: None,
         }
+    }
+
+    /// Only explicit, contiguous appends preserve the part already read.
+    /// A move, a removal or an unknown change makes the next read start afresh.
+    pub(crate) fn follow(&mut self, change: &ChangeSummary) {
+        if self.coll.target.doc != change.doc {
+            return;
+        }
+        let Some(mut walked) = self.walked.take() else {
+            return;
+        };
+        let key = crate::store::FieldKey::new(&self.coll.target, self.coll.field.clone());
+        if let Some(steps) = change.listing(&key) {
+            for step in steps {
+                let Splice::Insert { at, item } = step else {
+                    return;
+                };
+                if *at != walked.seen.items.len().saturating_add(walked.added.len()) {
+                    return;
+                }
+                walked.added.push(item.clone());
+            }
+        } else if change.fields.is_empty()
+            || change.unsaid(&key)
+            || change.fields.iter().any(|f| {
+                f.resource == self.resource
+                    && (f.field == crate::store::ANY_FIELD || f.field == self.coll.field)
+            })
+        {
+            return;
+        }
+        self.walked = Some(walked);
+    }
+
+    pub(crate) fn take_walk(&mut self) -> Option<Walked> {
+        self.walked.take().map(|walk| *walk)
     }
 
     /// Whether the texts the items hold in each field a view read them of are still those it
@@ -349,14 +436,24 @@ impl Core {
             return Ok(listing);
         }
         if let Some(vs) = self.frames.borrow().view()
-            && let Some((_, listing)) = vs
+            && let Some(held) = vs
                 .listings
                 .iter()
-                .find(|(held, _)| Rc::ptr_eq(held, coll) || **held == **coll)
+                .find(|held| Rc::ptr_eq(&held.coll, coll) || held.coll == *coll)
         {
-            return Ok(Rc::clone(listing));
+            return Ok(Rc::clone(&held.items));
         }
-        let listing = self.listing_as_read(coll).map_err(|e| e.to_string())?;
+        let current = listing_of(&**self.store.borrow(), coll).map_err(|e| e.to_string())?;
+        let items = if let Some(view) = self.frames.borrow().view()
+            && let Some(walk) = view.walked.iter().find(|walk| walk.seen.coll == *coll)
+        {
+            current.answered()?;
+            walk.continued(&current)
+                .unwrap_or_else(|| Rc::clone(&current))
+        } else {
+            Rc::clone(&current)
+        };
+        let listing = self.as_read(coll, Rc::clone(&items));
         // A view reads what the store has answered so far: a listing it has not answered yet is
         // waiting, never one that holds nothing. A view's first tree draws its waiting state for
         // it until the answer comes; a tree drawn after it keeps what it drew until then.
@@ -364,7 +461,11 @@ impl Core {
             listing.answered()?;
         }
         if let Some(vs) = self.frames.borrow_mut().view_mut() {
-            vs.listings.push((Rc::clone(coll), Rc::clone(&listing)));
+            vs.listings.push(ViewListing {
+                coll: Rc::clone(coll),
+                items: Rc::clone(&listing),
+                source: Rc::ptr_eq(&items, &listing).then(|| Rc::downgrade(&current)),
+            });
         }
         Ok(listing)
     }
@@ -514,6 +615,17 @@ impl Core {
         // change that moves what it answered (a seat taken at an empty table opens leaving it).
         if seen.sweep == len && !coll.derived() {
             seen.whole = true;
+            if !deciding
+                && len > 0
+                && let Some(held) = vs.listings.iter().find(|held| held.coll == *coll)
+                && held.source.is_some()
+                && held.items.len_is_exact()
+            {
+                seen.walked = Some(Box::new(Walked {
+                    seen: held.clone(),
+                    added: Vec::new(),
+                }));
+            }
             seen.at = Vec::new();
             vs.reads.push((seen.resource.clone(), coll.field.clone()));
         } else if deciding && coll.derived() {
