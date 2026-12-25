@@ -528,13 +528,13 @@
 "learn-parts" = "Parts";
 "learn-sources" = "Enabled sources";
 "learn-calendar" = "Calendar";
-"learn-notes" = "Notes (selected saved excerpts may be sent to the model)";
+"learn-notes" = "Apple Notes (selected excerpts, author unknown)";
 "learn-limit-title" = "Set a daily limit before analysis";
 "learn-limit" = "In Tilo Settings, open People and access → Agents. Set a positive daily limit in USD for your assistant, then check status here. You’ll still need to approve this analysis separately.";
 "learn-destination" = "Destination";
 "learn-cap" = "Daily cap";
 "learn-expiry" = "Offer expires";
-"learn-scope" = "Your assistant will learn and save facts for future answers in this workspace. No new scan, upload, ongoing access, suggestions, drafts or automatic retries.";
+"learn-scope" = "The model may see excerpts. Facts are saved for future answers in this workspace. No new scan, upload, ongoing access, suggestions, drafts or automatic retries.";
 "learn-cost" = "Up to six model calls may cost money. Your assistant’s daily cap applies.";
 "learn-approve" = "Analyze version {version} once";
 "learn-submitting" = "Requesting analysis…";
