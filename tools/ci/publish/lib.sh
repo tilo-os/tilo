@@ -374,12 +374,13 @@ save_archive() {
   [[ $(cat "$out/generation") =~ ^[1-9][0-9]*$ ]] || die "$name carries no generation"
 }
 
-# jsign (the pinned jar, os/external-assets) on PATH, for tools/signing/boot-signer.sh, with the
-# AWS CLI it signs the PCR digest with.
+# Put the pinned jsign on PATH. Install the caller's additional packages
+# in the same transaction. Only signing the PCR digest needs the AWS CLI.
 use_signing_tools() {
   local jar
-  rpm -q java-25-openjdk-headless awscli2 openssl >/dev/null 2>&1 \
-    || dnf install -y --setopt=install_weak_deps=False java-25-openjdk-headless awscli2 openssl >/dev/null
+  local -a packages=(java-25-openjdk-headless openssl "$@")
+  rpm -q "${packages[@]}" >/dev/null 2>&1 \
+    || dnf install -y --setopt=install_weak_deps=False "${packages[@]}" >/dev/null
   jar=$(pinned_assets jsign-7.6.jar)/jsign-7.6.jar
   mkdir -p "$scratch/bin"
   printf '#!/bin/sh\nexec java -jar %s "$@"\n' "$jar" > "$scratch/bin/jsign"
