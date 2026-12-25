@@ -99,6 +99,15 @@ const UP_PATIENCE: Duration = Duration::from_secs(60);
 /// How often a launched session's window is read while it comes up.
 const UP_LOOK: Duration = Duration::from_millis(200);
 
+/// The connections that asked for one turn. A device can have admitted the
+/// invocation even when another device answered first. Its live connection
+/// owns that invocation, so a retry must reach it over the same connection.
+#[derive(Default)]
+struct TurnDevices {
+    placement: Option<tilo_workspace_join::TransportHint>,
+    devices: Vec<(EndpointAddr, RemoteDevice)>,
+}
+
 /// What this host asks as, once it serves.
 struct Asking {
     actions: ActionService,
@@ -281,7 +290,7 @@ impl Environments {
     /// names: whether one runs Linux is its own to say. Each is asked with this host's signed
     /// address for the workspace, so a server of the person that does not
     /// keep the workspace yet enters it from here.
-    fn devices(asking: &Asking, workspace: &str) -> Vec<(EndpointAddr, RemoteDevice)> {
+    fn refresh_devices(asking: &Asking, workspace: &str, turn: &mut TurnDevices) {
         let own = asking.workspaces.host_device();
         let (keyed, servers, hint) = asking.runtime.block_on(async {
             let keyed = asking.actions.key_holders(workspace).await;
@@ -315,9 +324,16 @@ impl Environments {
             }
         }
         addresses.retain(|address| *address.id.as_bytes() != own);
-        addresses
+        // Keep discovering new devices and dropping retired ones while waiting.
+        let previous = std::mem::take(&mut turn.devices);
+        turn.devices = addresses
             .into_iter()
             .map(|address| {
+                if turn.placement == hint
+                    && let Some(pair) = previous.iter().find(|(old, _)| *old == address)
+                {
+                    return pair.clone();
+                }
                 let device = match &hint {
                     Some(hint) => {
                         asking
@@ -328,7 +344,8 @@ impl Environments {
                 };
                 (address, device)
             })
-            .collect()
+            .collect();
+        turn.placement = hint;
     }
 
     /// Run `asked` at `target` on the device of `workspace` that takes it,
@@ -370,6 +387,7 @@ impl Environments {
             .patience
             .and_then(|patience| Instant::now().checked_add(patience));
         let stopped = || follow.stop.is_some_and(|stop| stop());
+        let mut turn = TurnDevices::default();
         let mut waited = false;
         loop {
             if stopped() {
@@ -378,7 +396,8 @@ impl Environments {
             if until.is_some_and(|until| Instant::now() >= until) {
                 return Err(NotRun::NoDevice);
             }
-            match self.first_to_take(asking, workspace, &take) {
+            Self::refresh_devices(asking, workspace, &mut turn);
+            match self.first_to_take(&turn, &take) {
                 Ok((address, device)) => match self.follow(&device, invocation, follow)? {
                     Followed::Ended(output) => {
                         return Ok(Ran {
@@ -407,28 +426,22 @@ impl Environments {
     /// The first of the devices asked that took `take`, and where it is reached; or why none did.
     fn first_to_take(
         &self,
-        asking: &Asking,
-        workspace: &str,
+        turn: &TurnDevices,
         take: &InvokeRequest,
     ) -> Result<(EndpointAddr, RemoteDevice), String> {
         let caller = asker();
-        let mut asked: Vec<_> = Self::devices(asking, workspace)
-            .into_iter()
-            .map(|(address, device)| {
-                let answer = device.invoke(&caller, take.clone());
-                (address, device, Some(answer))
-            })
+        let mut asked: Vec<_> = turn
+            .devices
+            .iter()
+            .map(|(_, device)| Some(device.invoke(&caller, take.clone())))
             .collect();
         if asked.is_empty() {
             return Err("no device of the workspace is reachable".into());
         }
         let asked_at = Instant::now();
         let mut why = Vec::new();
-        while asked_at.elapsed() < self.timing.claim
-            && asked.iter().any(|(_, _, answer)| answer.is_some())
-        {
-            let mut took = None;
-            for (at, (_, _, waiting)) in asked.iter_mut().enumerate() {
+        while asked_at.elapsed() < self.timing.claim && asked.iter().any(Option::is_some) {
+            for ((address, device), waiting) in turn.devices.iter().zip(&mut asked) {
                 let Some(answer) = waiting.take() else {
                     continue;
                 };
@@ -438,17 +451,12 @@ impl Environments {
                         if let ReceiptStatus::Rejected { error } = receipt.status {
                             why.push(error.to_string());
                         } else {
-                            took = Some(at);
-                            break;
+                            return Ok((address.clone(), device.clone()));
                         }
                     }
                     Ok(Some(Err(error))) => why.push(error.to_string()),
                     Ok(None) => why.push("a device did not answer".into()),
                 }
-            }
-            if let Some(at) = took {
-                let (address, device, _) = asked.swap_remove(at);
-                return Ok((address, device));
             }
         }
         Err(if why.is_empty() {

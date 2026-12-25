@@ -478,6 +478,9 @@ fn a_device_that_goes_quiet_loses_the_turn_to_another() {
 }
 
 async fn another_device_takes_over(process: tilo_clock::testing::OwnProcess) {
+    // A timed-out join detaches the task. Tell the blocking command to
+    // stop retrying when the test leaves, including on an assertion failure.
+    let (stop_requested, _watching) = tokio::sync::oneshot::channel::<()>();
     let started = tilo_clock::wall();
     let pinned = tilo_clock::testing::hold_wall_everywhere(process, started);
     let placed = placed_with(2, None).await;
@@ -491,7 +494,7 @@ async fn another_device_takes_over(process: tilo_clock::testing::OwnProcess) {
                 &workspace,
                 "touch began && echo began && sleep 1 && echo ended",
                 None,
-                None,
+                Some(Arc::new(move || stop_requested.is_closed())),
             )
             .await
         })
