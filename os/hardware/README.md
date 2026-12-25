@@ -706,6 +706,15 @@ Copy **only that folder** into
 `os/hardware/firmware/` on the builder. Keep an existing folder separate.
 The builder verifies the profile and SHA-256 hashes before using the files.
 
+To continue on Linux, choose **Copy setup link** under **Collect firmware
+on Windows**. The link carries just the model profile. Transfer the folder
+separately. On the builder, open the link and check the laptop name and
+panel. Choose **View command** to review the Bash command, then **Copy build
+command**. Run it from the root of a clean Tilo checkout with the
+[build tools](#build-a-private-external-ssd-image) installed. It prints the
+output directory after verifying the archive. Keep the checksums with the
+archive. No drive is written.
+
 ### If collection stops
 
 If Windows cannot list the drivers, denies access or reports missing files, use
@@ -744,12 +753,14 @@ and run `python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" /path/t
 Use a clean checkout and a fresh, private build directory on the ARM64
 machine. The builder needs loop devices, `qemu-img`, `sfdisk`, `mcopy` and
 `zstd` in addition to the [usual tools](../../docs/release-pipeline.md#building-the-os-on-one-machine).
-Keep the profile selected above.
+If you used the setup link, skip the build below and use the printed
+directory for verification and unpacking. Otherwise set
+`TILO_HARDWARE_PROFILE` to the exact profile from the table.
 
 ```sh
-build="../build-$TILO_HARDWARE_PROFILE"
-mkdir -m 700 "$build" &&
-  bash tools/ci/build-os.sh --target "$build" board-usb "$TILO_HARDWARE_PROFILE"
+build=$(mktemp -d "../build-${TILO_HARDWARE_PROFILE:?choose a laptop profile}.XXXXXXXX") &&
+  bash tools/ci/build-os.sh --target "$build" board-usb "$TILO_HARDWARE_PROFILE" &&
+  realpath "$build/publish/os-board-usb/$TILO_HARDWARE_PROFILE"
 ```
 
 The builder checks the driver hashes before compiling and again when
@@ -757,11 +768,14 @@ assembling the image. It reads back the ARM64 bootloader, boot entry and
 embedded device tree and compares the tree with the kernel layer. It leaves
 a compressed disk and checksums locally. No drive is written.
 
+Open a terminal in the printed directory. Its name is the laptop profile.
+Verify both the archive and the expanded disk.
+
 ```sh
-cd "$build/publish/os-board-usb/$TILO_HARDWARE_PROFILE" &&
-  sha256sum -c SHA256SUMS &&
-  zstd -d --sparse "tilo-dev-$TILO_HARDWARE_PROFILE.img.zst" &&
-  sha256sum -c "tilo-dev-$TILO_HARDWARE_PROFILE.img.sha256"
+profile=${PWD##*/}
+sha256sum -c SHA256SUMS &&
+  zstd -d --sparse "tilo-dev-$profile.img.zst" &&
+  sha256sum -c "tilo-dev-$profile.img.sha256"
 ```
 
 Stop on any error. Writing the expanded disk erases its destination. Use
