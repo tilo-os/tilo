@@ -609,6 +609,28 @@ fn open_migration(
 }
 
 #[test]
+fn migration_opens_copied_items_without_changing_the_active_import() {
+    let (host, _, mut view) = migration_page("a migration halfway");
+    let sent = Sent::new();
+    host.runtime().set_foreign_invoker(sent.clone());
+    assert!(view.tree().of_kind("ui.Checkbox").is_empty());
+    for (label, app) in [
+        ("Contacts", "so.tilo.contacts"),
+        ("Calendar events", "so.tilo.calendar"),
+    ] {
+        let row = control(&view, "ui.ListRow", "title", label);
+        view.fire(&row, "activate").unwrap();
+        assert_eq!(sent.argument("app"), Value::text(app));
+        assert_eq!(sent.take().len(), 1);
+    }
+
+    press(&mut view, "Stop");
+    assert_eq!(sent.called().1, "stop");
+    assert_eq!(sent.argument("source"), Value::text("thunderbird"));
+    assert_eq!(sent.take().len(), 1);
+}
+
+#[test]
 fn migration_receipts_open_the_matching_browser_library() {
     use crate::common::ada;
     use crate::fixtures::{BROWSER_SET, action_id, load_packages};

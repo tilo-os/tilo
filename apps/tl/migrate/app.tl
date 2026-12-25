@@ -650,7 +650,7 @@ view migration_page(g: Migration) {
             let picking_drive = (g.state == .offered or switching)
                 and drive_provider(g.source) != ""
                 and g.unavailable == ""
-            if not picking_drive and g.state != .complete {
+            if not picking_drive and g.state != .complete and g.state != .running {
                 stack(gap: .related) {
                     let reviewing_browser = g.source == "browsers" and g.state == .reviewed
                     text(
@@ -826,42 +826,72 @@ view migration_body(g: Migration) {
     state details: Bool = false
     let browser_review = g.source == "browsers" and g.state == .reviewed
     stack(gap: .group) {
-        if g.state == .complete {
+        if g.state == .complete or g.state == .running {
             stack(gap: .related) {
                 row(gap: .related, align: .center) {
-                    if g.unreadable.is_empty() {
+                    if g.state == .running {
+                        ui.Icon(.download, size: .large, accent: true)
+                    } else if g.unreadable.is_empty() {
                         ui.Icon(.circle_check, size: .large, tone: .success)
                     } else {
                         ui.Icon(.triangle_alert, size: .large, tone: .warning)
                     }
                     stack(fill) {
                         text(
-                            if g.unreadable.is_empty() {
+                            if g.state == .running {
+                                "Importing"
+                            } else if g.unreadable.is_empty() {
                                 "Import complete"
                             } else { "Items skipped" },
                             role: .title,
                         )
                     }
-                    ui.Button(
-                        "Import details",
-                        icon: if details { .chevron_up } else { .chevron_down },
-                        icon_only: true,
-                        role: .plain,
-                    ) {
-                        on press: set(details, not details)
+                    if g.state == .running {
+                        ui.Button("Stop", icon: .square, size: .small) {
+                            on press: stop(g)
+                        }
+                    } else {
+                        ui.Button(
+                            "Import details",
+                            icon: if details { .chevron_up } else { .chevron_down },
+                            icon_only: true,
+                            role: .plain,
+                        ) {
+                            on press: set(details, not details)
+                        }
                     }
                 }
-                for what in g.unreadable {
-                    text(what, secondary: true)
+                let destination = if let gov = workspace.access.governance { gov.name } else { "" }
+                row(gap: .related, align: .center, wrap: true) {
+                    text(
+                        if destination == "" { "This workspace" } else { destination },
+                        secondary: true,
+                    )
+                    ui.Link("settings://workspace", label: "Who has access?")
                 }
-                if details {
+                if g.state == .running {
+                    ui.ProgressBar(label: if g.run_title != "" { g.run_title } else { g.title })
+                    text(
+                        "You can resume later. Anything already copied stays here.",
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
+            }
+            stack(gap: .related) {
+                if g.state == .complete {
+                    for what in g.unreadable {
+                        text(what, secondary: true)
+                    }
+                }
+                if details and g.state == .complete {
                     text(g.title)
                     let label = source_label(g)
                     if label != "" {
                         text(label, role: .caption, secondary: true)
                     }
                 }
-                if details or not g.unreadable.is_empty() {
+                if g.state == .complete and (details or not g.unreadable.is_empty()) {
                     ui.Button("Look again", icon: .refresh) {
                         on press: review(g)
                     }
@@ -885,6 +915,33 @@ view migration_body(g: Migration) {
                                 mark: .arrow_up_right,
                             ) {
                                 on activate: session.open_app(app: "so.tilo.file-explorer")
+                            }
+                        } else if c.kind == "contacts" {
+                            ui.ListRow(
+                                "Contacts",
+                                icon: .users,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: session.open_app(app: "so.tilo.contacts")
+                            }
+                        } else if c.kind == "events" {
+                            ui.ListRow(
+                                "Calendar events",
+                                icon: .calendar,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: session.open_app(app: "so.tilo.calendar")
+                            }
+                        } else if c.kind == "accounts" {
+                            ui.ListRow(
+                                "Accounts",
+                                icon: .settings,
+                                meta: "{c.count}",
+                                mark: .arrow_up_right,
+                            ) {
+                                on activate: session.open_settings(link: "settings://accounts")
                             }
                         } else if c.kind == "bookmarks" {
                             ui.ListRow(
@@ -962,7 +1019,7 @@ view migration_body(g: Migration) {
                 }
             }
         }
-        if g.state != .complete {
+        if g.state != .complete and g.state != .running {
             stack(gap: .related) {
                 if browser_review {
                     let bookmarks = g.items.filter(x -> x.kind == "bookmarks")
@@ -1025,7 +1082,7 @@ view migration_body(g: Migration) {
         if browser_review {
             run_status(g)
         }
-        if not g.runs.is_empty() and (g.state != .complete or details) {
+        if not g.runs.is_empty() and g.state != .running and (details or g.state != .complete) {
             section("Runs") {
                 for r in g.runs {
                     run_row(g, r)
@@ -1304,12 +1361,7 @@ view run_status(g: Migration) {
     stack(gap: .related) {
         if g.source != "browsers" or g.state != .reviewed {
             row(gap: .related, wrap: true) {
-                ui.Badge(
-                    g.state.label(),
-                    tone: if g.state == .failed {
-                        .danger
-                    } else if g.state == .running { .info } else { .neutral },
-                )
+                ui.Badge(g.state.label(), tone: if g.state == .failed { .danger } else { .neutral })
                 if g.state != .reviewed and g.run_title != "" {
                     text(g.run_title, secondary: true)
                 }
@@ -1319,39 +1371,29 @@ view run_status(g: Migration) {
                 text(label, role: .caption, secondary: true)
             }
         }
-        if g.state == .running {
-            ui.ProgressBar(label: "Bringing in")
-            ui.Button("Stop", icon: .square) {
-                on press: stop(g)
+        // Remain visible beside the action even with a collapsed profile.
+        if g.source == "browsers" or g.source == "disk" {
+            if g.items.any(x -> x.chosen and x.kind == "passwords") {
+                text("Passwords go into the workspace vault.", secondary: true)
             }
-        } else {
-            // Remain visible beside the action even with a collapsed profile.
-            if g.source == "browsers" or g.source == "disk" {
-                if g.items.any(x -> x.chosen and x.kind == "passwords") {
-                    text("Passwords go into the workspace vault.", secondary: true)
-                }
-                if g.items.any(x -> x.chosen and x.kind == "sign-ins") {
-                    text(
-                        "Website sign-ins let people with access open sites as you.",
-                        secondary: true,
-                    )
+            if g.items.any(x -> x.chosen and x.kind == "sign-ins") {
+                text("Website sign-ins let people with access open sites as you.", secondary: true)
+            }
+        }
+        row(gap: .related, wrap: true) {
+            if not g.items.is_empty() {
+                ui.Button(
+                    if g.state == .stopped {
+                        "Resume"
+                    } else if g.state == .failed { "Try again" } else { "Bring in" },
+                    icon: .play,
+                    role: .primary,
+                ) {
+                    on press: start(g)
                 }
             }
-            row(gap: .related, wrap: true) {
-                if not g.items.is_empty() {
-                    ui.Button(
-                        if g.state == .stopped {
-                            "Resume"
-                        } else if g.state == .failed { "Try again" } else { "Bring in" },
-                        icon: .play,
-                        role: .primary,
-                    ) {
-                        on press: start(g)
-                    }
-                }
-                ui.Button("Look again", icon: .refresh, role: .plain) {
-                    on press: review(g)
-                }
+            ui.Button("Look again", icon: .refresh, role: .plain) {
+                on press: review(g)
             }
         }
         if g.state == .failed and g.failure != "" {
