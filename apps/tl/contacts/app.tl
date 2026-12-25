@@ -829,6 +829,7 @@ agents action start_import(book: Book, file: File) -> Option<Text> {
 
 /// Why an import did not start, kept for the banner to say: answers none, as the start did.
 agents action import_did_not_start(book: Book, why: Text) -> Option<Text> {
+    book.import = .none
     book.last_import.problem = why
     book.last_import.seen = false
     return .none
@@ -886,10 +887,15 @@ agents action take_cards(book: Book, file: File, j: host.Job) -> Text uses time,
 
 /// Writes what the import did, once its last batch ran: the report the window's banner reads.
 agents action imported(book: Book, j: host.Job) {
-    let tally = tally_of(j.detail)
-    report_import(book, tally.imported, tally.unchanged, tally.awaiting, tally.skipped)
-    book.last_import.problem = if j.state == .failed { j.error } else { tally.problem }
-    book.import = .none
+    // A cancelled import can answer after its replacement has started or even finished.
+    if let running = book.import {
+        if running.job == j.id {
+            let tally = tally_of(j.detail)
+            report_import(book, tally.imported, tally.unchanged, tally.awaiting, tally.skipped)
+            book.last_import.problem = if j.state == .failed { j.error } else { tally.problem }
+            book.import = .none
+        }
+    }
 }
 
 /// The cards `cards`, the words of a vCard file, as contacts of this book: what an importer, an

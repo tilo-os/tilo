@@ -32,7 +32,7 @@ const APP: &str = "so.tilo.contacts";
 struct Device {
     content: Rc<RefCell<HashMap<String, Vec<u8>>>>,
     /// What each started job named to run as it moves and once it ends.
-    jobs: Rc<RefCell<Vec<JobHandlers>>>,
+    jobs: Rc<RefCell<HashMap<String, JobHandlers>>>,
     /// Every move of every job, as the app's process told it.
     moves: Rc<RefCell<Vec<(String, serde_json::Value)>>>,
 }
@@ -50,8 +50,9 @@ impl EngineHost for Device {
         handlers: &JobHandlers,
     ) -> Result<String, String> {
         let mut jobs = self.jobs.borrow_mut();
-        jobs.push(handlers.clone());
-        Ok(format!("devices/ab/jobs/job-{}", jobs.len()))
+        let path = format!("devices/ab/jobs/job-{}", jobs.len().saturating_add(1));
+        jobs.insert(path.clone(), handlers.clone());
+        Ok(path)
     }
 
     fn job(&self, _path: &str) -> Result<Option<serde_json::Value>, String> {
@@ -231,7 +232,11 @@ fn deliver_report(
         record["state"], state,
         "the import ran to its end: {record}"
     );
-    let done = device.jobs.borrow().last().and_then(|job| job.done.clone());
+    let done = device
+        .jobs
+        .borrow()
+        .get(path)
+        .and_then(|job| job.done.clone());
     let handler = runtime
         .job_call(&done.expect("the start named done:"), &record)
         .expect("the handler names an action");
@@ -1113,6 +1118,34 @@ fn a_card_written_another_way_is_the_card_the_book_holds() {
     assert_eq!(count(&ada, &again, "unchanged"), 1);
     assert_eq!(count(&ada, &again, "awaiting"), 0);
     assert!(items(&ada, &root, "review").is_empty());
+    assert_eq!(items(&ada, &root, "contacts").len(), 1);
+}
+
+/// The device delivers completion separately from cancellation. Only the current
+/// import can clear its progress or write the report the window reopens on.
+#[test]
+fn a_cancelled_import_cannot_clear_its_replacement() {
+    let device = Device::default();
+    let (ada, root, _) = book(&device);
+    let start = |name, cards: &str| {
+        let file = Value::file(device.keeping(name, "text/vcard", cards.as_bytes()));
+        let Value::Opt(Some(path)) = call(&ada, "import_vcard", vec![Value::resource(&root), file])
+        else {
+            panic!("the import starts");
+        };
+        let Value::Text(path) = *path else {
+            panic!("a job path")
+        };
+        path
+    };
+    let first = start("First.vcf", "BEGIN:VCARD\r\nFN:First\r\nEND:VCARD\r\n");
+    let next = start("Next.vcf", "BEGIN:VCARD\r\nFN:Next\r\nEND:VCARD\r\n");
+    assert!(ada.host.runtime().pump_step_job());
+    deliver_report(&ada, &device, &root, &first, "cancelled");
+    assert!(matches!(ada.read(&root, "import"), Value::Opt(Some(_))));
+    let reported = finish(&ada, &device, &root, &next);
+    assert_eq!(count(&ada, &reported, "imported"), 1);
+    assert!(matches!(ada.read(&root, "import"), Value::Opt(None)));
     assert_eq!(items(&ada, &root, "contacts").len(), 1);
 }
 
