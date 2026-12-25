@@ -139,7 +139,7 @@ pub(super) fn sd_board(board: &str) -> Option<(&'static str, &'static str, Optio
         "raspberrypi,3-model-b-plus" => ("Raspberry Pi", "3 Model B+", None),
         "raspberrypi,4-model-b" => ("Raspberry Pi", "4 Model B", Some("raspberry-pi-4b")),
         "raspberrypi,400" => ("Raspberry Pi", "400", Some("raspberry-pi-400")),
-        "raspberrypi,500" => ("Raspberry Pi", "500", None),
+        "raspberrypi,500" => ("Raspberry Pi", "500", Some("raspberry-pi-500")),
         "raspberrypi,4-compute-module" => ("Raspberry Pi", "Compute Module 4", None),
         "raspberrypi,5-model-b" => ("Raspberry Pi", "5 Model B", None),
         "raspberrypi,5-model-b-d0" => ("Raspberry Pi", "5 Model B (D0)", Some("raspberry-pi-5-d0")),

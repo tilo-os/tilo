@@ -382,6 +382,7 @@ tilo_test_env::scenario! {
         };
         write(root.path(), path, "raspberrypi,500\0brcm,bcm2712\0");
         assert_eq!(scan().label(), "Raspberry Pi 500");
+        assert_eq!(scan().development_guide().as_deref(), Some("raspberry-pi-500"));
         write(root.path(), path, "xunlong,orangepi-5b\0rockchip,rk3588s\0");
         assert_eq!(scan().label(), "Orange Pi 5B");
         assert_eq!(scan().development_guide().as_deref(), Some("orangepi-5b"));
