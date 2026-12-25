@@ -1,13 +1,13 @@
 #if os(macOS)
 import AssistantCore
-import AssistantMacContext
+@testable import AssistantMacContext
 import CommonCrypto
 import Compression
 import CryptoKit
 import Foundation
 import ShellCore
 import SQLite3
-import TiloLive
+@testable import TiloLive
 import XCTest
 
 final class MacContextTests: XCTestCase {
@@ -102,6 +102,87 @@ final class MacContextTests: XCTestCase {
             XCTAssertTrue(extracted.messages.contains { $0.service == "iPhone Call" && $0.contactName == "Dr. Weber" && $0.recentSnippets.contains { $0.contains("Missed call") } })
             XCTAssertEqual(extracted.apps.count, 2)
         }
+    }
+
+    @MainActor
+    func testDirectAppleNoteAndLegacyRowsMatchTheSignedTransfer() async throws {
+        let date = try Date("2026-01-05T12:00:00Z", strategy: .iso8601)
+        let modified = date.timeIntervalSinceReferenceDate
+        let text = "Proof sheets are stored in the violet drawer."
+        var direct, legacy: DeviceNotePayload?
+        try withTempDir { home in
+            let db = home.appendingPathComponent("NoteStore.sqlite")
+            try writeSQLite(db, sql: """
+                CREATE TABLE ZICCLOUDSYNCINGOBJECT (Z_PK INTEGER PRIMARY KEY, ZTITLE1 TEXT, ZTITLE2 TEXT, ZFOLDER INTEGER,
+                    ZNOTEDATA INTEGER, ZMODIFICATIONDATE1 REAL, ZSNIPPET TEXT, ZMARKEDFORDELETION INTEGER, ZISPASSWORDPROTECTED INTEGER);
+                CREATE TABLE ZICNOTEDATA (Z_PK INTEGER PRIMARY KEY, ZDATA BLOB);
+                INSERT INTO ZICCLOUDSYNCINGOBJECT VALUES
+                    (10, NULL, 'Studio', NULL, NULL, 0, NULL, 0, 0),
+                    (1, 'Workshop', NULL, 10, NULL, \(modified), '\(text)', 0, 0),
+                    (2, 'Locked', NULL, 10, NULL, \(modified), '\(text)', 0, 1),
+                    (3, 'Removed', NULL, 10, NULL, \(modified), '\(text)', 1, 0),
+                    (4, 'Undated', NULL, 10, NULL, NULL, '\(text)', 0, 0),
+                    (5, 'Unknown lock', NULL, 10, NULL, \(modified), '\(text)', 0, NULL),
+                    (6, 'Future', NULL, 10, NULL, \(modified + 1), '\(text)', 0, 0);
+                """)
+            let notes = MacContextScraper.collectNotes(dbPath: db.path, directScanAt: date)
+            XCTAssertEqual(Set(notes.map(\.title)), ["Workshop", "Undated", "Unknown lock", "Future"])
+            XCTAssertEqual(notes.filter { $0.origin == .appleNotes }.map(\.title), ["Workshop"])
+            direct = notes.first { $0.title == "Workshop" }
+            // Same database through the unmarked path used for backups and prior uploads.
+            legacy = MacContextScraper.collectNotes(dbPath: db.path).first { $0.title == "Workshop" }
+            try writeSQLite(home.appendingPathComponent("Library/Group Containers/9K33E3U3T4.net.shinyfrog.bear/Application Data/database.sqlite"), sql: """
+                CREATE TABLE ZSFNOTE (ZTITLE TEXT, ZTEXT TEXT, ZMODIFICATIONDATE REAL, ZTRASHED INTEGER, ZARCHIVED INTEGER, ZENCRYPTED INTEGER);
+                INSERT INTO ZSFNOTE VALUES ('Workshop', '\(text)', \(modified), 0, 0, 0);
+                """)
+            let other = try XCTUnwrap(MacContextScraper.collectKnowledgeNotes(homeDirectory: home, now: date).first)
+            XCTAssertEqual(other.title, direct?.title)
+            XCTAssertEqual(other.excerpt, text)
+            XCTAssertNil(other.origin)
+        }
+        let saved = try XCTUnwrap(legacy), marked = try XCTUnwrap(direct)
+        XCTAssertNil(saved.origin)
+        let oldBytes = Data(#"{"excerpt":"Proof sheets are stored in the violet drawer.","folder":"Studio","modifiedIso":"2026-01-05T12:00:00Z","title":"Workshop"}"#.utf8)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try JSONDecoder().decode(DeviceNotePayload.self, from: oldBytes), saved)
+        XCTAssertEqual(try encoder.encode(saved), oldBytes)
+        let enabled = ["notes", "reminders"]
+        for (row, expected) in [(saved, "768f1d28b5c99682a7ee588dc0e8a51817efa04c4d148f94f871899a52c4f14f"),
+                                (marked, "3d3f7cb65f8dd77f9d8ed1866cbaddfe3fb69a2ac82c72393fb9b64ed0569e87")] {
+            var sections = DeviceContextSectionsPayload()
+            sections.notes = [row]
+            sections.reminders = [DeviceReminderPayload(title: "Trim sheets", list: "Studio")]
+            let hash = MacContextScraper.computeContentHash(sections: sections, enabledSources: enabled)
+            XCTAssertEqual(hash, expected)
+            XCTAssertEqual(MacContextScraper.scanComparison(sections).notes, [saved])
+            let payload = SyncDeviceContextPayload(deviceId: "notebook", deviceName: "Notebook", platform: "macos",
+                osVersion: "", contentHash: hash, enabledSources: enabled, clearDisabled: true, sections: sections)
+            var packets: [JSON] = []
+            _ = try await payload.upload(limit: encoder.encode(payload).count - 1) { args in
+                packets.append(.object(args))
+                return try JSON.object([:]).decode()
+            }
+            XCTAssertEqual(packets.count, 2)
+            let start = try XCTUnwrap(packets.first), end = try XCTUnwrap(packets.last)
+            XCTAssertEqual(start["contentHash"], "uploading")
+            XCTAssertEqual(start["transfer"]?["id"], end["transfer"]?["id"])
+            XCTAssertEqual(start["transfer"]?["index"], 0)
+            XCTAssertEqual(end["transfer"]?["index"], 1)
+            XCTAssertEqual(end["transfer"]?["count"], 2)
+            XCTAssertEqual(start["sections"]?["reminders"]?[0]?["title"], "Trim sheets")
+            XCTAssertNil(start["sections"]?["notes"])
+            XCTAssertEqual(end["sections"]?["notes"]?[0]?["origin"]?.string, row.origin?.rawValue)
+            XCTAssertEqual(end["sections"]?["notes"]?[0]?["excerpt"]?.string, text)
+            XCTAssertEqual(end["contentHash"]?.string, expected)
+            XCTAssertNil(end["baseHash"])
+        }
+        var capped = DeviceContextSectionsPayload()
+        capped.notes = [marked, marked, marked]
+        let limit = try encoder.encode([saved, saved, marked]).count
+        MacContextScraper.enforceSectionByteBudgets(&capped, maxBytesPerSection: limit)
+        XCTAssertEqual(capped.notes, [marked, saved, saved])
+        XCTAssertEqual(MacContextScraper.scanComparison(capped).notes, [saved, saved, saved])
     }
 
     func testNotesMailBrowsingKnowledgeCAndFilesCollectors() throws {

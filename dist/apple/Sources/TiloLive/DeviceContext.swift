@@ -119,7 +119,10 @@ public struct DeviceMessageThreadPayload: Sendable, Equatable, Encodable {
     }
 }
 
-public struct DeviceNotePayload: Sendable, Equatable, Encodable {
+public struct DeviceNotePayload: Sendable, Equatable, Codable {
+    /// Collector only. Neither the author nor an assertion about the owner.
+    package enum Origin: String, Sendable, Codable { case appleNotes }
+    package var origin: Origin?
     public var title, folder, modifiedIso, excerpt: String
     public init(title: String, folder: String, modifiedIso: String, excerpt: String) {
         self.title = title; self.folder = folder; self.modifiedIso = modifiedIso; self.excerpt = excerpt
@@ -293,12 +296,56 @@ extension TiloEngine {
         try await ask(.assistant, "status", of: "assistant.context", as: DeviceContextStatusDTO.self)
     }
 
+    package struct NoteOriginSupport: Sendable {
+        fileprivate let request: UUID
+        fileprivate let person, workspace: String
+    }
+
+    #if os(macOS)
+    /// Peer capability alone does not establish support on this host. A
+    /// passive signed response is sufficient. Do not retain a pre-upload offer.
+    package func noteOriginSupport(person: String, workspace: String) async -> NoteOriginSupport? {
+        guard !fullAnalysis.submitted, fullAnalysis.offer == nil,
+              let reply = try? await fullAnalysisOffer(person: person, workspace: workspace) else { return nil }
+        switch reply {
+        case .held, .spendLimitRequired, .offered:
+            discardFullAnalysis()
+            return NoteOriginSupport(request: fullAnalysis.request, person: person, workspace: workspace)
+        case .consumed, .learned, .notStarted: return nil
+        }
+    }
+    #endif
+
     public func syncDeviceContext(_ payload: SyncDeviceContextPayload) async throws -> DeviceContextStatusDTO {
+        try await syncDeviceContext(payload, noteOriginSupport: nil)
+    }
+
+    package func syncDeviceContext(_ payload: SyncDeviceContextPayload, noteOriginSupport support: NoteOriginSupport?) async throws -> DeviceContextStatusDTO {
         let source = state
         guard case .open = source else { throw Problem.notOpen }
+        let tagged = payload.sections.notes?.contains { $0.origin != nil } == true
+        guard !tagged || (support != nil && payload.baseHash == nil && payload.enabledSources.contains("notes")) else {
+            throw Problem.noAnswer
+        }
+        #if os(macOS)
+        // A scan can outlast the admitted peer. Recheck that entry before
+        // sending any batch. A refusal never becomes a second, untagged sync.
+        defer {
+            if let support, support.request == fullAnalysis.request { discardFullAnalysis() }
+        }
+        if let support, tagged {
+            guard support.request == fullAnalysis.request,
+                  try await deviceContextStatus(person: support.person, workspace: support.workspace).hasStatusFields
+            else { throw Problem.noAnswer }
+        }
+        #endif
         return try await payload.upload { arguments in
             guard state == source else { throw Problem.notOpen }
-            let status = try await ask(.assistant, "sync", of: "assistant.context", arguments, as: DeviceContextStatusDTO.self)
+            #if os(macOS)
+            if let support, support.request != fullAnalysis.request { throw Problem.noAnswer }
+            #endif
+            let status = try await ask(.assistant, "sync", of: "assistant.context", arguments,
+                reviewOwner: support.map { ($0.person, $0.workspace) }, as: DeviceContextStatusDTO.self)
             guard state == source else { throw Problem.notOpen }
             return status
         }

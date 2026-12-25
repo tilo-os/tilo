@@ -551,6 +551,9 @@ public enum EngineScript {
           // Pin support at admission. A change during this page cannot turn
           // a private status check into a generic, uncorrelated read.
           const briefing = review && owner && action === 'status' && fullReview;
+          if (review && owner && action === 'sync' && (!fullReview || device.analysisFullVersion !== 3)) {
+            return unknown(provider, action);
+          }
           if (briefing && (device.analysisFullVersion !== 3 || hidden || Object.keys(argument ?? {}).length)) {
             return unknown(provider, action);
           }

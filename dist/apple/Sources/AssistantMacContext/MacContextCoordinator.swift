@@ -130,6 +130,13 @@ struct MacContextScope: Equatable {
         return try await engine.fullAnalysisOffer(person: person, workspace: workspace)
     }
 
+    @MainActor
+    func noteOriginSupport(explicit: Bool, sources: Set<MacContextSource>, using engine: TiloEngine,
+                           in defaults: UserDefaults) async -> TiloEngine.NoteOriginSupport? {
+        guard explicit, sources.contains(.notes), attempt(in: defaults) == nil, matches(engine.state) else { return nil }
+        return await engine.noteOriginSupport(person: person, workspace: workspace)
+    }
+
     // Only watermarks and the receipt count survive a lost reply. No offer or consent can
     // be reconstructed after a relaunch.
     func attempt(in defaults: UserDefaults) -> [String: String]? {
@@ -626,8 +633,15 @@ public final class MacContextCoordinator {
         let base = scope.baseHash(in: defaults)
         guard explicit || base != nil else { return }
         let enabled = state.enabledSources
+        let support = await scope.noteOriginSupport(explicit: explicit, sources: enabled, using: engine, in: defaults)
+        guard current == scope, state.allowsLocalContext, state.enabledSources == enabled,
+              scope.attempt(in: defaults) == nil else { return }
         let devId = deviceId, grants = confirmedGrants
-        var result = await Task.detached(priority: .utility) { await MacContextScraper.scrape(deviceId: devId, enabledSources: enabled, confirmedGrants: grants) }.value
+        var result = await Task.detached(priority: .utility) {
+            var environment = MacContextScraper.Environment()
+            environment.includeDirectNoteOrigin = support != nil
+            return await MacContextScraper.scrape(deviceId: devId, enabledSources: enabled, environment: environment, confirmedGrants: grants)
+        }.value
         guard current == scope else { return }
 
         lastContactsLookup.removeAll()
@@ -723,7 +737,8 @@ public final class MacContextCoordinator {
             return
         }
 
-        let curHashes = MacContextScraper.computeSectionHashes(sections: result.payload.sections)
+        let comparison = MacContextScraper.scanComparison(result.payload.sections)
+        let curHashes = MacContextScraper.computeSectionHashes(sections: comparison)
         var uploadPayload = (!explicit && !forceUpload && !lastSyncedSectionHashes.isEmpty)
             ? MacContextScraper.deltaPayload(from: result.payload, currentHashes: curHashes, previousHashes: lastSyncedSectionHashes) : result.payload
         if !explicit {
@@ -733,7 +748,7 @@ public final class MacContextCoordinator {
         }
         do {
             guard current == scope else { return }
-            let status = try await engine.syncDeviceContext(uploadPayload)
+            let status = try await engine.syncDeviceContext(uploadPayload, noteOriginSupport: support)
             guard current == scope else { return }
             let confirmed = explicit
                 ? scope.recordLocalScan(enabled, response: status, in: defaults)
@@ -744,7 +759,10 @@ public final class MacContextCoordinator {
                 applyRemoteStatus(status)
                 return
             }
-            lastSyncedHash = result.payload.contentHash; lastSyncedSectionHashes = curHashes; setLastSyncedHash(lastSyncedHash); lastAutoScanAt = Date()
+            lastSyncedHash = support != nil
+                ? MacContextScraper.computeContentHash(sections: comparison, enabledSources: result.payload.enabledSources)
+                : result.payload.contentHash
+            lastSyncedSectionHashes = curHashes; setLastSyncedHash(lastSyncedHash); lastAutoScanAt = Date()
             applyRemoteStatus(status)
             if explicit, state.allowsLocalContext {
                 if !backgroundAllowed { backgroundAllowed = true; installSystemObservers() }

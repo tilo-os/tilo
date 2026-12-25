@@ -14,6 +14,7 @@ public enum MacContextScraper {
         public var applicationDirectories: [URL]
         public var messagesDBPath, whatsAppDBPath, notesDBPath, mailRootPath, knowledgeDBPath, passesDBPath, financeLocalDBPath: String
         public var now: Date
+        var includeDirectNoteOrigin = false
 
         public init(
             homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -93,7 +94,8 @@ public enum MacContextScraper {
             if !merged.isEmpty { sections.messages = merged }
         }
         if enabledSources.contains(.notes) {
-            var n = collectNotes(dbPath: env.notesDBPath) + collectKnowledgeNotes(homeDirectory: env.homeDirectory, now: env.now)
+            var n = collectNotes(dbPath: env.notesDBPath, directScanAt: env.includeDirectNoteOrigin ? env.now : nil)
+                + collectKnowledgeNotes(homeDirectory: env.homeDirectory, now: env.now)
                 + collectAdditionalKnowledgeNotes(homeDirectory: env.homeDirectory, now: env.now) + dictation.notes
                 + collectVoiceMemosTranscripts(homeDirectory: env.homeDirectory, now: env.now)
                 + collectAIAgentContext(homeDirectory: env.homeDirectory, now: env.now)
@@ -163,7 +165,19 @@ public enum MacContextScraper {
             let k = fit(items.count) { bytes(Array(items.prefix($0))) <= limit }
             arr = k > 0 ? Array(items.prefix(k)) : nil
         }
-        trim(&sections.contacts); trim(&sections.reminders); trim(&sections.messages); trim(&sections.notes)
+        trim(&sections.contacts); trim(&sections.reminders); trim(&sections.messages)
+        // Keep the same rows as the ordinary scan at the byte limit. Use
+        // only remaining room for optional provenance before computing hashes.
+        if let notes = sections.notes, notes.contains(where: { $0.origin != nil }), bytes(notes) > limit {
+            var baseline = scanComparison(sections)
+            trim(&baseline.notes)
+            if let rows = baseline.notes {
+                func marked(_ count: Int) -> [DeviceNotePayload] {
+                    Array(notes.prefix(count) + rows.dropFirst(count))
+                }
+                sections.notes = marked(fit(rows.count) { bytes(marked($0)) <= limit })
+            } else { sections.notes = nil }
+        } else { trim(&sections.notes) }
         if var mail = sections.mail, bytes(mail) > limit {
             let half = mail.count / 2
             for i in half..<mail.count where mail[i].body.count > 400 {
@@ -262,6 +276,15 @@ public enum MacContextScraper {
         if let v = s.apps, !v.apps.isEmpty { c[.apps] = v.apps.count }
         if let v = s.files, !v.isEmpty { c[.files] = v.count }
         return c
+    }
+
+    /// Background scans never carry the explicit scan's provenance. It must
+    /// not itself look like an edit and trigger a new transfer on the next scan.
+    static func scanComparison(_ sections: DeviceContextSectionsPayload) -> DeviceContextSectionsPayload {
+        guard let notes = sections.notes, notes.contains(where: { $0.origin != nil }) else { return sections }
+        var local = sections
+        local.notes = notes.map { var row = $0; row.origin = nil; return row }
+        return local
     }
 
     public static func computeContentHash(sections: DeviceContextSectionsPayload, enabledSources: [String]) -> String {

@@ -118,14 +118,38 @@ extension MacContextScraper {
     // MARK: 6. Apple Notes
 
     public static func collectNotes(dbPath: String) -> [DeviceNotePayload] {
+        collectNotes(dbPath: dbPath, directScanAt: nil)
+    }
+
+    // The backup importer also reads NoteStore. Only the selected, direct
+    // Mac collector receives the time of a host-supported explicit scan.
+    static func collectNotes(dbPath: String, directScanAt: Date?) -> [DeviceNotePayload] {
         SQLiteSnapshot.with(dbPath, default: []) { snap in
-            let sql = "SELECT COALESCE(n.ZTITLE1, ''), COALESCE(f.ZTITLE2, ''), COALESCE(n.ZMODIFICATIONDATE1, 0), COALESCE(n.ZSNIPPET, ''), d.ZDATA FROM ZICCLOUDSYNCINGOBJECT n LEFT JOIN ZICCLOUDSYNCINGOBJECT f ON f.Z_PK = n.ZFOLDER LEFT JOIN ZICNOTEDATA d ON d.Z_PK = n.ZNOTEDATA WHERE n.ZTITLE1 IS NOT NULL AND COALESCE(n.ZMARKEDFORDELETION, 0) = 0 AND COALESCE(n.ZISPASSWORDPROTECTED, 0) = 0 ORDER BY n.ZMODIFICATIONDATE1 DESC LIMIT 280"
+            let sql = """
+                SELECT COALESCE(n.ZTITLE1, ''), COALESCE(f.ZTITLE2, ''), COALESCE(n.ZMODIFICATIONDATE1, 0),
+                       COALESCE(n.ZSNIPPET, ''), d.ZDATA,
+                       n.ZISPASSWORDPROTECTED = 0 AND n.ZMARKEDFORDELETION = 0
+                           AND typeof(n.ZMODIFICATIONDATE1) IN ('integer', 'real')
+                FROM ZICCLOUDSYNCINGOBJECT n
+                LEFT JOIN ZICCLOUDSYNCINGOBJECT f ON f.Z_PK = n.ZFOLDER
+                LEFT JOIN ZICNOTEDATA d ON d.Z_PK = n.ZNOTEDATA
+                WHERE n.ZTITLE1 IS NOT NULL AND COALESCE(n.ZMARKEDFORDELETION, 0) = 0
+                      AND COALESCE(n.ZISPASSWORDPROTECTED, 0) = 0
+                ORDER BY n.ZMODIFICATIONDATE1 DESC LIMIT 280
+                """
             return Array(snap.queryMap(sql) { r in
                 let title = r.clean(0, maxChars: 140); guard !title.isEmpty else { return nil }
                 var body = r.data(4).flatMap(AppleBinaryDecoders.decodeAppleNoteBody) ?? r.string(3) ?? ""
                 if body.hasPrefix(title) { body = String(body.dropFirst(title.count)) }
                 let mod = r.double(2)
-                return DeviceNotePayload(title: title, folder: r.clean(1, maxChars: 60), modifiedIso: mod > 0 ? MacIO.iso(MacIO.appleDate(mod)) : "", excerpt: MacContextScrubber.cleanMessageSnippet(body, maxChars: 1500) ?? "")
+                var note = DeviceNotePayload(title: title, folder: r.clean(1, maxChars: 60),
+                    modifiedIso: mod > 0 && mod.isFinite ? MacIO.iso(MacIO.appleDate(mod)) : "",
+                    excerpt: MacContextScrubber.cleanMessageSnippet(body, maxChars: 1500) ?? "")
+                if let directScanAt, r.int64(5) == 1, mod > 0, MacIO.appleDate(mod) <= directScanAt,
+                   !note.excerpt.isEmpty {
+                    note.origin = .appleNotes
+                }
+                return note
             }.prefix(250))
         }
     }
