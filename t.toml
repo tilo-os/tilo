@@ -4869,6 +4869,22 @@ evidence = ["/target/people-bar-shots/**", "/target/people-bar-shots-light/**"]
 timeout_secs = 3600
 default = false
 
+# First sign-in and resume use temporary identities and a local socket. Run
+# these library tests without building the launcher, CLI or device daemon.
+[[check]]
+name = "setup-startup"
+run = '''
+set -euo pipefail
+bash tools/test-env.sh cargo test --locked --lib -p tilo-session -p tilo-onboarding-session -- \
+  startup::tests:: setup_resumes_where_the_person_was_and_fails_closed nearby::tests:: \
+  --test-threads=1 | tee /tmp/setup-startup.log
+test "$(grep -Ec '^test result: ok[.] [1-9][0-9]* passed' /tmp/setup-startup.log)" = 2
+'''
+requires = ["arch=x86_64"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+needs = ["font-seed", "test-assets"]
+default = false
+
 # Walk first login in the session. The device runs in process, while the
 # desktop opens the installed apps with the same launcher and host as CI.
 [[cargo]]

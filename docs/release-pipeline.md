@@ -93,6 +93,19 @@ Note: `t stable --repo tilo` requires `stable = "stable"` under `[[repo]] name =
 
 ## Fast validation versus release checks
 
+For first-login changes, pick the smallest check that exercises the change.
+
+| What changed | What to run |
+| --- | --- |
+| How the installer reads setup files from media | `t test suite-os --test os/tests/setup_handoff_transport.sh` |
+| Sign-in, one-time codes or resuming setup after a restart | `t test setup-startup` |
+| Opening apps from the desktop during setup | `t test setup-walk/tilo-session` |
+
+The startup check runs the session and onboarding library tests with temporary
+identities. The walk also builds the launcher and app host. Neither proves a
+device boots from a particular disk. For that, use the hardware profile and
+record the result on the device.
+
 Pull requests use the cheapest job that proves the affected boundary:
 
 - Rust tests use the affected-package graph in **Check affected workspace packages**.
