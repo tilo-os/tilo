@@ -315,6 +315,7 @@ a 16 GiB disk. Set `board` to the profile in the matching table.
   with at least 4 GB of RAM. On Pi 5, confirm the processor revision first.
   On CM4, use the official IO Board and a Lite module without eMMC.
 - [Orange Pi 3B](#orange-pi-3b). Check the v1.1 or v2.1 marking on the board.
+- [Radxa ROCK 3C, ZERO 3E and ZERO 3W](#radxa-rock-3c-zero-3e-and-zero-3w). Check the letters printed on the board.
 - [Orange Pi 5, Radxa ROCK 5, NanoPi R6C and R6S, NanoPC-T6, ODROID-M2 and ArmSoM Sige7](#rockchip-rk3588-family).
   Match the suffix exactly. The Orange Pi 5B and ROCK 5B+ are different boards.
 
@@ -971,6 +972,33 @@ recovery with the original card. On v2.1 also verify Wi-Fi. Before using this di
 work, qualify cold boot and an authenticated update and rollback on the
 board, checking that the hardware profile, identity and data survive.
 
+## Radxa ROCK 3C, ZERO 3E and ZERO 3W
+
+Check the printed model before downloading. All three use an RK3566.
+Each needs its own Linux device tree. These are development disks.
+Physical boot, display, networking and recovery remain unverified.
+
+| Printed model | Profile | Kernel tree under `rockchip/` |
+| --- | --- | --- |
+| [ROCK 3C](https://tilo.so/docs/install/#disk=rock-3c) | `rock-3c` | `rk3566-rock-3c.dtb` |
+| [ZERO 3E](https://tilo.so/docs/install/#disk=radxa-zero-3e) | `radxa-zero-3e` | `rk3566-radxa-zero-3e.dtb` |
+| [ZERO 3W](https://tilo.so/docs/install/#disk=radxa-zero-3w) | `radxa-zero-3w` | `rk3566-radxa-zero-3w.dtb` |
+
+- [ROCK 3C](https://docs.radxa.com/en/rock3/rock3c) has a separate loader.
+  Stop if the board says ROCK 3A or 3B.
+- On the [ZERO 3](https://docs.radxa.com/en/zero/zero3), the 3E has an
+  Ethernet jack and the 3W does not. Connect the keyboard to the USB host
+  port. The two boards share a [loader that reads a hardware ID](https://github.com/u-boot/u-boot/blob/v2026.07/board/radxa/zero3-rk3566/zero3-rk3566.c).
+  This identifies the board for U-Boot. It cannot change the Linux tree
+  already embedded in the image.
+
+[Download the matching disk](#download-a-development-disk) and write it
+to a spare microSD card of at least 32 GB. Keep the original card for
+recovery. Power off before swapping cards. If the board starts its existing
+system instead, stop and check the boot order. Leave eMMC intact.
+For the first boot, test HDMI and USB input before relying on networking.
+On the 3W, plan for offline setup.
+
 ## Rockchip RK3588 family
 
 Read the model printed on the board before downloading a disk. If the
@@ -1383,7 +1411,8 @@ line makes a stuck CPU panic.
 ### Development SD images
 
 Choose the exact profile from the Raspberry Pi table above, the
-[Orange Pi 3B table](#orange-pi-3b) or the
+[Orange Pi 3B table](#orange-pi-3b), the
+[Radxa RK3566 table](#radxa-rock-3c-zero-3e-and-zero-3w) or the
 [RK3588 table](#rockchip-rk3588-family).
 Use a spare card of at least
 32 GB for the 16 GiB disk. **Writing the image erases the card.** This is a
