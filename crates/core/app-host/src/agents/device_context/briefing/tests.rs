@@ -462,11 +462,19 @@ fn a_citation_cannot_resolve_missing_competing_or_conditional_evidence() {
             Err(AnalysisHold::Incomplete)
         );
     }
-    for excerpt in ["", "   ", "!!!", "The assignment is unconfirmed."] {
+    let timed = "2020-01-03T11:00:00Z";
+    for (date, excerpt) in [
+        (timed, ""),
+        (timed, "   "),
+        (timed, "!!!"),
+        (timed, "The assignment is unconfirmed."),
+        (timed, "Quoted from Lin: I prefer early meetings."),
+        ("2020-01-03", "The press is in the yard."),
+    ] {
         let sections = DeviceContextSections {
             notes: Some(vec![NoteItem {
                 origin: Some(NoteOrigin::AppleNotes),
-                modified_iso: "2020-01-03T11:00:00Z".into(),
+                modified_iso: date.into(),
                 title: "Personal notes".into(),
                 excerpt: excerpt.into(),
                 ..Default::default()

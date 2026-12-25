@@ -54,7 +54,7 @@ async fn facts(owner: &Member) -> learned::Facts {
     serde_json::from_value(call(owner, learned::target(learned::LIST), json!({})).await).unwrap()
 }
 
-fn words(request: &ModelRequest, role: Role) -> String {
+pub(super) fn words(request: &ModelRequest, role: Role) -> String {
     request
         .messages
         .iter()

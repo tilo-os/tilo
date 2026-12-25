@@ -163,13 +163,12 @@ pub(super) fn profile_evidence(s: &DeviceContextSections, observed: i64) -> Devi
 }
 
 fn check_coverage(sections: &DeviceContextSections) -> Result<(), AnalysisHold> {
-    let note = sections.notes.iter().flatten().any(|n| {
-        sources::usable_statement(&n.excerpt)
-            && !n
-                .modified_iso
-                .parse::<jiff::Timestamp>()
-                .is_ok_and(|at| at.as_millisecond() > tilo_clock::unix_now_ms_i64())
-    });
+    // Keep documentary context in the prompt. Only a row eligible for
+    // reviewed_note can justify offering a paid review on its own.
+    let now = tilo_clock::unix_now_ms_i64();
+    let note = sections
+        .note_slots()
+        .any(|(_, n)| n.profile_excerpt(now) && sources::usable_statement(&n.excerpt));
     let repeated = sections
         .calendar
         .iter()

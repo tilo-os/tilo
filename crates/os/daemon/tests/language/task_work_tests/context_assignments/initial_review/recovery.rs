@@ -503,6 +503,79 @@ fn retry_without_notes_discloses_only_the_saved_selection() {
     });
 }
 
+// Full signed snapshots from the same sender, with and without a second
+// document. The receipt is useful context but cannot establish a lasting fact.
+const RECEIPT: &str = "Paid 12/24/2026";
+
+async fn saved_receipt(host: &Host, mixed: bool) -> (Mac, Member, Arc<ScriptedProvider>) {
+    let (mac, owner, first) = setup(host).await;
+    limit(host, &owner, 50_000_000).await;
+    let mut batch = scan(false).remove(0);
+    let rows = batch["sections"]["notes"].as_array_mut().unwrap();
+    rows[0] = json!({"title":"Receipt","folder":"Screenshots & Receipts",
+        "modifiedIso":"2026-12-24T11:00:00Z","excerpt":RECEIPT});
+    let digest = if mixed {
+        "1e1009526ba3d4de979c5ce2f715ab237515bc623219a438fc32cd325a03aacb"
+    } else {
+        rows.truncate(1);
+        "36b32339d20e4df7f5f58e00d1224bfde9d9719287689136b09907d271db54c7"
+    };
+    batch["contentHash"] = json!(digest);
+    failed(host, &mac, &owner, &first, vec![batch]).await;
+    close(owner).await;
+    let saved = ScriptedProvider::answering([]);
+    restart(host, &saved).await;
+    let owner = mac.connect(host).await;
+    assert_eq!(balance(host), (12, 0));
+    (mac, owner, saved)
+}
+
+#[test]
+fn documentary_context_alone_cannot_offer_or_charge_for_a_saved_review() {
+    host::run(|host| async move {
+        let (mac, owner, script) = Box::pin(saved_receipt(&host, false)).await;
+        assert_eq!(
+            offer(&host, &mac, &owner).await,
+            json!({"state":"held","reason":"incomplete"})
+        );
+        assert!(script.asked().is_empty());
+        assert_eq!(balance(&host), (12, 0));
+        assert!(facts(&owner).await.facts.is_empty());
+        close(owner).await;
+    });
+}
+
+#[test]
+fn a_saved_review_can_use_the_receipt_but_only_publish_the_supported_fact() {
+    host::run(|host| async move {
+        let (mac, owner, script) = Box::pin(saved_receipt(&host, true)).await;
+        let request = approval(&offer(&host, &mac, &owner).await);
+        assert!(script.asked().is_empty());
+        outline(&script);
+        let answer = json!({"facts":[
+            {"text":RECEIPT,"source":"[src:note-001]"},
+            {"text":SECOND,"source":"[src:note-002]"}
+        ]});
+        for _ in 0..2 {
+            script.then(Reply::text(&answer.to_string()).costing(1));
+        }
+        let result = mac.ask(&host, &owner, context::ANALYZE_ONCE, request).await;
+        assert_eq!(result, json!({"state":"learned","facts":1}));
+        let calls = script.asked();
+        assert_eq!(calls.len(), 7);
+        for call in &calls[2..] {
+            let input = super::profile::words(&call.request, Role::User);
+            assert!(input.contains(RECEIPT) && input.contains(SECOND));
+        }
+        assert_eq!(balance(&host), (19, 0));
+        let kept = facts(&owner).await;
+        assert_eq!(kept.facts.len(), 1);
+        assert_eq!(kept.facts[0].text, SECOND);
+        assert!(kept.facts[0].source.ends_with("[src:note-002]"));
+        close(owner).await;
+    });
+}
+
 #[test]
 fn fresh_split_profile_spent_even_when_the_approved_review_fails() {
     host::run(|host| async move {
