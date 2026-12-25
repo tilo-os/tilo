@@ -6,7 +6,7 @@ use serde_json::json;
 use tilo_actions::remote::person_device_context::{
     AiChatCandidateItem, AppUsageItem, AppsData, BrowsingData, CalendarData, CalendarEventItem,
     ContactItem, DevAuthBinding, DeviceContextSections, FileProjectItem, MailThreadItem,
-    MessageThreadItem, NoteItem, ProfileData, ReminderItem, WebPageItem,
+    MessageThreadItem, NoteItem, NoteOrigin, ProfileData, ReminderItem, WebPageItem,
 };
 
 const OMIT: &str = "field-outside-the-projection";
@@ -62,6 +62,8 @@ fn saved() -> DeviceContextSections {
             },
         ]),
         notes: Some(vec![NoteItem {
+            origin: Some(NoteOrigin::AppleNotes),
+            modified_iso: "2020-01-03T11:00:00Z".into(),
             title: "Indigo pattern".into(),
             excerpt: "I keep spare thread in the sample drawer.".into(),
             ..Default::default()
@@ -123,6 +125,8 @@ fn only_enabled_profile_evidence_reaches_the_audit_and_critique() {
         "A quote “",
     ] {
         raw.notes.as_mut().unwrap().push(NoteItem {
+            origin: Some(NoteOrigin::AppleNotes),
+            modified_iso: "2020-01-03T11:00:00Z".into(),
             title: "Notes".into(),
             excerpt: format!("{excerpt}{OMIT}"),
             ..Default::default()
@@ -169,7 +173,8 @@ fn no_unpriced_overflow_or_expired_call_and_no_larger_output_than_declared() {
         Err(AnalysisHold::Incomplete)
     );
     let mut s = saved();
-    s.notes.as_mut().unwrap()[0].excerpt = "We wrote the report. ".repeat(380);
+    s.notes.as_mut().unwrap()[0].excerpt = "We wrote the report. ".repeat(60);
+    s.notes = Some(vec![s.notes.unwrap().remove(0); 7]);
     assert!(matches!(
         Prepared::new(&s, observed()).and_then(|p| p.estimate(&model)),
         Err(AnalysisHold::Incomplete)
@@ -259,7 +264,7 @@ fn volume_cannot_turn_locale_or_other_speakers_into_personal_evidence() {
 
 #[test]
 fn the_critical_review_must_agree_with_the_source_property() {
-    let sections = evidence::approved(&saved()).unwrap();
+    let sections = evidence::approved(&saved(), observed()).unwrap();
     let model = |tool: &str| {
         serde_json::from_value::<DistillOutput>(json!({
         "lifeSummary":"A new program [src:file-001]",
@@ -291,15 +296,16 @@ fn a_long_note_and_recurring_calendar_entry_yield_independently_checkable_proper
     let mut raw = saved();
     raw.notes = Some(vec![NoteItem {
         title: "Meeting notes".into(),
-        origin: Some(tilo_actions::remote::person_device_context::NoteOrigin::AppleNotes),
+        origin: Some(NoteOrigin::AppleNotes),
         folder: "Private cabinet".into(),
         excerpt: format!(
             "{} {STATEMENT} Printed maps leave out the covered entrance.",
-            "We inspected the weaving frames. ".repeat(95)
+            "工房の織機を点検しました。 ".repeat(87)
         ),
-        modified_iso: "2024-06-07T10:00:00Z".into(),
+        modified_iso: "2019-06-07T10:00:00Z".into(),
     }]);
     let prepared = Prepared::new(&raw, observed()).unwrap();
+    assert!(prepared.base.len() > 3000);
     let model = |quote: &str, claim: &str| {
         serde_json::from_value::<DistillOutput>(json!({
             "lifeSummary":"Workshops [src:note-001]\nWeaving [src:cal-002]",
@@ -310,7 +316,12 @@ fn a_long_note_and_recurring_calendar_entry_yield_independently_checkable_proper
     };
     let draft = model(STATEMENT, "A weaving group meets here.");
     let mut review = model(STATEMENT, "This is a recurring calendar event.");
+    // The model selected two occurrences of the same recurring event.
+    let mut again = model(STATEMENT, "Recurring").facts.remove(1);
+    again.source = "[src:cal-001]".into();
+    review.facts.push(again);
     ground(&prepared.evidence, &draft, &mut review).unwrap();
+    assert!(review.life_summary.contains("author unknown"));
     assert_eq!(review.facts.len(), 2);
     assert!(review.life_summary.contains("2 entries"));
     assert!(!review.life_summary.contains("meets here"));
@@ -363,6 +374,8 @@ fn the_critique_can_supply_ordinary_cited_facts_without_a_summary_or_value_slot(
     ] {
         let sections = DeviceContextSections {
             notes: Some(vec![NoteItem {
+                origin: Some(NoteOrigin::AppleNotes),
+                modified_iso: "2020-01-03T11:00:00Z".into(),
                 title: "Personal notes".into(),
                 excerpt: excerpt.into(),
                 ..Default::default()
@@ -427,6 +440,8 @@ fn a_citation_cannot_resolve_missing_competing_or_conditional_evidence() {
     ] {
         let sections = DeviceContextSections {
             notes: Some(vec![NoteItem {
+                origin: Some(NoteOrigin::AppleNotes),
+                modified_iso: "2020-01-03T11:00:00Z".into(),
                 title: "Personal notes".into(),
                 excerpt: excerpt.into(),
                 ..Default::default()
@@ -443,6 +458,8 @@ fn a_citation_cannot_resolve_missing_competing_or_conditional_evidence() {
     for excerpt in ["", "   ", "!!!", "The assignment is unconfirmed."] {
         let sections = DeviceContextSections {
             notes: Some(vec![NoteItem {
+                origin: Some(NoteOrigin::AppleNotes),
+                modified_iso: "2020-01-03T11:00:00Z".into(),
                 title: "Personal notes".into(),
                 excerpt: excerpt.into(),
                 ..Default::default()
@@ -454,4 +471,78 @@ fn a_citation_cannot_resolve_missing_competing_or_conditional_evidence() {
             Err(AnalysisHold::Incomplete)
         ));
     }
+}
+
+#[test]
+fn no_review_from_unattributed_or_future_notes_and_zero_minute_app_guesses() {
+    let mut s = DeviceContextSections {
+        apps: Some(AppsData {
+            apps: vec![AppUsageItem {
+                name: "Loom".into(),
+                minutes_30d: 0,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert!(matches!(
+        Prepared::new(&s, observed()),
+        Err(AnalysisHold::Incomplete)
+    ));
+    let mut notes = Vec::new();
+    for folder in [
+        "Notes",
+        "Workshop",
+        "AI Activity",
+        "Screenshots & Receipts",
+        "Voice Memos",
+        "Wispr Flow Meetings",
+    ] {
+        notes.push(NoteItem {
+            title: "Workshop".into(),
+            folder: folder.into(),
+            modified_iso: "2020-01-02T09:00:00Z".into(),
+            excerpt: format!("The wrapping paper is in the {OMIT} drawer."),
+            ..Default::default()
+        });
+    }
+    notes.push(NoteItem {
+        origin: Some(NoteOrigin::AppleNotes),
+        modified_iso: "2020-04-04T22:00:00Z".into(),
+        ..notes[0].clone()
+    });
+    s.notes = Some(notes);
+    assert!(matches!(
+        Prepared::new(&s, observed()),
+        Err(AnalysisHold::Incomplete)
+    ));
+    let line = "Proof sheets are stored in the violet drawer.";
+    let rows = s.notes.as_mut().unwrap();
+    rows.push(NoteItem {
+        origin: Some(NoteOrigin::AppleNotes),
+        excerpt: line.into(),
+        ..rows[0].clone()
+    });
+    let prepared = Prepared::new(&s, observed()).unwrap();
+    for text in [
+        &prepared.base,
+        &prepared.shards.projects_input,
+        &prepared.shards.people_input,
+        &prepared.shards.goals_input,
+    ] {
+        assert!(!text.contains(OMIT));
+    }
+    let mut critique: DistillOutput = serde_json::from_value(json!({"facts":[
+        {"text":line,"source":"Notes [src:note-001]"},
+        {"text":line,"source":"Notes [src:note-008]"},
+        {"text":"I prefer violet.","source":"[src:note-008]"},
+        {"text":"Uses Loom.","value":"Loom","source":"[src:apps]"}
+    ]}))
+    .unwrap();
+    ground(&prepared.evidence, &DistillOutput::default(), &mut critique).unwrap();
+    assert_eq!(critique.facts.len(), 1);
+    assert_eq!(critique.facts[0].text, line);
+    assert_eq!(critique.facts[0].source, "[src:note-008]");
+    assert!(!critique.life_summary.contains("prefer"));
 }

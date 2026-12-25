@@ -8,7 +8,7 @@ use super::super::{
 use tilo_actions::remote::person_device_context::{
     AnalysisHold::{self, Incomplete},
     AppUsageItem, AppsData, CalendarData, CalendarEventItem, DeviceContextSections,
-    FileProjectItem, MAX_SUMMARY_BYTES, NoteItem, ProfileData, ReminderItem,
+    FileProjectItem, MAX_SUMMARY_BYTES, NoteItem, NoteOrigin, ProfileData, ReminderItem,
 };
 use tilo_person_services::person_device_context::{
     analysis::supported_relations, open_loops::scan_src_tokens,
@@ -90,15 +90,25 @@ fn field(text: &str) -> String {
     }
 }
 
-fn approved_note(note: &NoteItem) -> NoteItem {
-    if !shareable(&note.title)
+fn approved_note(note: &NoteItem, observed: i64) -> NoteItem {
+    // The historical Notes bucket also holds transcripts, screenshots and
+    // other imports. Only a direct collector marks a row. Never guess based
+    // on a folder, a title or a plausible-looking first-person statement.
+    if note.origin != Some(NoteOrigin::AppleNotes)
+        || !note
+            .modified_iso
+            .parse::<jiff::Timestamp>()
+            .is_ok_and(|at| (1..=observed).contains(&at.as_millisecond()))
+        || !shareable(&note.title)
         || !shareable(&note.excerpt)
         || note.excerpt.len() > 8192
+        || note.excerpt.chars().count() > 1_500
         || note.excerpt.contains(['"', '“', '”', '«', '»'])
     {
         return NoteItem::default();
     }
     NoteItem {
+        origin: note.origin,
         title: note.title.clone(),
         modified_iso: field(&note.modified_iso),
         excerpt: note.excerpt.clone(),
@@ -128,7 +138,10 @@ fn approved_profile(p: &ProfileData) -> ProfileData {
     }
 }
 
-pub(super) fn approved(s: &DeviceContextSections) -> Result<DeviceContextSections, AnalysisHold> {
+pub(super) fn approved(
+    s: &DeviceContextSections,
+    observed: i64,
+) -> Result<DeviceContextSections, AnalysisHold> {
     let sections = DeviceContextSections {
         profile: s.profile.as_ref().map(approved_profile),
         files: s.files.as_ref().map(|items| {
@@ -148,10 +161,13 @@ pub(super) fn approved(s: &DeviceContextSections) -> Result<DeviceContextSection
                 })
                 .collect()
         }),
-        notes: s
-            .notes
-            .as_ref()
-            .map(|items| items.iter().take(250).map(approved_note).collect()),
+        notes: s.notes.as_ref().map(|items| {
+            items
+                .iter()
+                .take(250)
+                .map(|n| approved_note(n, observed))
+                .collect()
+        }),
         calendar: s.calendar.as_ref().map(|c| CalendarData {
             events: c
                 .events
@@ -220,7 +236,7 @@ fn check_coverage(sections: &DeviceContextSections) -> Result<(), AnalysisHold> 
         .apps
         .iter()
         .flat_map(|a| &a.apps)
-        .any(|a| !a.name.trim().is_empty());
+        .any(|a| a.minutes_30d > 0 && !a.name.trim().is_empty());
     if !note && !repeated && !usage && supported_relations(sections).is_empty() {
         return Err(Incomplete);
     }
@@ -241,7 +257,7 @@ fn activity(sections: &DeviceContextSections, source: &str, value: &str) -> Opti
             .iter()
             .filter(|a| a.name == value);
         let app = apps.next()?;
-        if apps.next().is_some() {
+        if app.minutes_30d == 0 || apps.next().is_some() {
             return None;
         }
         return Some(format!(
@@ -353,7 +369,7 @@ pub(super) fn ground(
                 };
                 if let Some(text) = sources::reviewed_note(sections, id, &claim) {
                     claim.text = text;
-                    selected.push(("From your notes", claim));
+                    selected.push(("Apple Notes excerpts (author unknown)", claim));
                 }
             }
         }
@@ -361,7 +377,7 @@ pub(super) fn ground(
     // The narrative may omit a citation or be entirely absent. It can
     // order independently grounded facts but cannot authorize any of them.
     selected.sort_by_key(|(_, f)| review.life_summary.find(&f.source).unwrap_or(usize::MAX));
-    if selected.is_empty() || selected.len() > MAX_FACTS_PER_DISTILL {
+    if selected.is_empty() {
         return Err(Incomplete);
     }
     review.relations = edges;
@@ -375,7 +391,10 @@ fn publish(
     let mut sections: Vec<(&str, Vec<String>)> = Vec::new();
     let mut seen = BTreeSet::new();
     for (heading, fact) in selected {
-        if !seen.insert(fact.text.to_lowercase())
+        if !seen.insert(fact.text.to_lowercase()) {
+            continue;
+        }
+        if seen.len() > MAX_FACTS_PER_DISTILL
             || fact.text.contains("src:")
             || clean_single_line(&fact.text, MAX_FACT) != fact.text
             || fact.text.chars().any(char::is_control)

@@ -322,7 +322,24 @@ pub(super) fn retains_section(first: &DeviceContextSections, next: &DeviceContex
     if for_section_fields!(same) {
         return true;
     }
-    let (Ok(first), Ok(next)) = (serde_json::to_value(first), serde_json::to_value(next)) else {
+    // A provenance tag cannot release a held record on an otherwise
+    // identical scan. It remains part of every real receipt and digest.
+    fn contents(sections: &DeviceContextSections) -> serde_json::Result<serde_json::Value> {
+        let mut value = serde_json::to_value(sections)?;
+        if let Some(notes) = value
+            .get_mut("notes")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for note in notes
+                .iter_mut()
+                .filter_map(serde_json::Value::as_object_mut)
+            {
+                note.remove("origin");
+            }
+        }
+        Ok(value)
+    }
+    let (Ok(first), Ok(next)) = (contents(first), contents(next)) else {
         // If the comparison is uncertain, keep the input isolated.
         return true;
     };
@@ -585,6 +602,11 @@ mod recovery_tests {
             serde_json::to_value(&mixed).unwrap()["notes"],
             legacy["notes"]
         );
+        let notes = |s: &DeviceContextSections| DeviceContextSections {
+            notes: s.notes.clone(),
+            ..Default::default()
+        };
+        assert!(retains_section(&notes(&mixed), &notes(&direct)));
         let mut unknown = wire.clone();
         unknown["notes"][0]["origin"] = json!("transcript");
         assert!(serde_json::from_value::<DeviceContextSections>(unknown).is_err());
