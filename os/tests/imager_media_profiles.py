@@ -242,6 +242,7 @@ if [[ -n $CHANGE ]]; then echo changed >> "$(dirname "$1")/$CHANGE"; fi
         checkout = self.root / "repo"
         for relative in (
             "tools/ci/publish/installer-release-medium.sh",
+            "tools/ci/publish/installer-release-package.sh",
             "tools/ci/publish/lib.sh", "tools/ci/publish/build-lib.sh",
             "apps/imager/packaging/package-install-medium.sh",
             "apps/imager/packaging/compress-raw.sh",
