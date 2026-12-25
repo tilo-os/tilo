@@ -850,3 +850,43 @@ async fn an_owner_edit_during_review_wins_without_partial_writes() {
         Ok(AnalysisStatus::Consumed)
     ));
 }
+
+#[tokio::test]
+async fn an_existing_owner_correction_cannot_be_bypassed_by_an_unkeyed_fact() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = crate::fixtures::hosting_device();
+    let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+    let s = PersonServices::of(host.workspaces());
+    let who = &owner.user_public_key;
+    let ws = crate::fixtures::hosted(host.workspaces()).await.0;
+    s.keep_dated_fact(
+        who,
+        &ws,
+        None,
+        &crate::person_learned::FactUpdate {
+            text: "Our presses now use kraft paper.".into(),
+            source: "My correction [src:note-001]".into(),
+            starts_on: None,
+            ends_on: None,
+            authority: crate::person_learned::FactAuthority::Person,
+        },
+    )
+    .unwrap();
+    let before = s.learned_version(&ws).unwrap();
+    assert!(
+        s.keep_reviewed_facts(
+            who,
+            &ws,
+            "scout",
+            before,
+            &[(
+                "Our presses use rag paper.".into(),
+                "[src:note-001]".into(),
+                None
+            )],
+            |_| panic!("conflicting receipt")
+        )
+        .is_err()
+    );
+    assert_eq!(before, s.learned_version(&ws).unwrap());
+}

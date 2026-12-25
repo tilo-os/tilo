@@ -353,8 +353,6 @@ fn replacing_an_offer_keeps_the_profile_but_changing_the_note_does_not() {
 
 #[test]
 fn first_profile_and_signed_chat_need_no_standing_task_permission() {
-    use super::{PersonServices, WORKSPACE_AGENT_CREATE};
-
     host::run(|host| async move {
         let owner = host.member("Notebook", host.workspace()).await;
         let create =
@@ -398,12 +396,11 @@ fn first_profile_and_signed_chat_need_no_standing_task_permission() {
         )
         .await;
         close(owner).await;
-        host.daemon().workspaces().stop();
-        host.restart().await;
         let fresh = ScriptedProvider::answering([]);
-        PersonServices::of(host.daemon().workspaces()).answer_models_with(fresh.clone());
+        restart(&host, &fresh).await;
         let owner = host.member("Chat", host.workspace()).await;
-        let who = tilo_member_types::MemberId::agent("scout", host.person());
+        assert_scout_member(&host, &owner).await;
+        let who = MemberId::agent("scout", host.person());
         call(
             &owner,
             RemoteActionTarget {
