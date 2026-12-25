@@ -390,15 +390,12 @@ view window(a: Assistant) {
     state place: Text = "/chat"
     state selected_skill: Option<chat.Skill> = .none
     state renaming_thread: Option<chat.Thread> = .none
-    // First login can open an existing workspace with skills or past chats.
-    // Offer the question directly, leaving an unfinished conversation alone.
+    // Setup belongs to the main chat. Threads keep their own drafts in Chat.
+    // Reopening the guide must leave a question in progress alone.
     on show setup_help "Help me set up Tilo" (icon: .list_checks): if main_draft.is_empty() {
         set(place, "/chat").then(set(guide, true)).then(set(main_draft, RichText(setup_question())))
     } else {
-        set(guide, true)
-            .then(
-                set(place, if place.starts_with("/thread/") { place } else { "/chat" }),
-            )
+        set(place, "/chat").then(set(guide, true))
     }
     on show work "Assigned work": set(place, "/work")
     on show main_chat "Main chat": set(place, "/chat")
@@ -1840,8 +1837,7 @@ view sub_agent_pane(
                     stop,
                     said,
                     place,
-                    pending_scope,
-                    pending_timed_out,
+                    set(pending_timed_out, "").then(set(pending_scope, place)),
                     active_reply,
                     replying,
                 )
@@ -2328,7 +2324,7 @@ view conversation(
         and not archived_view
         and ag.state != .paused
         and renaming_thread == .none
-    let guiding = said.is_empty() and thread == .none and guide
+    let guiding = thread == .none and guide
     ui.Docked(centre: opening and not guiding) {
         foot: {
             if archived_view {
@@ -2380,8 +2376,9 @@ view conversation(
                         stop,
                         said,
                         place,
-                        pending_scope,
-                        pending_timed_out,
+                        set(pending_timed_out, "")
+                            .then(set(pending_scope, place))
+                            .then(set(guide, false)),
                         active_reply,
                         replying,
                     )
@@ -2483,8 +2480,7 @@ view composer_bar(
     stop: Option<Action>,
     said: List<chat.Message>,
     place: State<Text>,
-    pending_scope: State<Text>,
-    pending_timed_out: State<Text>,
+    sent: Action,
     active_reply: Option<chat.Message>,
     replying: State<Option<chat.Message>>,
 ) {
@@ -2508,7 +2504,6 @@ view composer_bar(
                 chat.draft_files(d)
             }
             stack(gap: .tight) {
-                let sent = set(pending_timed_out, "").then(set(pending_scope, place))
                 if let t = thread {
                     if let d = draft {
                         std.composer_draft(

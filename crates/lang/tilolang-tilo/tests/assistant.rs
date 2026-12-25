@@ -308,6 +308,44 @@ fn setup_opens_an_unsent_draft_even_when_a_skill_replaces_the_starter() {
 }
 
 #[test]
+fn setup_in_an_existing_chat_keeps_the_draft_and_returns_to_history_after_send() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(&input, &Value::Rich(RichValue::from_text("First message")))
+        .unwrap();
+    open.poll_patches().unwrap();
+    open.fire(&input, "submit").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "First message");
+    let direct = conversation(&ada);
+    let before = ada.read(&direct, "messages");
+
+    let setup = tilo_app_id::assistant::SETUP_HELP
+        .strip_prefix("show-")
+        .unwrap();
+    assert!(open.show_place(setup).unwrap());
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "People and access");
+    let draft = Value::Rich(RichValue::from_text("Help me connect my laptop"));
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(&input, &draft).unwrap();
+    open.poll_patches().unwrap();
+    assert!(open.show_place(setup).unwrap());
+    open.poll_patches().unwrap();
+    assert_eq!(open.bound_value(&input), Some(draft));
+    assert_eq!(ada.read(&direct, "messages"), before);
+
+    open.fire(&input, "submit").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "First message");
+    assert_shows(&mut open, "Help me connect my laptop");
+    assert!(!shown(&mut open).iter().any(|s| s == "Close guide"));
+}
+
+#[test]
 fn leaving_model_setup_keeps_the_first_question_in_the_same_composer() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     models(&ada, false);
