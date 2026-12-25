@@ -104,7 +104,7 @@ async function snapshotAction(peer, entry, target, argument, options) {
 // A full review is one signed decision. Only a fresh passive offer read can
 // resolve an uncertain submit. Never use a retry ticket or a summary as proof.
 const reasons = new Set(['unverifiedUpload', 'deltaUpload', 'changed', 'unavailable', 'paused', 'withdrawn',
-  'alreadyAttempted', 'budget', 'incomplete', 'expired']);
+  'alreadyAttempted', 'spendLimitRequired', 'budget', 'incomplete', 'expired']);
 const sources = new Set(['profile', 'contacts', 'calendar', 'reminders', 'messages', 'notes', 'mail',
   'browsing', 'apps', 'files']);
 const fields = (value, names) => value != null && typeof value === 'object' && !Array.isArray(value) &&
@@ -125,8 +125,10 @@ function currentRecord(value) {
     Number.isFinite(new Date(recordedAtMs).getTime());
 }
 
-function analysisValue(value) {
+function analysisValue(value, submit) {
   switch (value?.state) {
+    case 'notStarted': return submit && fields(value, ['state', 'reason']) &&
+      reasons.has(value.reason) && value.reason !== 'alreadyAttempted';
     case 'held': return fields(value, ['state', 'reason']) && reasons.has(value.reason);
     case 'consumed': return fields(value, ['state']);
     case 'learned': return fields(value, ['state', 'facts']) &&
@@ -165,6 +167,8 @@ function analysisDevice(peer, entry) {
   let offer, latestRead;
   // A missing receipt may conceal a spend.
   let spent = false;
+  let pending;
+  const refused = new Set();
   return async (target, args, options) => {
     const fail = () => Object.assign(new Error('The analysis could not be verified.'), {code: 'unanswered'});
     const invocation = options?.invocation;
@@ -180,8 +184,11 @@ function analysisDevice(peer, entry) {
 
     // Disarm before dispatch, including a disconnect before the first receipt.
     if (!readback) {
-      if (submit) spent = true;
-      else latestRead = invocation;
+      if (submit) {
+        spent = true;
+        pending = invocation;
+        latestRead = undefined;
+      } else latestRead = invocation;
       offer = null;
     }
     const deadline = Date.now() + ACTION_TIMEOUT_MS;
@@ -199,12 +206,23 @@ function analysisDevice(peer, entry) {
       // Status has its own ordinary typed result. It cannot arm or consume an offer.
       if (readback) return reply;
       const value = reply?.output?.value;
-      if (reply.state !== 'succeeded' || !analysisValue(value)) throw fail();
+      if (reply.state !== 'succeeded' || !analysisValue(value, submit)) throw fail();
       // The host confirms only matching, durably saved facts. The native caller
       // reads the ordinary briefing separately before finishing onboarding.
-      if (value.state === 'consumed' || value.state === 'learned' || value.reason === 'alreadyAttempted') spent = true;
+      if (value.state === 'consumed' || value.state === 'learned' || value.reason === 'alreadyAttempted') {
+        pending = undefined;
+        spent = true;
+      }
+      if (value.state === 'notStarted') {
+        // A concurrent spent receipt wins. A read begun before this
+        // refusal may not restore the old offer or arm its replacement.
+        if (pending !== invocation) throw fail();
+        refused.add(args.offerId);
+        latestRead = pending = undefined;
+        spent = false;
+      }
       if (value.state === 'fullOffered') {
-        if (submit) throw fail();
+        if (submit || refused.has(value.offerId)) throw fail();
         if (!spent) offer = {id: value.offerId, expires: value.expiresAtMs};
       }
       return {invocation, state: 'succeeded', output: {value}};

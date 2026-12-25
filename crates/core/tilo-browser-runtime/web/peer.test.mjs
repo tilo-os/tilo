@@ -579,10 +579,53 @@ test('analysis only the latest passive read can arm a current choice', async () 
   assert.equal(sent.length, 3);
 });
 
+test('only an exact uncharged refusal allows a new choice with a fresh offer', async () => {
+  const replacement = {...offered, offerId: 'ab'.repeat(32)};
+  const declined = {state: 'notStarted', reason: 'changed'};
+  for (const result of [declined, {state: 'held', reason: 'changed'}, {state: 'consumed'},
+    {...declined, reason: 'alreadyAttempted'}, {...declined, reason: 'unknown'}, {...declined, facts: 1}]) {
+    const answers = [offered, result, offered, replacement, learned];
+    const {entry, sent} = await analysisSession(({Invoke}) =>
+      receipt(Invoke.invocation, completed(answers.shift())));
+    await readOffer(entry);
+    if (result !== declined && result.state === 'notStarted') await assert.rejects(learn(entry));
+    else assert.deepEqual((await learn(entry)).output.value, result);
+    await assert.rejects(learn(entry));
+    if (result === declined) await assert.rejects(readOffer(entry));
+    else await readOffer(entry);
+    await assert.rejects(learn(entry));
+    await readOffer(entry);
+    const submit = learn(entry, {...approval, offerId: replacement.offerId});
+    if (result === declined) assert.deepEqual((await submit).output.value, learned);
+    else await assert.rejects(submit);
+    assert.equal(sent.filter(m => m.Invoke.target.address.action === 'analyze-once').length,
+      result === declined ? 2 : 1);
+  }
+  const {entry} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(declined)));
+  await assert.rejects(readOffer(entry));
+});
+
+test('a concurrent spent status defeats even a correlated pre-claim refusal', async () => {
+  let deliver;
+  const answers = [offered, {state: 'consumed'}, {...offered, offerId: 'ef'.repeat(32)}];
+  const {entry} = await analysisSession(({Invoke}) => Invoke.target.address.action === 'analysis-offer'
+    ? receipt(Invoke.invocation, completed(answers.shift())) : new Promise(resolve => {
+      deliver = () => resolve(receipt(Invoke.invocation, completed({state: 'notStarted', reason: 'changed'})));
+    }));
+  await readOffer(entry);
+  const rejected = assert.rejects(learn(entry));
+  await settle();
+  await readOffer(entry);
+  deliver();
+  await rejected;
+  const fresh = await readOffer(entry);
+  await assert.rejects(learn(entry, {...approval, offerId: fresh.output.value.offerId}));
+});
+
 test('analysis unchanged passive states never trigger another version or a spend', async () => {
   let value;
   const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(value)));
-  for (const reason of ['deltaUpload', 'unverifiedUpload', 'changed', 'withdrawn', 'paused', 'budget',
+  for (const reason of ['deltaUpload', 'unverifiedUpload', 'changed', 'withdrawn', 'paused', 'spendLimitRequired', 'budget',
     'expired', 'incomplete', 'alreadyAttempted', 'unavailable']) {
     value = {state: 'held', reason};
     assert.deepEqual((await readOffer(entry)).output.value, value);
@@ -590,7 +633,7 @@ test('analysis unchanged passive states never trigger another version or a spend
   }
   value = {state: 'held', reason: 'other'};
   await assert.rejects(readOffer(entry));
-  assert.equal(sent.length, 11);
+  assert.equal(sent.length, 12);
   assert.ok(sent.every(m => m.Invoke.target.address.action === 'analysis-offer' && m.Invoke.argument.Json.version === 3));
 });
 

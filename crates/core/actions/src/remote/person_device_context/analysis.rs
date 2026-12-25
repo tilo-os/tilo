@@ -52,6 +52,7 @@ pub enum AnalysisHold {
     Budget,
     Incomplete,
     Expired,
+    SpendLimitRequired,
 }
 
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +84,11 @@ pub enum AnalysisStatus {
     Consumed,
     Learned {
         facts: u32,
+    },
+    /// Only a signed refusal of this submission before the claim can
+    /// authorize showing a fresh choice. A passive read never returns it.
+    NotStarted {
+        reason: AnalysisHold,
     },
 }
 
