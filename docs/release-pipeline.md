@@ -474,9 +474,16 @@ t test --rev HEAD --detach \
 
 Use `t follow --phases RUN_ID` with the returned ID. All five ARM64 images
 share the independent browser build. For one laptop, name just its two
-checks. Later runs can reuse that build while its inputs stay the same.
+checks.
 The board rehearsals verify assembly and packaging. Boot, display and
 recovery still need testing on each physical model.
+
+If a release compiles again after a rehearsal, check the publication run
+with `t why-miss --run RUN_ID --check os-compile-release-aarch64`. A changed
+file or build image can explain a miss. If the keys match, check which
+cache holds the result. Protected release tags read only the stable cache.
+An identical result from a working tree or `main` cannot supply a release.
+Use the same command with `os-chromium-aarch64` for the shared browser build.
 
 To publish, substitute the reviewed tag for `TAG` in
 `t dispatch publish-os-release --repo tilo --ref tag:TAG --publish`.
@@ -514,6 +521,11 @@ The checks run `tools/ci/publish/os-release.sh` in stages:
   nested virtualization out of the image import and disk installation.
   Signing requires both steps. Hardware-specific kernels need their own
   device trees and cannot be booted on the generic virtual machine.
+- The next VM receives the sealed image as an OCI layout. It keeps the
+  installed image configuration and reuses compressed layers after checking
+  that the original filesystem layers still appear in order at the start of
+  the image. Look for `TILO_SEAL_TIMING` in the install log to distinguish
+  the initial import from this export.
 - For encrypted installs, `prepare-install` keeps the ordinary boot entry
   intact and prepares a second UKI under `/boot/tilo-target`. Both identify
   the same composefs tree. The second also mounts the partition labelled
