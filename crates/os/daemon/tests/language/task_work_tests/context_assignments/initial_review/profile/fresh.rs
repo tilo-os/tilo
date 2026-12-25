@@ -1,5 +1,7 @@
 //! A paired device goes through the ordinary upload attempt. Only the provider
 //! replies are scripted, including mistakes made despite the source labels.
+mod synthesis;
+
 use super::*;
 
 const OCR: &str = "I manage the night shift at Copperstrand Hospital.";
@@ -30,6 +32,7 @@ fn output(script: &ScriptedProvider, answer: Value) {
     for _ in 0..3 {
         script.then(Reply::text("{}"));
     }
+    script.then(Reply::text(r#"{"people":[]}"#));
     let company =
         json!({"relations":answer.get("relations").cloned().unwrap_or_else(|| json!([]))});
     script.then(Reply::text(&company.to_string()));
@@ -127,7 +130,7 @@ fn the_first_profile_uses_measured_activity_and_direct_documentary_evidence() {
             assert!(!untrusted(&data.to_string()), "{data}");
         }
         let calls = script.asked();
-        assert_eq!(calls.len(), 6);
+        assert_eq!(calls.len(), 7);
         let mut saw_mixed = false;
         for asked in &calls {
             for message in &asked.request.messages {
@@ -272,7 +275,7 @@ fn matching_an_earlier_title_cannot_authorize_an_import_to_edit_a_property() {
         assert_eq!(latest.facts[0].id, kept.facts[0].id);
         assert_eq!(latest.facts[0].text, next);
         assert_eq!(latest.facts[0].source, kept.facts[0].source);
-        assert_eq!(script.asked().len(), 8);
+        assert_eq!(script.asked().len(), 9);
         close(owner).await;
     });
 }

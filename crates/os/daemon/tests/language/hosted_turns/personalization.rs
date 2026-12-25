@@ -123,6 +123,8 @@ impl ModelProvider for Labels {
         let user = words(call.request, Role::User);
         let reply = if !call.json_object {
             reply_to(&user, &system)
+        } else if system.contains("rejectedNonEntities") {
+            r#"{"people":[]}"#.to_owned()
         } else if let Shape::Booking { grouped } = self.1 {
             booking(&user, grouped)
         } else {
@@ -353,7 +355,7 @@ fn edited_note(shape: Shape) {
         let model = start(host, &owner, shape).await;
         let before = upload(host, &owner, OLD, "2026-12-22T09:00:00Z").await;
         assert_eq!(before["facts"].as_array().unwrap().len(), 2);
-        assert_eq!(model.0.asked().len(), 6);
+        assert_eq!(model.0.asked().len(), 7);
         assert_eq!(chat(host, &owner, &model, FIRST).await, labels(OLD));
         restart(host, owner, &model).await;
         let owner = connect().await;
@@ -371,8 +373,8 @@ fn edited_note(shape: Shape) {
             );
         }
         let calls = model.0.asked();
-        assert_eq!(calls.len(), 9);
-        let review = &calls[8];
+        assert_eq!(calls.len(), 10);
+        let review = &calls[9];
         assert!(review.protected && review.request.tools.is_empty());
         assert_eq!(review.request.max_output_tokens, 3072);
         let input = words(&review.request, Role::User);
@@ -387,7 +389,7 @@ fn edited_note(shape: Shape) {
         let reopened = chat(host, &owner, &model, SECOND).await;
         assert_eq!((immediate, reopened), (labels(NEW), labels(NEW)));
         assert_ne!(before["revision"], after["revision"]);
-        assert_eq!(model.0.asked().len(), 11);
+        assert_eq!(model.0.asked().len(), 12);
         if matches!(shape, Shape::Grouped) {
             let partial = upload(host, &owner, CONFLICT, "2026-12-24T11:00:00Z").await;
             let facts = partial["facts"].as_array().unwrap();
@@ -396,7 +398,7 @@ fn edited_note(shape: Shape) {
             restart(host, owner, &model).await;
             let owner = connect().await;
             assert_eq!(chat(host, &owner, &model, SECOND).await, "JUNO-929af92b");
-            assert_eq!(model.0.asked().len(), 13);
+            assert_eq!(model.0.asked().len(), 14);
             owner.endpoint().close().await;
         } else {
             owner.endpoint().close().await;
@@ -461,7 +463,7 @@ fn review_booking(
             sync_note(host, &owner, &note(old, true), true).await;
             let facts = action(&owner, learned::target(learned::LIST), json!({})).await;
             assert_eq!(facts["facts"][0]["text"], old);
-            assert_eq!(model.0.asked().len(), 6);
+            assert_eq!(model.0.asked().len(), 7);
         }
         let ready = sync_note(
             host,
@@ -471,7 +473,7 @@ fn review_booking(
         )
         .await;
         let calls = model.0.asked();
-        assert_eq!(calls.len(), if prior.is_some() { 7 } else { 6 });
+        assert_eq!(calls.len(), if prior.is_some() { 8 } else { 7 });
         let review = calls.last().unwrap();
         assert!(review.protected && review.request.tools.is_empty());
         assert!(words(&review.request, Role::User).contains(latest));

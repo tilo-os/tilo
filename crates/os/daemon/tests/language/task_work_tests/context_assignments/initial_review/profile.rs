@@ -13,7 +13,7 @@ use tilo_actions::remote::{
     RemoteActionTarget, WORKSPACE_AGENT_CREATE, WORKSPACE_AGENT_UPDATE, person_day,
 };
 use tilo_member_types::MemberId;
-use tilo_person_services::model_answers::protocol::{Content, Role};
+use tilo_person_services::model_answers::protocol::{Content, ModelRequest, Role};
 use tilo_person_services::person_learned as learned;
 
 const FIRST: &str = "I teach pottery at Cedar Hall.";
@@ -30,11 +30,13 @@ fn note() -> Value {
 }
 
 fn profile(script: &ScriptedProvider, malformed: bool) {
-    // The three parallel sorts and the company outline. A mistaken quick
-    // review can also parse the first answer and report success.
-    for _ in 0..4 {
+    // A quick review could parse the first answer too. Check the number of
+    // billed turns as well as what survives the full profile and restart.
+    for _ in 0..3 {
         script.then(Reply::text(r#"{"callsToAction":[]}"#).costing(1));
     }
+    script.then(Reply::text(r#"{"people":[]}"#).costing(1));
+    script.then(Reply::text("{}").costing(1));
     if malformed {
         script.then(Reply::text("[").costing(1));
         return;
@@ -50,6 +52,19 @@ fn profile(script: &ScriptedProvider, malformed: bool) {
 
 async fn facts(owner: &Member) -> learned::Facts {
     serde_json::from_value(call(owner, learned::target(learned::LIST), json!({})).await).unwrap()
+}
+
+fn words(request: &ModelRequest, role: Role) -> String {
+    request
+        .messages
+        .iter()
+        .filter(|m| m.role == role)
+        .flat_map(|m| &m.content)
+        .filter_map(|part| match part {
+            Content::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 async fn check_chat(host: &Host, owner: &Member, script: &ScriptedProvider) {
@@ -72,17 +87,7 @@ async fn check_chat(host: &Host, owner: &Member, script: &ScriptedProvider) {
     })
     .await;
     assert_eq!(asked.len(), before + 1);
-    let system = asked[before]
-        .request
-        .messages
-        .iter()
-        .filter(|m| m.role == Role::System)
-        .flat_map(|m| &m.content)
-        .filter_map(|part| match part {
-            Content::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<String>();
+    let system = words(&asked[before].request, Role::System);
     assert!(system.contains(&format!("{FIRST} (from: {SOURCE})")));
     assert!(!system.contains("src:note-999"));
 }
@@ -138,8 +143,8 @@ fn check_profile(recover: bool) {
             owner = host.member("Returning owner", host.workspace()).await;
             call(&owner, context::target(context::SYNC), note()).await;
             assert_eq!(offer(&owner).await, args);
-            assert_eq!(model.script.asked().len(), 5);
-            assert_eq!(balance(&host), (5, 0));
+            assert_eq!(model.script.asked().len(), 6);
+            assert_eq!(balance(&host), (6, 0));
             profile(&model.script, false);
             let ack = call(&owner, context::target(context::DISTILL), args.clone()).await;
             assert_eq!(ack["introHeld"], false);
@@ -172,7 +177,7 @@ fn check_profile(recover: bool) {
         if let Some(args) = retry {
             reject(&owner, args, "already completed").await;
         }
-        let calls = if recover { 11 } else { 6 };
+        let calls = if recover { 13 } else { 7 };
         assert_eq!(model.script.asked().len(), calls);
         assert_eq!(balance(&host), (u64::try_from(calls).unwrap(), 0));
         check_chat(&host, &owner, &model.script).await;
@@ -325,8 +330,8 @@ fn replacing_an_offer_keeps_the_profile_but_changing_the_note_does_not() {
         let failed = offer(&owner).await;
         assert_ne!(failed, renewed);
         assert!(facts(&owner).await.facts.is_empty());
-        assert_eq!(model.script.asked().len(), 10);
-        assert_eq!(balance(&host), (10, 0));
+        assert_eq!(model.script.asked().len(), 12);
+        assert_eq!(balance(&host), (12, 0));
 
         let quick = Reply::text(r#"{"callsToAction":[]}"#).costing(1);
         model.script.then(quick.clone());
@@ -334,7 +339,7 @@ fn replacing_an_offer_keeps_the_profile_but_changing_the_note_does_not() {
         assert_ne!(changed["devices"][0]["contentHash"], hash);
         reviewed(&host).await;
         reject(&owner, failed, "different note").await;
-        assert_eq!(model.script.asked().len(), 11);
+        assert_eq!(model.script.asked().len(), 13);
 
         // A genuine update to a reviewed note and its own explicit retry
         // both use just one call, even if a different intro is now on hold.
@@ -351,8 +356,8 @@ fn replacing_an_offer_keeps_the_profile_but_changing_the_note_does_not() {
         model.script.then(quick);
         call(&owner, context::target(context::DISTILL), retry).await;
         reviewed(&host).await;
-        assert_eq!(model.script.asked().len(), 13);
-        assert_eq!(balance(&host), (13, 0));
+        assert_eq!(model.script.asked().len(), 15);
+        assert_eq!(balance(&host), (15, 0));
         assert!(facts(&owner).await.facts.is_empty());
         close(owner).await;
     });
@@ -418,7 +423,7 @@ fn first_profile_and_signed_chat_need_no_standing_task_permission() {
         )
         .await;
         check_chat(&host, &owner, &fresh).await;
-        assert_eq!(script.asked().len(), 6);
+        assert_eq!(script.asked().len(), 7);
         assert_eq!(fresh.asked().len(), 1);
         close(owner).await;
     });
