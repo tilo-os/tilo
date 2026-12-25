@@ -368,6 +368,61 @@ const readOffer = (entry, options = strictCall()) => entry.invoke(offerTarget, {
 const learn = (entry, args = approval, options = strictCall()) => entry.invoke(submitTarget, args, options);
 const learned = {state: 'learned', facts: 4};
 
+const originRequest = {version: 3, checkNoteOrigin: 'appleNotes'};
+const supportsOrigin = {state: 'noteOriginSupported', version: 3, noteOrigin: 'appleNotes'};
+const checkOrigin = (entry, options = strictCall()) => entry.invoke(offerTarget, originRequest, options);
+
+test('a signed origin check neither obtains nor consumes a saved review', async () => {
+  const {entry, sent, runtime} = await analysisSession(({Invoke}) => receipt(Invoke.invocation,
+    completed(Invoke.argument.Json.checkNoteOrigin ? supportsOrigin :
+      Invoke.target.address.action === 'analysis-offer' ? offered : learned)));
+  await assert.rejects(checkOrigin(entry)); // Old compiled peer.
+  runtime.peer.analysisNoteOrigin = true;
+  const options = strictCall();
+  assert.deepEqual((await checkOrigin(entry, options)).output.value, supportsOrigin);
+  await assert.rejects(checkOrigin(entry, options));
+  await assert.rejects(learn(entry));
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].Invoke.argument.Json, originRequest);
+  await readOffer(entry);
+  await checkOrigin(entry);
+  assert.deepEqual((await learn(entry)).output.value, learned);
+  await checkOrigin(entry);
+  await readOffer(entry);
+  await assert.rejects(learn(entry));
+  assert.equal(sent.length, 6);
+});
+
+test('only a current correlated origin proof can authorize sending provenance', async () => {
+  for (const observed of [true, false]) {
+    for (const value of [supportsOrigin, offered, learned, {state: 'held', reason: 'spendLimitRequired'},
+      {state: 'held', reason: 'unverifiedUpload'}, {...supportsOrigin, noteOrigin: null},
+      {...supportsOrigin, version: 2}, {...supportsOrigin, reason: 'changed'}]) {
+      const {entry, runtime} = await analysisSession(({Invoke, Observe}) => Invoke
+        ? receipt(Invoke.invocation, observed ? 'Accepted' : completed(value))
+        : update(Observe.invocation, {state: 'succeeded', output: {value}}));
+      runtime.peer.analysisNoteOrigin = true;
+      if (value === supportsOrigin) {
+        assert.deepEqual((await checkOrigin(entry)).output.value, value);
+        await assert.rejects(readOffer(entry));
+      } else await assert.rejects(checkOrigin(entry));
+    }
+  }
+  for (const change of ['origin', 'host', 'support', 'uuid', 'retire']) {
+    const {entry, peer, runtime} = await analysisSession(async ({Invoke, Observe}) => {
+      if (Invoke) return receipt(Invoke.invocation);
+      if (change === 'origin') peer.origin = 'https://other.example';
+      if (change === 'host') peer.host.hostCert.device_public_key = [2];
+      if (change === 'support') runtime.peer.analysisNoteOrigin = false;
+      if (change === 'retire') await peer.dispose();
+      return update(change === 'uuid' ? 'wrong' : Observe.invocation,
+        {state: 'succeeded', output: {value: supportsOrigin}});
+    });
+    runtime.peer.analysisNoteOrigin = true;
+    await assert.rejects(checkOrigin(entry), {code: 'unanswered'});
+  }
+});
+
 test('a finished first-profile failure requires its own disclosure and approval', async () => {
   const retry = {...approval, approval: 'retryFailedSavedContextOnce'};
   const noNotes = {...offered, enabledSources: ['calendar']};

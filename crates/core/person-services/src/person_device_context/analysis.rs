@@ -114,6 +114,7 @@ pub fn supported_relations(
 
 enum Decision {
     Inspect(u8),
+    CheckAppleNotes,
     Approve(AnalyzeOnceRequest),
 }
 
@@ -122,8 +123,15 @@ fn decision(request: &InvokeRequest) -> Result<Decision, ActionCallError> {
     match request.target.address.action.as_str() {
         person_device_context::ANALYSIS_OFFER => {
             let args: AnalysisOfferRequest = redacted_argument(request, INVALID)?;
-            if args.version == ANALYSIS_FULL_VERSION {
-                return Ok(Decision::Inspect(args.version));
+            match args {
+                AnalysisOfferRequest::Status {
+                    version: ANALYSIS_FULL_VERSION,
+                } => return Ok(Decision::Inspect(ANALYSIS_FULL_VERSION)),
+                AnalysisOfferRequest::CheckOrigin {
+                    version: ANALYSIS_FULL_VERSION,
+                    check_note_origin: person_device_context::NoteOrigin::AppleNotes,
+                } => return Ok(Decision::CheckAppleNotes),
+                _ => {}
             }
         }
         person_device_context::ANALYZE_ONCE => {
@@ -257,6 +265,12 @@ impl PersonServices {
             return Err(ActionCallError::UnknownAction);
         }
         let outcome = match decision(request)? {
+            // The same signed owner and lease checks surround this answer.
+            // No offer, stored profile, agent or budget is needed for wire support.
+            Decision::CheckAppleNotes => AnalysisStatus::NoteOriginSupported {
+                version: ANALYSIS_FULL_VERSION,
+                note_origin: person_device_context::NoteOrigin::AppleNotes,
+            },
             Decision::Inspect(version) => self
                 .checked_analysis_status(&person, &workspace, signer, version)
                 .await

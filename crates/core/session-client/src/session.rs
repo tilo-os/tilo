@@ -5849,7 +5849,7 @@ mod tests {
         let scope = WorkspaceId::from_u128(1).to_string();
         let other = WorkspaceId::from_u128(2).to_string();
         let version = context::ANALYSIS_FULL_VERSION;
-        let offer = context::AnalysisOfferRequest { version };
+        let offer = context::AnalysisOfferRequest::Status { version };
         let submit = context::AnalyzeOnceRequest {
             version,
             approval: context::AnalysisApproval::LearnFromSavedContextOnce,
@@ -5860,6 +5860,14 @@ mod tests {
             (
                 context::ANALYSIS_OFFER,
                 serde_json::to_value(offer).unwrap(),
+            ),
+            (
+                context::ANALYSIS_OFFER,
+                serde_json::to_value(context::AnalysisOfferRequest::CheckOrigin {
+                    version,
+                    check_note_origin: context::NoteOrigin::AppleNotes,
+                })
+                .unwrap(),
             ),
             (context::ANALYZE_ONCE, serde_json::to_value(submit).unwrap()),
         ] {

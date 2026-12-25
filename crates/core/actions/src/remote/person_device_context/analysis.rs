@@ -1,6 +1,6 @@
 //! Explicit, bounded learning from one verified saved version.
 
-use super::{ContextSource, Deserialize, Serialize};
+use super::{ContextSource, Deserialize, NoteOrigin, Serialize};
 
 pub const ANALYSIS_OFFER: &str = "analysis-offer";
 pub const ANALYZE_ONCE: &str = "analyze-once";
@@ -8,9 +8,17 @@ pub const ANALYSIS_FULL_VERSION: u8 = 3;
 pub const ANALYSIS_MAX_CALLS: u8 = 7;
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AnalysisOfferRequest {
-    pub version: u8,
+#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum AnalysisOfferRequest {
+    Status {
+        version: u8,
+    },
+    /// A selected scan can check the receiver before there is an upload.
+    /// This does not inspect, grant or change a review.
+    CheckOrigin {
+        version: u8,
+        check_note_origin: NoteOrigin,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -110,6 +118,10 @@ pub enum AnalysisStatus {
     NotStarted {
         reason: AnalysisHold,
     },
+    NoteOriginSupported {
+        version: u8,
+        note_origin: NoteOrigin,
+    },
 }
 
 impl AnalyzeOnceRequest {
@@ -176,6 +188,33 @@ mod tests {
         }
         assert!(!valid(json!({"retryId":"fiction"})));
         assert!(from_value::<AnalysisOfferRequest>(action).is_err());
+    }
+
+    #[test]
+    fn only_a_specific_origin_check_can_return_the_receivers_support() {
+        let wire = json!({"version":3,"checkNoteOrigin":"appleNotes"});
+        let request = from_value::<AnalysisOfferRequest>(wire.clone()).unwrap();
+        assert!(matches!(request, AnalysisOfferRequest::CheckOrigin { .. }));
+        assert_eq!(to_value(request).unwrap(), wire);
+        let old = json!({"version":3});
+        let status = from_value::<AnalysisOfferRequest>(old.clone()).unwrap();
+        assert!(matches!(status, AnalysisOfferRequest::Status { .. }));
+        assert_eq!(to_value(status).unwrap(), old);
+        for bad in [json!(null), json!("other"), json!(true)] {
+            assert!(
+                from_value::<AnalysisOfferRequest>(json!({"version":3,"checkNoteOrigin":bad}))
+                    .is_err()
+            );
+        }
+        assert!(from_value::<AnalysisOfferRequest>(json!({"version":3,"checkNoteOrigin":"appleNotes","approval":"learnFromSavedContextOnce"})).is_err());
+        let reply = AnalysisStatus::NoteOriginSupported {
+            version: 3,
+            note_origin: NoteOrigin::AppleNotes,
+        };
+        assert_eq!(
+            to_value(reply).unwrap(),
+            json!({"state":"noteOriginSupported","version":3,"noteOrigin":"appleNotes"})
+        );
     }
 
     #[test]

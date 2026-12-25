@@ -1688,6 +1688,13 @@ impl WasmPeer {
         }
     }
 
+    /// A local prerequisite for the signed host check, never proof about the host.
+    #[wasm_bindgen(getter, js_name = analysisNoteOrigin)]
+    #[must_use]
+    pub fn analysis_note_origin(&self) -> bool {
+        self.analysis_full_version() != 0
+    }
+
     /// Check this page's actual action route without sending a probe or an invocation.
     #[wasm_bindgen(js_name = analysisAdmitted)]
     #[must_use]

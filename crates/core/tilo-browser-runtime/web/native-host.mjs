@@ -182,13 +182,15 @@ function analysisDevice(peer, entry) {
     if (!here() || !fields(options, ['strict', 'invocation']) || options.strict !== true ||
         typeof invocation !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(invocation) ||
         entry.device.analysisFullVersion !== 3) throw fail();
+    const probe = !submit && !readback && fields(args, ['version', 'checkNoteOrigin']) &&
+      args.checkNoteOrigin === 'appleNotes';
     if (readback ? args != null && !fields(args, [])
-      : !fields(args, submit ? approvalFields : ['version']) || args.version !== 3) throw fail();
+      : args?.version !== 3 || (!probe && !fields(args, submit ? approvalFields : ['version']))) throw fail();
     if (submit && (spent || !offer || args.approval !== offer.approval || !validOffer(args) ||
         args.offerId !== offer.id || args.expiresAtMs !== offer.expires)) throw fail();
 
     // Disarm before dispatch, including a disconnect before the first receipt.
-    if (!readback) {
+    if (!readback && !probe) {
       if (submit) {
         spent = true;
         pending = invocation;
@@ -199,7 +201,8 @@ function analysisDevice(peer, entry) {
     const deadline = Date.now() + ACTION_TIMEOUT_MS;
     let stop, stopped = false;
     const lost = new Promise(resolve => { stop = () => { stopped = true; resolve(); }; });
-    const current = () => !stopped && Date.now() < deadline && (readback || submit || latestRead === invocation) && here();
+    const current = () => !stopped && Date.now() < deadline && here() &&
+      (probe ? actions.analysisNoteOrigin === true : readback || submit || latestRead === invocation);
     const unsubscribe = peer.onStatus(() => { if (!current()) stop(); });
     retired.addEventListener('abort', stop, {once: true});
     const timer = setTimeout(stop, ACTION_TIMEOUT_MS);
@@ -214,7 +217,15 @@ function analysisDevice(peer, entry) {
         if (value?.state === 'notStarted') throw fail();
         return reply;
       }
-      if (reply.state !== 'succeeded' || !analysisValue(value, submit)) throw fail();
+      if (reply.state !== 'succeeded') throw fail();
+      if (probe) {
+        // A legacy held response says nothing about preserving origin in a
+        // signed upload. Never issue or consume an approval during this check.
+        if (!fields(value, ['state', 'version', 'noteOrigin']) || value.state !== 'noteOriginSupported' ||
+            value.version !== 3 || value.noteOrigin !== 'appleNotes') throw fail();
+        return {invocation, state: 'succeeded', output: {value}};
+      }
+      if (!analysisValue(value, submit)) throw fail();
       // The host confirms only matching, durably saved facts. The native caller
       // reads the ordinary briefing separately before finishing onboarding.
       if (value.state === 'consumed' || value.state === 'learned' || value.reason === 'alreadyAttempted') {

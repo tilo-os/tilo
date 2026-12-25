@@ -1626,6 +1626,7 @@ async function connect({
       catalogue,
       invoke,
       once,
+      get analysisNoteOrigin() { return session === peer && session.analysisNoteOrigin === true; },
       // Match the scope used by actionMessage, including the compiled single-send contract.
       [analysisFull]: (person, space, {origin: hostOrigin, hostDevice}) => session === peer &&
         userPublicKey === person && workspace === space && new URL(origin).origin === hostOrigin &&
