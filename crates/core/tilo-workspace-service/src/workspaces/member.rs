@@ -3708,7 +3708,13 @@ impl Workspaces {
                     .await;
                 self.note_restored(&mut hosted, author, &message, restored);
                 match restored {
-                    Restored::Taken | Restored::Held => took = true,
+                    Restored::Taken => {
+                        // A window that read the record before its keys arrived must read it
+                        // again now that the store holds it, as on the serving device.
+                        self.hand_on(&hosted, author, &message, true);
+                        took = true;
+                    }
+                    Restored::Held => took = true,
                     Restored::Waiting(metadata) => {
                         // The oldest epoch kept waiting is the one to wait for.
                         waiting = Some(waiting.map_or(metadata, |oldest| {

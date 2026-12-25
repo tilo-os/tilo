@@ -1985,6 +1985,8 @@ async fn served_answers_once_the_serving_device_holds_the_write() {
     })
     .await;
     let mut told = serving.workspaces().document_writes();
+    // A window opened after the frame landed still reads the old value until the keys arrive.
+    let mut window = serving.workspaces().admitted_writes();
     founding.hand_every_member_of(&group_keys(), &workspace);
     served_value_became(
         serving.workspaces(),
@@ -1999,6 +2001,12 @@ async fn served_answers_once_the_serving_device_holds_the_write() {
         while told.recv().await.expect("the service runs").app != "test.app" {}
     })
     .await;
+    let restored = tilo_test_env::within(
+        "the open window hears the newly readable record",
+        next_write_of(&mut window, &document),
+    )
+    .await;
+    assert!(restored.history, "the restored write is not a new message");
     drop(copies);
     member.shutdown().await;
 }

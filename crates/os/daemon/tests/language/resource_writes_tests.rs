@@ -1890,6 +1890,8 @@ async fn a_member_copy_reads_resources_that_reached_it_before_its_keys() {
 
     // The keys make the kept write readable: the copy tells its followers so again.
     while woke.try_recv().is_ok() {}
+    // A window opened now missed the frame's arrival and found no issue to show.
+    let mut window = shown.resubscribe();
     member_keys.hand_every_member_of(&owner_keys, &workspace);
     let expected = Some(Value::Text("Written before".into()));
     tilo_test_env::within("the copy reads the issue once the keys are here", async {
@@ -1930,6 +1932,12 @@ async fn a_member_copy_reads_resources_that_reached_it_before_its_keys() {
         }
     }
     assert!(handed > 0, "the apps here are handed the issue");
+    assert!(
+        std::iter::from_fn(|| window.try_recv().ok()).any(|write| {
+            matches!(write.message.as_ref(), NeighbourMsg::AppDocument { app_id, .. } if app_id == APP)
+        }),
+        "a window opened before the keys arrived hears the newly readable issue"
+    );
     member.shutdown().await;
     owner.shutdown().await;
 }

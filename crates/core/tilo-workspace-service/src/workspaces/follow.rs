@@ -1739,6 +1739,11 @@ impl Workspaces {
             // A write the copy held already is one the store takes on a replay: what the store
             // refused of it until its surface or keys arrived is no longer missing.
             let taken = took || restored == super::resources::Restored::Taken;
+            // A window may have read the record when the frame landed, before the store
+            // could open it. Hand it on as history once the projection actually changes.
+            if restored == super::resources::Restored::Taken {
+                self.hand_on(workspace, author, &message, true);
+            }
             // A store write taken in here is told as one taken as it came: whoever follows the
             // record (the device that keeps the root, for a call asked of it) reads it now.
             if taken
