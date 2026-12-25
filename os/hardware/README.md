@@ -1081,6 +1081,7 @@ qualification or production update channel.
 | Printed model | Profile | Processor | Kernel device tree |
 | --- | --- | --- | --- |
 | [Orange Pi 5](https://tilo.so/docs/install/#disk=orangepi-5) | `orangepi-5` | RK3588S | `rk3588s-orangepi-5.dtb` |
+| [Orange Pi 5B](https://tilo.so/docs/install/#disk=orangepi-5b) | `orangepi-5b` | RK3588S | `rk3588s-orangepi-5b.dtb` |
 | [Orange Pi 5 Plus](https://tilo.so/docs/install/#disk=orangepi-5-plus) | `orangepi-5-plus` | RK3588 | `rk3588-orangepi-5-plus.dtb` |
 | [Orange Pi 5 Max](https://tilo.so/docs/install/#disk=orangepi-5-max) | `orangepi-5-max` | RK3588 | `rk3588-orangepi-5-max.dtb` |
 | [Orange Pi 5 Ultra](https://tilo.so/docs/install/#disk=orangepi-5-ultra) | `orangepi-5-ultra` | RK3588 | `rk3588-orangepi-5-ultra.dtb` |
