@@ -822,16 +822,22 @@ fn unpack_image(
         .map_err(|error| cache_message("Tilo installer", error))?;
     // The UI displays whole percentages. Avoid waking it for every MiB.
     let mut last_percent = None;
-    let written = expand_image(compressed, &mut staging.file, size, control, |written| {
-        let percent = written.saturating_mul(100).checked_div(size);
-        if percent != last_percent {
-            last_percent = percent;
-            notify(DownloadEvent::Expanding {
-                written,
-                total: size,
-            });
-        }
-    })
+    let written = expand_image(
+        compressed,
+        &mut staging.file,
+        size,
+        control,
+        |written, _| {
+            let percent = written.saturating_mul(100).checked_div(size);
+            if percent != last_percent {
+                last_percent = percent;
+                notify(DownloadEvent::Expanding {
+                    written,
+                    total: size,
+                });
+            }
+        },
+    )
     .map_err(|error| match error.kind() {
         io::ErrorKind::Interrupted => "Tilo installer download cancelled.".to_owned(),
         io::ErrorKind::FileTooLarge => {
@@ -879,7 +885,7 @@ impl HeldImage {
 pub(crate) fn expand_local_image(
     archive: impl Read,
     control: &DownloadControl,
-    progress: impl FnMut(u64),
+    on_chunk: impl FnMut(u64, &[u8]),
 ) -> io::Result<HeldImage> {
     let root = cache_root().join("local");
     Cache::open(&root)?;
@@ -889,7 +895,7 @@ pub(crate) fn expand_local_image(
         HeldImage::from(tempfile::tempfile_in(root)?)
     };
     // Bound untrusted input to the largest disk we distribute.
-    let size = expand_image(archive, &mut image.file, 64 << 30, control, progress)?;
+    let size = expand_image(archive, &mut image.file, 64 << 30, control, on_chunk)?;
     crate::backend::probe::check_image_gpt(&mut image.file, size)?;
     image.file.rewind()?;
     Ok(image)
@@ -900,7 +906,7 @@ fn expand_image(
     expanded: &mut File,
     limit: u64,
     control: &DownloadControl,
-    mut progress: impl FnMut(u64),
+    mut on_chunk: impl FnMut(u64, &[u8]),
 ) -> io::Result<u64> {
     let sparse = enable_sparse(expanded);
     let mut decoder = ZstdFrames::new(BufReader::new(compressed)).take(limit.saturating_add(1));
@@ -924,7 +930,7 @@ fn expand_image(
         } else {
             expanded.write_all(chunk)?;
         }
-        progress(written);
+        on_chunk(written, chunk);
     }
     if written == 0 {
         return Err(io::ErrorKind::UnexpectedEof.into());
@@ -1735,7 +1741,7 @@ mod internal_catalog_tests {
                 219, 187, 216, 50,
             ];
             let expand = |input: &[u8], limit| {
-                expand_image(input, &mut tempfile::tempfile().unwrap(), limit, &DownloadControl::default(), |_| {})
+                expand_image(input, &mut tempfile::tempfile().unwrap(), limit, &DownloadControl::default(), |_, _| {})
             };
             assert_eq!(expand(&frame, 4096).unwrap(), 4096);
             assert_eq!(expand(&frame, 4095).unwrap_err().kind(), io::ErrorKind::FileTooLarge);

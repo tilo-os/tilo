@@ -77,8 +77,13 @@ for two files, download `SHA256SUMS` from the same section and select both
 together. Stop if the check fails. A checksum detects damage. It cannot
 confirm who published the disk.
 
-Open the checked `.img.zst` in a version of Tilo Installer that lists
-**IMG.ZST** under **Drop a disk image here**.
+With Tilo Installer built from this checkout, you can also drop the
+`.img.zst` and its `SHA256SUMS` together. Keep both original names.
+The installer checks the archive and, when the list includes the disk’s
+`.img.sha256` entry, the expanded image too.
+
+To open an archive you already checked, use a version of Tilo Installer
+that lists **IMG.ZST** under **Drop a disk image here**.
 
 - **Windows** — If you installed the setup EXE, right-click the archive and
   choose **Review with Tilo Installer**. On Windows 11, check **Show more options**.
