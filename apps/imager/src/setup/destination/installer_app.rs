@@ -2964,6 +2964,10 @@ impl InstallerApp {
                 CATALOG.t("installer-property-network"),
                 network_summary(&self.network),
             ),
+            Property::new(
+                CATALOG.t("installer-property-source"),
+                CATALOG.t("installer-image-note"),
+            ),
         ];
         if self.install_method == InstallMethod::Alongside {
             details.push(Property::new(
@@ -3090,11 +3094,6 @@ impl InstallerApp {
             PropertyList::new(summary).with_id("installer.review.summary"),
         ));
         children.push(Box::new(self.review_system_settings()));
-        children.push(Box::new(
-            Text::new(&CATALOG.t("installer-image-note"))
-                .with_role(TextRole::Caption)
-                .with_color(dim),
-        ));
 
         if let Some(percent) = (self.power_probe)() {
             children.push(Box::new(
