@@ -8,8 +8,7 @@ extension TiloSource {
     func takenValue<T: Sendable>(_ call: @MainActor () async throws -> T) async throws -> T? { var r: T?; try await taken { r = try await call() }; return r }
 
     public func models() async throws -> [ModelChoice] {
-        let read = try await takenValue { Self.choices(of: try await self.engine.modelProviders()) } ?? []
-        if !dayRefused { Task { [weak self] in await self?.readDay() } }; return read
+        try await takenValue { Self.choices(of: try await self.engine.modelProviders()) } ?? []
     }
 
     @discardableResult
@@ -37,7 +36,9 @@ extension TiloSource {
     public func link(_ provider: ProviderChoice.ID, key: Secret) async throws -> [ModelChoice] { try await link(provider: provider.value, key: key) }
     private static let catalogue = [("anthropic", "Anthropic"), ("gemini", "Google Gemini"), ("openai", "OpenAI"), ("openrouter", "OpenRouter")]
     private static func setup(of linked: ModelProviders, choices: [ModelChoice]) -> Setup {
-        (linked.model(for: WorkKind.task.rawValue)?.provider.hasKey == true) ? .ready : choices.isEmpty ? .needsProvider(linkable(beside: linked)) : .needsModel(choices)
+        if let task = linked.model(for: WorkKind.task.rawValue), task.provider.hasKey,
+           task.provider.enabled != false, !task.model.isEmpty { return .ready }
+        return choices.contains(where: \.isEnabled) ? .needsModel(choices) : .needsProvider(linkable(beside: linked))
     }
 
     private static func linkable(beside linked: ModelProviders) -> [ProviderChoice] {
@@ -143,8 +144,24 @@ extension TiloSource {
     }
     private func applyDay(_ day: AssistantCore.PersonDay) { dayRefused = false; supervisionNow.change { $0.day = day } }
     public func forget(_ learned: Supervision.Learned.ID) async throws { try await taken { try await self.engine.invoke("forget", on: "person:chat.learned", ["fact": .string(learned.value)]) }; await survey(.records) }
-    private static func choices(of linked: ModelProviders) -> [ModelChoice] {
-        linked.providers.filter(\.hasKey).flatMap { p in p.models.map { ModelChoice(id: .init("\(p.id)/\($0.id)"), name: $0.label, provider: p.name, isRecommended: $0.isRecommended) } }
+    static func choices(of linked: ModelProviders) -> [ModelChoice] {
+        let requests = linked.assignments.filter { $0.kind == WorkKind.request.rawValue }
+        let request = requests.count == 1 ? requests.first : nil
+        return linked.providers.filter(\.hasKey).flatMap { p in
+            // Presets create profiles with fresh IDs. Match the official preset by protocol
+            // and endpoint, then keep the actual profile ID for both display and selection.
+            let official = p.speaks == "open-ai-compatible" &&
+                (p.endpoint == "https://api.openai.com/v1" || p.endpoint == "https://api.openai.com/v1/")
+            let verified = p.enabled == true && !p.id.isEmpty && !p.id.contains("/")
+            return p.models.map { offered in
+                var choice = ModelChoice(id: .init("\(p.id)/\(offered.id)"), name: offered.label,
+                                         provider: p.name, isRecommended: offered.isRecommended)
+                choice.isEnabled = p.enabled != false && !p.id.isEmpty && !p.id.contains("/") && !offered.id.isEmpty
+                choice.isSetupFallback = verified && official && offered.id == "gpt-6.2-sol"
+                choice.isRequestModel = verified && request?.provider == p.id && request?.model == offered.id && !offered.id.isEmpty
+                return choice
+            }
+        }
     }
     private static func day(from w: TiloLive.PersonDay) -> AssistantCore.PersonDay {
         let intro: AssistantCore.DayIntro = switch w.intro { case .notStarted: .notStarted; case .going: .going; case .paused: .paused; case .done: .done; case .unknown: .unknown }

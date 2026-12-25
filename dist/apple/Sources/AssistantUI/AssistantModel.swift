@@ -44,6 +44,7 @@ public final class AssistantModel {
     var retryingMacReview = false
     public internal(set) var conversations: [Chat: Conversation] = [:]
     public internal(set) var threads: [AssistantThread.ID: AssistantThread] = [:]
+    @ObservationIgnored var modelLoad: Task<Void, Never>?
     public internal(set) var models: [ModelChoice] = []
     public internal(set) var providers: [ProviderChoice] = []
     public internal(set) var keyStep: KeyStep?
@@ -195,7 +196,7 @@ public final class AssistantModel {
     public func returnFromSetupBackStep() {
         dismissProblem()
         if setupBackStep == .provider {
-            if case .needsModel = setup { setupBackStep = nil } else { setupBackStep = .model; if models.isEmpty { loadModels() } }
+            if case .needsModel = setup { setupBackStep = nil } else { setupBackStep = .model; loadModels() }
         } else { setupBackStep = nil }
     }
     public var setupTopics: [SetupTopic] {

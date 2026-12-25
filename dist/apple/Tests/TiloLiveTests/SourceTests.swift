@@ -798,6 +798,41 @@ final class TiloSourceTests: XCTestCase {
         }
     }
 
+    func testSetupUsesTheLinkedProfileAndOnlyAnExactRequestAssignment() async throws {
+        try await start()
+        try await enter(device: true, """
+            window.unlinked = true
+            const official = {id: 'p-7', name: 'Studio', protocol: 'open-ai-compatible',
+              endpoint: 'https://api.openai.com/v1', configured: true, enabled: true,
+              defaultModel: 'gpt-4.1', models: [{id: 'gpt-4.1'}, {id: 'gpt-4.1-2025-04-14'},
+                {id: 'gpt-4.1-mini'}, {id: 'gpt-6.2-sol', label: 'Sol'}, {id: 'gpt-6.2-sol-preview'}]}
+            window.added = [official,
+              {...official, id: 'openai', name: 'OpenAI', endpoint: 'https://models.example.test/v1'},
+              {...official, id: 'off', enabled: false}, {...official, id: 'missing', configured: false}]
+            window.assignments = [{kind: 'task', provider: 'p-7', model: 'gpt-6.2-sol'}]
+            """)
+        let initial = try await source.models()
+        XCTAssertEqual(initial.filter(\.isSetupFallback).map(\.id), ["p-7/gpt-6.2-sol"])
+        XCTAssertEqual(initial[3].name, "Sol")
+        XCTAssertFalse(initial.contains(where: \.isRequestModel))
+        XCTAssertFalse(initial.contains { $0.id.value.hasPrefix("missing/") })
+        try await run("window.assignments.push({kind:'request', provider:'openai', model:'gpt-6.2-sol'})")
+        let current = try await source.models()
+        XCTAssertEqual(current.filter(\.isRequestModel).map(\.id), ["openai/gpt-6.2-sol"])
+        try await run("window.assignments[1].provider = 'off'")
+        let disabled = try await source.models()
+        XCTAssertFalse(disabled.contains(where: \.isRequestModel))
+        XCTAssertEqual(disabled.first { $0.id == "off/gpt-6.2-sol" }?.isEnabled, false)
+        try await run("window.assignments[1].provider = 'p-7'; window.assignments[1].model = 'absent'")
+        let stale = try await source.models()
+        XCTAssertFalse(stale.contains(where: \.isRequestModel))
+        let writes = try await page("return JSON.stringify(window.asks.filter(k => k.startsWith('tilo.models ') && k !== 'tilo.models list'))")
+        XCTAssertEqual(writes, "[]")
+        try await source.choose(initial[3].id, for: .request, .task)
+        let assigned = try await page("return JSON.stringify(window.assignments)")
+        XCTAssertEqual(assigned, #"[{"kind":"request","provider":"p-7","model":"gpt-6.2-sol"},{"kind":"task","provider":"p-7","model":"gpt-6.2-sol"}]"#)
+    }
+
     func testTheModelsAreThePersonsOwnAndAChoiceGoesToTheirHost() async throws {
         try await start()
         try await enter(device: true)

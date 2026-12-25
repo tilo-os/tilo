@@ -121,7 +121,20 @@ extension AssistantModel {
     public func proposeTasksForToday() { guard !isRequestingProposals else { return }; isRequestingProposals = true; Task { defer { self.isRequestingProposals = false }; _ = await self.call { try await self.source.requestProposalsNow() } } }
     public func setOn(_ on: Bool, for automation: Automation.ID) { perform { try await self.source.setOn(on, for: automation) } }
     public func setAssistantOn(_ on: Bool) { perform { try await self.source.setAssistantOn(on) } }
-    public func loadModels() { Task { guard let pair = await self.callValue({ (try await self.source.models(), try await self.source.providers()) }) else { return }; self.models = pair.0; self.providers = pair.1; self.keepSnapshot() } }
+    public func loadModels() {
+        modelLoad?.cancel()
+        // A previous visit is not confirmation of the current Request assignment.
+        for index in models.indices where models[index].isRequestModel { models[index].isRequestModel = false }
+        let owner = person
+        modelLoad = Task {
+            guard let pair = await self.callValue({
+                let choices = try await self.source.models()
+                try Task.checkCancellation()
+                return (choices, try await self.source.providers())
+            }), self.person == owner else { return }
+            self.models = pair.0; self.providers = pair.1; self.keepSnapshot()
+        }
+    }
     public var keyWays: [KeyWay] { let linked = providers.filter(\.isLinked); return linked.isEmpty ? [] : linked.map(KeyWay.anotherKey) + (providers.contains { !$0.isLinked } ? [.anotherProvider] : []) }
     public func take(_ way: KeyWay) {
         let picked: ProviderChoice.ID? = switch way { case .anotherKey(let p): providers.first { $0.id == p.id }?.id; case .anotherProvider: providers.first { !$0.isLinked }?.id }
@@ -179,6 +192,7 @@ extension AssistantModel {
     public func link(_ provider: ProviderChoice.ID, key: Secret) async -> Bool {
         let wasNeedsProvider: Bool = if case .needsProvider = setup { true } else { false }, wasKeyStep = keyStep != nil; isLinkingProvider = true
         guard let offered = await callValue({ try await self.source.link(provider, key: key) }) else { isLinkingProvider = false; return false }
+        modelLoad?.cancel()
         models = offered; keepSnapshot(); if let listed = try? await source.providers() { providers = listed }
         if let failed = failedByKey(in: .main) { if case .key(let asked, _) = failed.fault, asked != provider {} else { mended.insert(failed.item) } }
         keyStep = nil
@@ -200,6 +214,7 @@ extension AssistantModel {
     }
     public func goOn() { problem = nil; fire { await self.source.goOn() } }
     public func signOut() {
+        modelLoad?.cancel()
         pendingOpen = nil; showsIMessageSetup = false; iMessageClaim = nil; iMessageProblem = nil; isWorkingIMessage = false
         pairingHandoff = .idle; setupBackStep = nil; isLinkingProvider = false; isChoosingModel = false
         snapshots.forget(); standsFromSnapshot = false; snapshotPerson = nil

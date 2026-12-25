@@ -129,6 +129,15 @@ struct SetupFunnelView: View {
 private struct SetupStepSurface: View {
     @Environment(AssistantModel.self) private var model
     private var showsMacStep: Bool { model.setupBackStep.map { $0 == .macContext } ?? (model.setup == .ready && model.needsMacContextSetup) }
+    private var verticalInset: CGFloat {
+        #if os(macOS)
+        // Give the picker room before it scrolls. The enclosing frame still centers a card that fits.
+        if let step = model.setupBackStep { return step == .model && !model.models.isEmpty ? 8 : 28 }
+        if case .needsModel = model.setup { return 8 }
+        #endif
+        return 28
+    }
+
     var body: some View {
         GeometryReader { space in
             ScrollView {
@@ -163,7 +172,7 @@ private struct SetupStepSurface: View {
                         }
                     }
                 }
-                .padding(.horizontal, Measure.rowGutter).padding(.vertical, 28)
+                .padding(.horizontal, Measure.rowGutter).padding(.vertical, verticalInset)
                 .frame(maxWidth: .infinity, minHeight: space.size.height, alignment: showsMacStep ? .top : .center)
             }.scrollBounceBehavior(.basedOnSize)
         }
@@ -217,31 +226,63 @@ private struct SetupProviderForm: View {
     }
 }
 
+/// A projection of the same catalogue that supplies the menu. Never persist a quick pick.
+struct SetupModelPicks {
+    let current: ModelChoice.ID?
+    let rows: [ModelChoice]
+
+    init(_ models: [ModelChoice]) {
+        let eligible = models.filter(\.isEnabled)
+        let requests = eligible.filter(\.isRequestModel)
+        let active = requests.count == 1 ? requests.first : nil
+        current = active?.id
+        let recommended = eligible.filter(\.isRecommended)
+        var picks: [ModelChoice] = []
+        func include(_ model: ModelChoice?) {
+            guard let model, !picks.contains(where: { $0.id == model.id }) else { return }
+            picks.append(model)
+        }
+        if recommended.isEmpty {
+            include(active?.isSetupFallback == true ? active : eligible.first(where: \.isSetupFallback))
+        }
+        include(active)
+        for choice in recommended.isEmpty ? eligible : recommended {
+            include(choice)
+            if picks.count == 3 { break }
+        }
+        rows = picks
+    }
+}
+
 private struct SetupModelForm: View {
     let models: [ModelChoice]; var isRevisiting = false
+    #if os(macOS)
+    private let providerInk = Token.ink2
+    #else
+    private let providerInk = Token.ink3
+    #endif
     @Environment(AssistantModel.self) private var model; @Environment(\.accessibilityReduceMotion) private var reduced
-    private var quickPicks: [ModelChoice] { let r = models.filter(\.isRecommended); return Array((r.isEmpty ? models : r).prefix(3)) }
-    private func isCurrent(_ c: ModelChoice) -> Bool { guard let cur = model.supervision.model, !cur.isEmpty else { return false }; return cur == c.name || cur == c.id.value }
     private func pick(_ c: ModelChoice) { guard !model.isChoosingModel else { return }; model.dismissProblem(); Task { _ = await model.chooseModel(c.id) } }
 
     var body: some View {
+        let picks = SetupModelPicks(models)
         SetupCardContainer {
             Text(AssistantWords.needsModel.said).font(.body14).foregroundStyle(Token.ink2).fixedSize(horizontal: false, vertical: true)
             if model.isChoosingModel {
                 HStack(spacing: 12) { ProgressView().controlSize(.regular); Text(AssistantWords.setupStartingAssistant.said).font(.tilo(14, .semibold)).foregroundStyle(Token.ink) }
                     .padding(16).frame(maxWidth: .infinity, alignment: .leading).bordered(Token.content, edge: Token.asst.opacity(0.35), radius: 10).accessibilityElement(children: .combine)
             } else {
-                if !quickPicks.isEmpty {
+                if !picks.rows.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(AssistantWords.setupRecommendedModels.said).font(.tilo(12.5, .semibold)).foregroundStyle(Token.ink)
                         VStack(spacing: 8) {
-                            ForEach(quickPicks) { c in
-                                let active = isCurrent(c)
+                            ForEach(picks.rows) { c in
+                                let active = picks.current == c.id
                                 Button { pick(c) } label: {
                                     HStack(spacing: 10) {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(c.name).font(.tilo(14, .medium)).foregroundStyle(Token.ink)
-                                            if !c.provider.isEmpty { Text(c.provider).font(.small12).foregroundStyle(Token.ink3) }
+                                            if !c.provider.isEmpty { Text(c.provider).font(.small12).foregroundStyle(providerInk) }
                                         }
                                         Spacer(minLength: 8)
                                         if active { Glyph(.check, side: 14).foregroundStyle(Token.on).accessibilityHidden(true) }
@@ -250,14 +291,15 @@ private struct SetupModelForm: View {
                                     .padding(.horizontal, 14).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                                     .bordered(active ? Token.onTint : Token.content, edge: active ? Token.on : Token.line, radius: 10)
                                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }.buttonStyle(.plain).accessibilityLabel(c.name)
+                                }.buttonStyle(.plain).accessibilityLabel(Text(verbatim: c.spokenName))
+                                    .accessibilityAddTraits(active ? .isSelected : [])
                             }
                         }
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text(AssistantWords.setupAllModels.said).font(.tilo(12.5, .semibold)).foregroundStyle(Token.ink2)
-                    ModelPickerMenu(models: models, label: AssistantWords.chooseModel.said, fontSize: 13.5, onPick: pick)
+                    ModelPickerMenu(models: models, label: AssistantWords.chooseModel.said, fontSize: 13.5, current: picks.current, onPick: pick)
                         .padding(.horizontal, 12).padding(.vertical, 8).background(Token.content, in: RoundedRectangle(cornerRadius: 9))
                         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Token.line, lineWidth: 1) }.fixedSize()
                 }

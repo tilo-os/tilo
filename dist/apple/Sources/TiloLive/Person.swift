@@ -90,16 +90,18 @@ public struct ModelProviders: Sendable, Equatable, Decodable {
     public struct Provider: Sendable, Equatable, Decodable {
         public let id, name, speaks, endpoint: String
         public let hasKey: Bool
+        public let enabled: Bool?
         public let models: [Model]
         public let defaultModel: String?
         public let keyURL: URL?
 
-        private enum CodingKeys: String, CodingKey { case id, name, speaks = "protocol", endpoint, hasKey = "configured", models, defaultModel, keyURL = "keyUrl" }
+        private enum CodingKeys: String, CodingKey { case id, name, speaks = "protocol", endpoint, hasKey = "configured", enabled, models, defaultModel, keyURL = "keyUrl" }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id); name = try c.value(.name, or: id)
             speaks = try c.value(.speaks, or: ""); endpoint = try c.value(.endpoint, or: "")
+            enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled)
             hasKey = try c.value(.hasKey, or: false); models = try c.value(.models, or: [])
             defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel)
             keyURL = ModelProviders.httpURL(try c.decodeIfPresent(String.self, forKey: .keyURL))

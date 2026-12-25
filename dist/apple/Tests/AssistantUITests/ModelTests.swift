@@ -393,6 +393,64 @@ final class ModelTests: XCTestCase {
         XCTAssertNil(plain.sinceLeft)
     }
 
+    func testSetupSurfacesTheOfferedFallbackAndCurrentModelWithoutReorderingTheMenu() {
+        var list = ["gpt-4.1", "gpt-4.1-2025-04-14", "gpt-4.1-mini", "gpt-6.2-sol"].map {
+            ModelChoice(id: .init("p-7/\($0)"), name: $0, provider: "Studio")
+        }
+        let original = list.map(\.id)
+        XCTAssertEqual(SetupModelPicks(list).rows.map(\.id), Array(original.prefix(3)))
+        list[3].isSetupFallback = true
+        XCTAssertEqual(SetupModelPicks(list).rows.map(\.id), [original[3], original[0], original[1]])
+        XCTAssertNil(SetupModelPicks(list).current)
+        list[3].isRequestModel = true
+        XCTAssertEqual(SetupModelPicks(list).rows.count, 3)
+        XCTAssertEqual(SetupModelPicks(list).current, original[3])
+        XCTAssertEqual(list.map(\.id), original)
+        list[3].isRequestModel = false
+        var other = ModelChoice(id: "p-8/gpt-6.2-sol", name: list[3].name, provider: "Other")
+        other.isRequestModel = true
+        list.append(other)
+        XCTAssertEqual(SetupModelPicks(list).rows.map(\.id), [original[3], other.id, original[0]])
+        XCTAssertEqual(SetupModelPicks(list).current, other.id)
+        list[2].isRecommended = true
+        XCTAssertEqual(SetupModelPicks(list).rows.map(\.id), [other.id, original[2]])
+        list[4].isEnabled = false
+        XCTAssertEqual(SetupModelPicks(list).rows.map(\.id), [original[2]])
+        XCTAssertNil(SetupModelPicks(list).current)
+    }
+
+    #if os(macOS)
+    func testRevisitingSetupOnlyChoosesAfterAPress() async throws {
+        var content = MemorySource.Content()
+        content.session = .signedIn(Drawing.person)
+        content.models = [ModelChoice(id: "p-7/m", name: "One", provider: "Studio"),
+                          ModelChoice(id: "p-8/m", name: "One", provider: "Other")]
+        content.models[1].isRequestModel = true
+        content.supervision.model = "One"
+        let source = Recording(MemorySource(content))
+        let model = AssistantModel(source: source, snapshots: cacheOfTheCheck())
+        await model.prime()
+        model.macContext = MacContextState(isSupported: true, hasCompletedOnboardingStep: false)
+        model.stepBackInSetup()
+        await model.modelLoad?.value
+        model.returnFromSetupBackStep()
+        model.stepBackInSetup()
+        XCTAssertNil(SetupModelPicks(model.models).current)
+        await model.modelLoad?.value
+        let window = HeldWindow.make(NSRect(x: 0, y: 0, width: 1180, height: 1084), [.borderless])
+        defer { window.contentView = nil; window.close() }
+        window.contentView = NSHostingView(rootView: AssistantRoot(model: model) { MacWindow() })
+        let drive = Drive(window)
+        await drive.settle(300)
+        XCTAssertFalse(try XCTUnwrap(drive.nodes("One, Studio").first).isSelected)
+        XCTAssertTrue(try XCTUnwrap(drive.nodes("One, Other").first).isSelected)
+        XCTAssertEqual(source.calls("choose"), [])
+        drive.press("One, Studio", role: "AXButton")
+        await drive.until("the selected provider and both kinds of work") { !source.calls("choose").isEmpty }
+        XCTAssertEqual(source.calls("choose"), ["choose(p-7/m, request+task)"])
+    }
+    #endif
+
     func testTheModelStepNamesAProviderOnlyWhereThatSaysSomething() {
         let one = [ModelChoice(id: "a/large", name: "Large", provider: "Anthropic"), ModelChoice(id: "a/small", name: "Small", provider: "Anthropic")]
         let two = one + [ModelChoice(id: "o/large", name: "Large", provider: "OpenRouter")]

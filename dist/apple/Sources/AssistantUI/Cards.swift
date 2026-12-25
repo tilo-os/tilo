@@ -317,14 +317,32 @@ struct ProviderKeyEntryBlock: View {
     }
 }
 
+extension ModelChoice {
+    var spokenName: String { provider.isEmpty ? name : "\(name), \(provider)" }
+}
+
 struct ModelPickerMenu: View {
-    let models: [ModelChoice]; let label: String; var fontSize: CGFloat = 14; let onPick: (ModelChoice) -> Void
+    let models: [ModelChoice]; let label: String; var fontSize: CGFloat = 14
+    var current: ModelChoice.ID?
+    let onPick: (ModelChoice) -> Void
+
+    private func option(_ choice: ModelChoice) -> some View {
+        let selected = choice.id == current
+        return Button { onPick(choice) } label: {
+            if selected { Label(choice.name, systemImage: "checkmark") }
+            else { Text(choice.name) }
+        }
+        .disabled(!choice.isEnabled)
+        .accessibilityLabel(Text(verbatim: choice.spokenName))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     var body: some View {
         let providers = ModelCard.providers(of: models)
         Menu {
             if providers.count > 1 {
-                ForEach(providers, id: \.self) { p in Section(p) { ForEach(models.filter { $0.provider == p }) { c in Button(c.name) { onPick(c) } } } }
-            } else { ForEach(models) { c in Button(c.name) { onPick(c) } } }
+                ForEach(providers, id: \.self) { p in Section(p) { ForEach(models.filter { $0.provider == p }) { option($0) } } }
+            } else { ForEach(models) { option($0) } }
         } label: { Text(label).font(.tilo(fontSize, .medium)).foregroundStyle(Token.asst) }.menuStyle(.borderlessButton).fixedSize()
     }
 }

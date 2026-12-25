@@ -1175,6 +1175,10 @@ public struct Supervision: Equatable, Sendable {
 
 public struct ModelChoice: Identifiable, Equatable, Sendable {
     public typealias ID = Identifier<ModelChoice>; public var id: ID; public var name, provider: String; public var isRecommended: Bool
+    /// Facts from this catalogue read only. A display name or a cached row cannot establish a selection.
+    public var isRequestModel = false
+    public var isSetupFallback = false
+    public var isEnabled = true
     public init(id: ID, name: String, provider: String, isRecommended: Bool = false) { self.id = id; self.name = name; self.provider = provider; self.isRecommended = isRecommended }
 }
 
