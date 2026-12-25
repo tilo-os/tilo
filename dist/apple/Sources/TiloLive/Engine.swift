@@ -122,6 +122,9 @@ public final class TiloEngine: NSObject {
     public private(set) var state: State = .away {
         didSet {
             guard state != oldValue else { return }
+            #if os(macOS)
+            fullAnalysis = FullAnalysisSession()
+            #endif
             if case .open = state {} else {
                 found.removeAll()
                 askedSizes.removeAll()
@@ -142,6 +145,9 @@ public final class TiloEngine: NSObject {
     /// providers with. It stands in the script's own scope and here, and nowhere a page's
     /// script, or the app, can read it.
     let pass: String
+    #if os(macOS)
+    var fullAnalysis = FullAnalysisSession()
+    #endif
     /// What was asked of the page and is not answered yet. A page that is loaded again under
     /// an ask never answers it, so these end when the page they were asked of is put away.
     private var asked: [UUID: CheckedContinuation<String?, Never>] = [:]

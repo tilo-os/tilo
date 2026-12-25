@@ -1,0 +1,134 @@
+#if os(macOS)
+import Foundation
+
+/// A confirmation refers to exactly one read in this page. Only the engine
+/// holds the opaque host offer ID, never the view or its restored snapshot.
+package struct FullAnalysisReview: Equatable, Sendable, CustomReflectable, CustomStringConvertible {
+    fileprivate let handle = UUID()
+    package let generation: String
+    package let recordedAtMs, expiresAtMs: Int64
+    package let parts: UInt32
+    package let enabledSources: [String]
+    package let model, destination: String
+    package let dayLimitMicros: UInt64
+
+    package var description: String { "Private learning review" }
+    package var customMirror: Mirror { Mirror(self, children: []) }
+}
+
+package enum FullAnalysisResult: Equatable, Sendable {
+    case offered(FullAnalysisReview)
+    case held, consumed
+    case learned(facts: Int)
+}
+
+/// Decode exactly one version and one terminal state. In particular a summary
+/// from an earlier protocol cannot attest to learning any facts.
+enum FullAnalysisReply: Decodable, Sendable, CustomReflectable, CustomStringConvertible {
+    case offered(Protected, FullAnalysisReview)
+    case result(FullAnalysisResult)
+
+    var description: String { "Private learning reply" }
+    var customMirror: Mirror { Mirror(self, children: []) }
+
+    private struct Key: CodingKey, ExpressibleByStringLiteral {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init(stringLiteral value: String) { stringValue = value }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        let invalid = DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid learning reply"))
+        let bound = 9_007_199_254_740_991
+        func text(_ key: Key) throws -> String {
+            let value = try fields.decode(String.self, forKey: key)
+            guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  value.rangeOfCharacter(from: .controlCharacters) == nil else { throw invalid }
+            return value
+        }
+        switch (try text("state"), fields.allKeys.count) {
+        case ("fullOffered", 12):
+            let id = try text("offerId"), generation = try text("generation")
+            let recorded = try fields.decode(Int64.self, forKey: "recordedAtMs")
+            let expiry = try fields.decode(Int64.self, forKey: "expiresAtMs")
+            let parts = try fields.decode(UInt32.self, forKey: "parts")
+            let sources = try fields.decode([String].self, forKey: "enabledSources")
+            let model = try text("model"), destination = try text("destination")
+            let limit = try fields.decode(UInt64.self, forKey: "dayLimitMicros")
+            guard try fields.decode(Int.self, forKey: "version") == 3,
+                  try fields.decode(Int.self, forKey: "maxCalls") == 6,
+                  let number = UInt64(generation), number > 0, String(number) == generation,
+                  recorded > 0, recorded < expiry, expiry <= bound, limit > 0, limit <= bound,
+                  parts > 0, !sources.isEmpty, Set(sources).count == sources.count,
+                  !sources.contains(where: { $0.isEmpty }), !model.contains(id), !destination.contains(id)
+            else { throw invalid }
+            self = .offered(Protected(id), FullAnalysisReview(generation: generation, recordedAtMs: recorded,
+                expiresAtMs: expiry, parts: parts, enabledSources: sources, model: model,
+                destination: destination, dayLimitMicros: limit))
+        case ("held", 2):
+            _ = try text("reason")
+            self = .result(.held)
+        case ("consumed", 1): self = .result(.consumed)
+        case ("learned", 2):
+            let count = try fields.decode(Int.self, forKey: "facts")
+            guard count > 0, count <= bound else { throw invalid }
+            self = .result(.learned(facts: count))
+        default: throw invalid
+        }
+    }
+}
+
+struct FullAnalysisSession {
+    var request = UUID()
+    var offer: (person: String, workspace: String, id: Protected, review: FullAnalysisReview)?
+    var submitted = false
+}
+
+extension TiloEngine {
+    package func discardFullAnalysis() {
+        fullAnalysis.request = UUID()
+        fullAnalysis.offer = nil
+    }
+
+    /// The signed peer checks the original invocation, even if it has to wait
+    /// for the terminal answer. Status reads after dispatch cannot arm a retry.
+    package func fullAnalysisOffer(person: String, workspace: String) async throws -> FullAnalysisResult {
+        discardFullAnalysis()
+        let request = fullAnalysis.request
+        try Task.checkCancellation()
+        guard case .open = state, !person.isEmpty, !workspace.isEmpty else { throw Problem.notOpen }
+        let reply = try await ask(.assistant, "analysis-offer", of: "assistant.context", ["version": 3],
+                                  reviewOwner: (person, workspace), as: FullAnalysisReply.self)
+        try Task.checkCancellation()
+        guard fullAnalysis.request == request else { throw Problem.noAnswer }
+        switch reply {
+        case .offered(let id, let review):
+            guard !fullAnalysis.submitted, Double(review.expiresAtMs) > Date().timeIntervalSince1970 * 1000 else { throw Problem.noAnswer }
+            fullAnalysis.offer = (person, workspace, id, review)
+            return .offered(review)
+        case .result(let result):
+            if result != .held { fullAnalysis.submitted = true }
+            return result
+        }
+    }
+
+    package func learnOnce(_ displayed: FullAnalysisReview, person: String, workspace: String) async throws -> FullAnalysisResult {
+        try Task.checkCancellation()
+        guard case .open = state, !fullAnalysis.submitted, let offer = fullAnalysis.offer, offer.review == displayed,
+              offer.person == person, offer.workspace == workspace, Double(displayed.expiresAtMs) > Date().timeIntervalSince1970 * 1000
+        else { throw Problem.noAnswer }
+        discardFullAnalysis()
+        fullAnalysis.submitted = true
+        let request = fullAnalysis.request
+        let reply = try await ask(.assistant, "analyze-once", of: "assistant.context",
+            ["version": 3, "expiresAtMs": .number(Double(displayed.expiresAtMs)), "approval": "learnFromCurrentSavedVersionOnce"],
+            protected: ("offerId", offer.id), reviewOwner: (person, workspace), as: FullAnalysisReply.self)
+        try Task.checkCancellation()
+        guard fullAnalysis.request == request, case .result(let result) = reply else { throw Problem.noAnswer }
+        return result
+    }
+}
+#endif

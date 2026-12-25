@@ -543,6 +543,15 @@ public enum EngineScript {
           const secret = hidden && typeof hidden.value === 'string' ? hidden.value : '';
           const accounts = provider === 'tilo.accounts';
           const review = provider === 'so.tilo.assistant' && resource === 'assistant.context';
+          const learning = review && (action === 'analysis-offer' || action === 'analyze-once');
+          if (learning) {
+            if (!owner || device.analysisFullVersion !== 3 || argument?.version !== 3) return unknown(provider, action);
+            const count = Object.keys(argument).length;
+            if (action === 'analysis-offer' ? count !== 1 || hidden != null :
+                count !== 3 || argument.approval !== 'learnFromCurrentSavedVersionOnce' ||
+                !Number.isSafeInteger(argument.expiresAtMs) || argument.expiresAtMs <= Date.now() ||
+                hidden?.field !== 'offerId' || !secret.trim()) return unknown(provider, action);
+          }
           if (review && action === 'distill' && (owner || argument?.retryId !== undefined) &&
               (!owner || Object.keys(argument ?? {}).length !== 1 || hidden ||
                !(typeof argument?.holdIntro === 'boolean' || (typeof argument?.retryId === 'string' && argument.retryId.trim())))) return unknown(provider, action);
@@ -566,9 +575,25 @@ public enum EngineScript {
           try {
             const plain = snapshot || (argument && Object.keys(argument).length) ? argument : null;
             const sender = device, person = sender.person, workspace = sender.workspace;
+            // The versioned peer follows this invocation to completion. Never
+            // replay a submission or observe an unrelated generic receipt.
+            const strict = learning ? Object.freeze({strict: true, invocation: crypto.randomUUID()}) : undefined;
             let answer = await sender.invoke({provider, address: {resource, action}},
               hidden ? {...(argument ?? {}), [hidden.field]: secret} : plain,
-              controller ? {signal: controller.signal} : undefined);
+              controller ? {signal: controller.signal} : strict);
+            if (learning) {
+              const value = answer?.output?.value;
+              if (device !== sender || !sameSession(owner) || sender.analysisFullVersion !== 3 ||
+                  answer?.invocation !== strict.invocation || answer.state !== 'succeeded' || answer.error != null ||
+                  !value || (value.state === 'fullOffered' && (action !== 'analysis-offer' || value.version !== 3 ||
+                    value.maxCalls !== 6 || !Number.isSafeInteger(value.recordedAtMs) ||
+                    !Number.isSafeInteger(value.expiresAtMs) || !Number.isSafeInteger(value.parts) ||
+                    !Number.isSafeInteger(value.dayLimitMicros))) ||
+                  (value.state === 'learned' && !Number.isSafeInteger(value.facts))) {
+                return JSON.stringify({error: {code: 'unanswered'}});
+              }
+              return JSON.stringify({ok: {state: 'succeeded', value}});
+            }
             if (accounts || owner) {
               // A login or a review can outlast the first reply. Follow that receipt only.
               const id = answer?.invocation;
@@ -582,7 +607,10 @@ public enum EngineScript {
             }
             return JSON.stringify({ok: without({state: answer?.state ?? null, value: answer?.output?.value ?? null,
               error: answer?.error ?? null}, secret)});
-          } catch (error) { return JSON.stringify({error: without(failure(error), secret)}); }
+          } catch (error) {
+            if (learning) return JSON.stringify({error: {code: 'unanswered'}});
+            return JSON.stringify({error: without(failure(error), secret)});
+          }
           finally { if (snapshot) snapshots.delete(scope.token); }
         },
         abortSnapshot(given, token) {

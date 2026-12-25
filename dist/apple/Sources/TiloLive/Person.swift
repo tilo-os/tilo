@@ -208,6 +208,17 @@ extension TiloEngine {
         }
         if let protected, let secret { passed["hidden"] = ["field": protected.field, "value": secret] }
         var abort: (@MainActor @Sendable () -> Void)?
+        if provider == .assistant, resource == "assistant.context", action == "analysis-offer" || action == "analyze-once" {
+            #if os(macOS)
+            guard reviewOwner != nil, snapshot == nil, arguments["version"] == 3,
+                  Value.self == FullAnalysisReply.self else { throw Problem.noAnswer }
+            // Detach the waiter on cancellation. Only a passive read can
+            // reconcile the outcome of an already accepted submission.
+            abort = {}
+            #else
+            throw Problem.noAnswer
+            #endif
+        }
         if let snapshot {
             passed["scope"] = ["person": snapshot.person, "workspace": snapshot.workspace, "token": snapshot.token]
             abort = { [weak self, token = snapshot.token] in self?.abortSnapshot(token) }
