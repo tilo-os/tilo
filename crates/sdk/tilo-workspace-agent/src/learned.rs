@@ -120,7 +120,26 @@ pub struct Learned {
     forgotten: BTreeMap<String, i64>,
 }
 
+// A numbered citation is local to one upload. A reviewer can also group
+// statements or omit a value hint, losing the dated property key. Remember
+// the declined statement independently in the same member's tombstones.
+fn statement_key(person: &str, text: &str) -> String {
+    let words = text
+        .trim()
+        .trim_end_matches(['.', '!', '?', '。', '！', '？'])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    format!("{person}:statement:{}", blake3::hash(words.as_bytes()))
+}
+
 impl Learned {
+    #[must_use]
+    pub fn declined_statement(&self, person: &str, text: &str) -> bool {
+        self.forgotten.contains_key(&statement_key(person, text))
+    }
+
     #[must_use]
     pub fn was_forgotten(&self, person: &str, observation: &Observation) -> bool {
         self.forgotten
@@ -318,6 +337,14 @@ impl Learned {
             .get_mut(fact)
             .filter(|found| found.about == about)
             .ok_or_else(|| no_such(fact))?;
+        if let Some(person) = about.as_deref()
+            && writer(cx).is_none()
+            && (found.observation.is_some() || found.source.contains("src:"))
+        {
+            self.forgotten
+                .insert(statement_key(person, &found.text), i64::MAX);
+            found.authority = Some(AUTHORITY_PERSON.to_owned());
+        }
         found.text = text;
         if let Some(source) = source {
             found.source = source;
@@ -341,6 +368,13 @@ impl Learned {
             return Err(no_such(fact));
         }
         let removed = self.facts.remove(fact).ok_or_else(|| no_such(fact))?;
+        if let Some(person) = about.as_deref()
+            && writer(cx).is_none()
+            && (removed.observation.is_some() || removed.source.contains("src:"))
+        {
+            self.forgotten
+                .insert(statement_key(person, &removed.text), i64::MAX);
+        }
         if let (Some(person), Some(observation)) = (about, &removed.observation) {
             // A person's decision survives later reviews. An agent retiring
             // obsolete evidence can accept a genuinely newer observation.

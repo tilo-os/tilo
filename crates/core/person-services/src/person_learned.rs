@@ -531,14 +531,15 @@ impl crate::PersonServices {
             let before = state(resource)?;
             let mut ids = Vec::new();
             for (text, source, observation) in facts {
-                // A source label can outlive a correction. Don't add a
-                // parallel model claim for a citation the owner has edited,
-                // even if the model supplied no dated replacement key.
+                // Older personal edits may lack both a statement tombstone
+                // and an observation key. Retain the conservative citation
+                // check for those rows, never use it as the durable key.
                 let cites = crate::person_device_context::open_loops::scan_src_tokens;
                 let refs = cites(source);
                 if before.facts.iter().any(|(_, f)| {
                     f.is_about(&owner)
-                        && effective_fact_authority(f) == FactAuthority::Person
+                        && (f.by.is_none() || effective_fact_authority(f) == FactAuthority::Person)
+                        && (f.observation.is_none() || !f.is_confirmed())
                         && cites(&f.source).iter().any(|r| refs.contains(r))
                 }) {
                     return Err("The owner has edited a fact from this source.".into());
@@ -852,7 +853,9 @@ fn apply_observation(
     observation: Option<&Observation>,
 ) -> Result<Option<Id>, String> {
     let before = state(resource)?;
-    if observation.is_some_and(|o| before.was_forgotten(owner, o)) {
+    if observation.is_some_and(|o| before.was_forgotten(owner, o))
+        || text.is_some_and(|statement| before.declined_statement(owner, statement))
+    {
         return Ok(None);
     }
     let own = || before.facts.iter().filter(|(_, f)| f.is_about(owner));

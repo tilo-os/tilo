@@ -964,3 +964,72 @@ async fn approval_is_checked_after_waiting_for_the_learned_writer() {
             .briefing_ready
     );
 }
+
+#[tokio::test]
+async fn real_owner_edits_survive_moved_citations_and_grouped_unkeyed_review() {
+    use crate::person_learned::{CORRECT, FORGET, ObservedFact};
+    use tilo_workspace_agent::learned::Observation;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = crate::fixtures::hosting_device();
+    let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+    let s = PersonServices::of(host.workspaces());
+    let who = &owner.user_public_key;
+    let ws = crate::fixtures::hosted(host.workspaces()).await.0;
+    let line = "I use rag paper for the workshop.";
+    let another = "The archive is stored downstairs.";
+    let observation = Observation {
+        key: "workshop-paper".into(),
+        observed_ms: 10,
+    };
+    assert_eq!(
+        s.keep_observed_facts(
+            who,
+            &ws,
+            "scout",
+            &[ObservedFact {
+                text: Some(line.into()),
+                source: "[src:note-001]".into(),
+                observation: observation.clone()
+            }]
+        )
+        .unwrap(),
+        1
+    );
+    let args = serde_json::json!({"fact":line, "text":"I use kraft paper for the workshop."});
+    s.learned_invoke(who, &ws, None, CORRECT, args.as_object().unwrap())
+        .unwrap();
+    let facts = s.learned_about(&ws).unwrap();
+    let edited = facts.facts.iter().next().unwrap().1;
+    assert!(edited.by.is_none() && edited.is_confirmed());
+    let keep = |text: &str, source: &str, key: Option<Observation>| {
+        s.keep_reviewed_facts(
+            who,
+            &ws,
+            "scout",
+            s.learned_version(&ws).unwrap(),
+            &[(text.into(), source.into(), key)],
+            |_| Ok(()),
+        )
+    };
+    assert!(keep(line, "[src:note-002]", None).is_err());
+    assert!(
+        keep(
+            "I use linen paper.",
+            "[src:note-003]",
+            Some(Observation {
+                observed_ms: 20,
+                ..observation
+            })
+        )
+        .is_err()
+    );
+    // An unrelated document can reuse the old scan position.
+    keep(another, "[src:note-001]", None).unwrap();
+    let args = serde_json::json!({"fact":another});
+    s.learned_invoke(who, &ws, None, FORGET, args.as_object().unwrap())
+        .unwrap();
+    let before = s.learned_version(&ws).unwrap();
+    assert!(keep("The archive is stored downstairs!", "[src:note-008]", None).is_err());
+    assert_eq!(s.learned_version(&ws).unwrap(), before);
+}
