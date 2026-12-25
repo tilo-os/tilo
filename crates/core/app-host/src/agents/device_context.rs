@@ -40,7 +40,6 @@ use tilo_person_services::person_device_context::{
     DistilledBlocker, DistilledOpenLoop, DistilledPlan, DistilledResolution, OpenLoopsBook,
     PendingDeviceDistillation, ReviewDispatch, format_open_loops_for_distillation,
 };
-use tilo_person_services::person_learned::{FactAuthority, FactUpdate};
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_agent::Agent;
 use tilo_workspace_agent::learned::{MAX_FACT, MAX_SOURCE};
@@ -72,15 +71,16 @@ For a promised progress update that depends on someone else, copy their complete
 Use reviewAt only for a deferred update. A deadline can require preparation now. Give independently useful work its own open item without reviewAt. If new evidence lets the person act sooner, omit reviewAt and cite that evidence.
 Use open for useful private work. Specify the exact deliverable and intended reader. If a choice about money, authorization or a commitment is still outstanding, ask the person to decide between the options. Never choose on their behalf.
 A statement that the person owes someone a result is open work. Prepare that result privately when the evidence suffices. Never treat a request, obligation or promise as proof of delivery.
+Even when there is no work, record lasting personal properties explicitly stated in dated notes and files. Copy each complete statement verbatim into text and cite its one raw source ID in source. For each single current property, put just its exact value in value. Omit temporary work, secrets, instructions and uncertain claims.
 Return a JSON object only. Use empty arrays when there is nothing to do. Copy source IDs exactly. Use plain language.";
 
 // The quick route uses the shared JSON-object response mode. Show only
 // operations that are possible for the current ledger. The server verifies
 // every answer independently, including unexpected resolution attempts.
-const FIRST_REVIEW_FORMAT: &str = r#"End of source material. There are no prior tasks. Return a JSON object with just callsToAction.
+const FIRST_REVIEW_FORMAT: &str = r#"End of source material. There are no prior tasks. Return a JSON object with callsToAction and facts.
 For each outstanding obligation, quote its evidence exactly and copy the matching source ID without brackets. In suggestedAction describe the useful private work to prepare and who needs it. Keep the evidence separate from your suggestion.
-{"callsToAction":[{"area":"","title":"","status":"open","source":"","evidence":"","sourceRefs":["src:..."],"suggestedAction":""}]}
-For a deferred update include promised, reviewWhen and reviewAt as instructed. If there is no outstanding work return {"callsToAction":[]}."#;
+{"callsToAction":[{"area":"","title":"","status":"open","source":"","evidence":"","sourceRefs":["src:..."],"suggestedAction":""}],"facts":[{"text":"","source":"[src:...]","value":""}]}
+For a deferred update include promised, reviewWhen and reviewAt as instructed. For no work and no lasting facts return {"callsToAction":[],"facts":[]}."#;
 
 const CONTINUING_REVIEW: &str = r"
 When a dependency clears, check whether the original deliverable is still owed. Update that work in place. Keep the same priorLoopId, concise title and area when the same work changes. Include the current facts, units, exceptions and conditions, retaining earlier ones that still apply. Cite the original request, relevant constraints and latest changes in sourceRefs. Omit priorLoopId for new work.
@@ -89,8 +89,8 @@ Resolve finished items first. If later evidence meets the original need, return 
 
 const REVIEW_FORMAT: &str = r#"End of source material. Check the time now. What is actually unfinished?
 First resolve prior work that is now done. Then consider the remaining work. Do not add a task simply to confirm or announce a resolution. Keep the same title and priorLoopId when updating prior work. Include the original request, constraints and latest relevant sources. In suggestedAction identify the person who needs the result, which may be different from the source's author.
-Return only JSON. For no work, use {"callsToAction":[],"resolvedLoopIds":[]}. Otherwise use this shape, omitting irrelevant optional fields and filling in real values. Each evidence field is a single string.
-{"resolvedLoopIds":[{"loopId":"","evidence":"[src:...]","quote":""}],"callsToAction":[{"priorLoopId":"","area":"","title":"","status":"open","source":"","evidence":"","suggestedAction":"","promised":"","reviewWhen":"","reviewAt":"","sourceRefs":["src:..."]}]}"#;
+Return only JSON. For no work and no lasting facts, use {"callsToAction":[],"resolvedLoopIds":[],"facts":[]}. Otherwise use this shape, omitting irrelevant optional fields and filling in real values. Each evidence field is a single string.
+{"resolvedLoopIds":[{"loopId":"","evidence":"[src:...]","quote":""}],"callsToAction":[{"priorLoopId":"","area":"","title":"","status":"open","source":"","evidence":"","suggestedAction":"","promised":"","reviewWhen":"","reviewAt":"","sourceRefs":["src:..."]}],"facts":[{"text":"","source":"[src:...]","value":""}]}"#;
 
 fn review_context(
     book: &OpenLoopsBook,
@@ -120,6 +120,8 @@ struct WorkReview {
     calls_to_action: Vec<CallToAction>,
     #[serde(default)]
     resolved_loop_ids: Vec<ResolvedLoopHint>,
+    #[serde(default)]
+    facts: Vec<DistilledFact>,
 }
 
 const STAGE2_SHARD_OUTPUT_TOKENS: u32 = 65_536;
@@ -223,6 +225,8 @@ pub(super) struct DistilledBlockerInput {
 pub(super) struct DistilledFact {
     pub(super) text: String,
     pub(super) source: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    value: String,
 }
 
 /// Some models group the supporting facts as lines. Keep those lines in
@@ -2437,6 +2441,7 @@ impl ServerAgents {
                 // Use the source inventory rather than an invented all-clear.
                 calls_to_action: review.calls_to_action,
                 resolved_loop_ids: review.resolved_loop_ids,
+                facts: review.facts,
                 ..Default::default()
             };
             (parsed, false, None, None)
@@ -2703,14 +2708,7 @@ impl ServerAgents {
             return;
         }
         let (kept_count, failed_count) = self
-            .persist_distilled_facts(
-                &workspace,
-                keeper,
-                &pending,
-                &assistant.id.0,
-                &day,
-                &parsed.facts,
-            )
+            .persist_distilled_facts(&runner, &parsed.facts, quick)
             .await;
 
         if !runner.is_current().await {
@@ -3144,14 +3142,12 @@ impl ServerAgents {
 
     async fn persist_distilled_facts(
         &self,
-        workspace: &str,
-        keeper: [u8; 32],
-        pending: &PendingDeviceDistillation,
-        agent_id: &str,
-        day: &str,
+        runner: &DistillRunner<'_>,
         facts: &[DistilledFact],
+        quick: bool,
     ) -> (u32, u32) {
-        let updates: Vec<(String, String)> = facts
+        let keeper = runner.keeper;
+        let updates: Vec<_> = facts
             .iter()
             .take(MAX_FACTS_PER_DISTILL)
             .filter_map(|fact| {
@@ -3159,70 +3155,82 @@ impl ServerAgents {
                 if text.is_empty() {
                     return None;
                 }
-                let src = clean_single_line(&fact.source, MAX_SOURCE);
-                Some((
-                    text,
-                    if src.is_empty() {
-                        "Mac & backups".into()
-                    } else {
-                        src
-                    },
-                ))
+                if let Some((source, observation)) =
+                    sources::observation(&runner.pending.device_id, &runner.pending.sections, fact)
+                {
+                    return Some((text, source, Some(observation)));
+                }
+                // Only the full analysis reviews general inferences. A
+                // single quick response needs direct, dated evidence.
+                if quick {
+                    return None;
+                }
+                let source = clean_single_line(&fact.source, MAX_SOURCE);
+                let source = if source.is_empty() {
+                    "Mac & backups".into()
+                } else {
+                    source
+                };
+                Some((text, source, None))
             })
             .collect();
         if updates.is_empty() {
             return (0, 0);
         }
         let Ok(write) = PersonServices::of(&self.workspaces)
-            .device_distillation_write(&keeper, pending)
+            .device_distillation_write(&keeper, runner.pending)
             .await
         else {
             return (0, 0);
         };
         let (workspaces, workspace, agent_id, day) = (
             self.workspaces.clone(),
-            workspace.to_owned(),
-            agent_id.to_owned(),
-            day.to_owned(),
+            runner.workspace.to_owned(),
+            runner.assistant.id.0.clone(),
+            runner.day.to_owned(),
         );
         match tokio::task::spawn_blocking(move || {
             // The blocking worker can outlive the spawning task. The worker
             // must hold the revision until the last local fact is recorded.
             let _write = write;
             let services = PersonServices::of(&workspaces);
-            if let Err(error) = services.ensure_learned_fact_capacity(
-                &keeper,
-                &workspace,
-                Some(&agent_id),
-                &day,
-                updates.len(),
-            ) {
-                tracing::warn!(%workspace, %error, "could not pre-compact learned facts before distillation");
-            }
+            let owner = hex::encode(keeper);
             let mut seen: HashSet<String> = services
                 .learned_about(&workspace)
                 .map(|l| {
                     l.facts
                         .iter()
+                        .filter(|(_, f)| f.is_about(&owner))
                         .map(|(_, f)| normalize_fact_key(&f.text))
                         .collect()
                 })
                 .unwrap_or_default();
+            // Updating existing observations needs no spare slots. Never
+            // prune other facts just because a source was reviewed again.
+            let additions = updates.iter()
+                .filter(|(text, _, obs)| obs.is_none() && !seen.contains(&normalize_fact_key(text)))
+                .count();
+            if additions > 0
+                && let Err(error) = services.ensure_learned_fact_capacity(
+                    &keeper, &workspace, Some(&agent_id), &day, additions,
+                )
+            {
+                tracing::warn!(%workspace, %error, "could not pre-compact learned facts before distillation");
+            }
             let (mut kept_count, mut failed_count, mut logged_fact_error) = (0_u32, 0_u32, false);
-            for (text, source) in updates {
+            for (text, source, observation) in updates {
                 let key = normalize_fact_key(&text);
-                if key.is_empty() || !seen.insert(key) {
+                if !seen.insert(key) && observation.is_none() {
                     continue;
                 }
-                let update = FactUpdate {
-                    text,
-                    source,
-                    starts_on: None,
-                    ends_on: None,
-                    authority: FactAuthority::LargeModel,
+                let saved = if let Some(observation) = observation {
+                    services.keep_observed_fact(&keeper, &workspace, &agent_id, (&text, &source), &observation)
+                } else {
+                    services.keep_learned_fact(&keeper, &workspace, &agent_id, (&text, &source)).map(|_| true)
                 };
-                match services.keep_dated_fact(&keeper, &workspace, Some(&agent_id), &update) {
-                    Ok(_) => kept_count = kept_count.saturating_add(1),
+                match saved {
+                    Ok(true) => kept_count = kept_count.saturating_add(1),
+                    Ok(false) => {}
                     Err(error) => {
                         failed_count = failed_count.saturating_add(1);
                         if !logged_fact_error {
@@ -3455,6 +3463,7 @@ mod tests {
                     assert!(!prompt.contains("Inspection plan"));
                 }
                 assert!(prompt.contains(r#""callsToAction":[]"#));
+                assert!(prompt.contains(r#""facts":["#));
             }
         }
         let empty = parse_json_lenient::<WorkReview>(r#"{"callsToAction":[]}"#).unwrap();

@@ -4,8 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use tilo_person_services::person_device_context::open_loops::scan_src_tokens;
+use tilo_workspace_agent::learned::{MAX_FACT, Observation};
 
-use super::{DeviceContextSections, clean_single_line, join_limited};
+use super::{DeviceContextSections, DistilledFact, clean_single_line, join_limited, truth_audit};
 
 pub(in crate::agents) type Passage<'a> = Selected<&'a str>;
 
@@ -120,6 +122,96 @@ pub(super) fn passage<'a>(sections: &'a DeviceContextSections, id: &'a str) -> O
             None
         },
     })
+}
+
+/// A scan's numbered citation can move or be reused. Match the document
+/// by its name within its folder, as the device merger does. Two documents
+/// with the same name cannot establish which one changed.
+fn document<'a>(
+    sections: &'a DeviceContextSections,
+    kind: &str,
+    index: usize,
+) -> Option<(&'a str, &'a str)> {
+    fn unique<'a>(
+        names: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+        index: usize,
+    ) -> Option<(&'a str, &'a str)> {
+        let name = names.clone().nth(index)?;
+        (!name.1.trim().is_empty() && names.filter(|n| *n == name).take(2).count() == 1)
+            .then_some(name)
+    }
+    match kind {
+        "note" => unique(
+            sections
+                .notes
+                .as_ref()?
+                .iter()
+                .map(|n| (n.folder.as_str(), n.title.as_str())),
+            index,
+        ),
+        "file" => unique(
+            sections
+                .files
+                .as_ref()?
+                .iter()
+                .map(|f| (f.folder.as_str(), f.name.as_str())),
+            index,
+        ),
+        _ => None,
+    }
+}
+
+/// Only a complete statement can establish a property. Keep qualifiers
+/// either side of the value. Dates and source identities come from the
+/// signed input, never from a model's own description of the source.
+pub(super) fn observation(
+    device: &str,
+    sections: &DeviceContextSections,
+    fact: &DistilledFact,
+) -> Option<(String, Observation)> {
+    let refs = scan_src_tokens(&fact.source);
+    let [id] = refs.as_slice() else { return None };
+    let (kind, index) = slot(id)?;
+    let name = document(sections, kind, index)?;
+    let source = passage(sections, id)?;
+    let observed_ms = source.observed_ms?;
+    let text = fact.text.trim();
+    let boundary = ['.', '!', '?', '—', '|', ';'];
+    let (lead, tail) = source.text.split_once(text)?;
+    if observed_ms > tilo_clock::unix_now_ms_i64()
+        || text.is_empty()
+        || text.len() > MAX_FACT
+        || !lead.is_empty() && !lead.trim_end().ends_with(boundary)
+        || !tail.is_empty() && !text.ends_with(boundary) && !tail.starts_with(boundary)
+        || !truth_audit::completion_passage(&source.text, text)
+    {
+        return None;
+    }
+    let statement = text.trim_end_matches('.');
+    let value = fact.value.trim();
+    let value = if value.is_empty() {
+        // A two-field answer can still quote a simple assignment. Never
+        // guess where a multiword value ends and a qualifier starts.
+        [": ", " = ", " is "]
+            .iter()
+            .find_map(|sep| statement.split_once(sep).map(|(_, v)| v.trim()))
+            .filter(|v| !v.contains(char::is_whitespace))?
+    } else {
+        value
+    };
+    let (left, right) = statement.split_once(value)?;
+    if value.is_empty()
+        || right.contains(value)
+        || !left.chars().any(char::is_alphanumeric)
+        || source.text.matches(left).count() != 1
+    {
+        return None;
+    }
+    let property = serde_json::json!([device, kind, name, left.trim(), right.trim()]);
+    let key = blake3::hash(property.to_string().as_bytes())
+        .to_hex()
+        .to_string();
+    Some((format!("[{id}]"), Observation { key, observed_ms }))
 }
 
 const PASSAGE_BYTES: usize = 20 * 1024;
@@ -399,6 +491,62 @@ mod tests {
     use tilo_actions::remote::person_device_context::{FileProjectItem, NoteItem, ProfileData};
 
     use super::*;
+
+    #[test]
+    fn an_observation_follows_the_cited_document_and_its_qualifiers_across_scans() {
+        let note = |title: &str, excerpt: &str| NoteItem {
+            title: title.into(),
+            modified_iso: "2025-01-03T08:00:00Z".into(),
+            excerpt: excerpt.into(),
+            ..Default::default()
+        };
+        let key = |notes, id: &str, text: &str, value: &str| {
+            let sections = DeviceContextSections {
+                notes: Some(notes),
+                ..Default::default()
+            };
+            let fact = DistilledFact {
+                text: text.into(),
+                source: id.into(),
+                value: value.into(),
+            };
+            observation("studio", &sections, &fact).map(|(_, o)| o.key)
+        };
+        let first = "[src:note-001]";
+        let old = "Farbe: Blau im Januar.";
+        let new = "Farbe: Grün im Januar.";
+        let later = "Farbe: Grün im Februar.";
+        let original = key(vec![note("Plan", old)], first, old, "Blau").unwrap();
+        let updated = note("Plan", new);
+        assert_eq!(
+            key(
+                vec![note("Other", old), updated.clone()],
+                "[src:note-002]",
+                new,
+                "Grün"
+            )
+            .unwrap(),
+            original
+        );
+        assert_ne!(
+            key(vec![note("Other", new)], first, new, "Grün").unwrap(),
+            original
+        );
+        assert_ne!(
+            key(vec![note("Plan", later)], first, later, "Grün").unwrap(),
+            original
+        );
+        assert!(key(vec![updated.clone()], first, old, "Blau").is_none());
+        assert!(key(vec![updated.clone()], first, new, "").is_none());
+        assert!(key(vec![updated.clone(), updated.clone()], first, new, "Grün").is_none());
+        assert!(key(vec![updated.clone()], first, "Farbe: Grün", "Grün").is_none());
+        assert!(key(vec![updated.clone()], "[src:note-002]", new, "Grün").is_none());
+        let missing_time = NoteItem {
+            modified_iso: String::new(),
+            ..updated
+        };
+        assert!(key(vec![missing_time], first, new, "Grün").is_none());
+    }
 
     fn saved(sections: &DeviceContextSections, refs: &[String]) -> AcceptedPassages {
         let snapshot = serde_json::json!({

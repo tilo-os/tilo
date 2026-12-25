@@ -7,6 +7,7 @@
     clippy::panic,
     reason = "in a test these are the assertion, not a hazard"
 )]
+mod personalization;
 
 mod task_assignment;
 
