@@ -394,6 +394,21 @@ fn stream_error(error: StreamError) -> ProviderFailure {
     }
 }
 
+fn has_review_terminal(text: &str) -> bool {
+    // The general codec accepts status-less compatible providers.
+    // Here an explicit terminal replaces the final SSE event.
+    #[derive(serde::Deserialize)]
+    struct Terminal<'a> {
+        status: &'a str,
+    }
+    matches!(
+        serde_json::from_str::<Terminal<'_>>(text),
+        Ok(Terminal {
+            status: "completed" | "incomplete"
+        })
+    )
+}
+
 /// One neutral turn asked of `profile`'s `model`: written on its wire, sent,
 /// and read back whole or as a stream. A stream's presentation goes to
 /// `streaming`'s emitter as it arrives; its calls are emitted as complete
@@ -453,6 +468,12 @@ pub(super) async fn turn(
             }
             let text = String::from_utf8(text)
                 .map_err(|_| stream_failure("provider response was not UTF-8"))?;
+            if post.delivery == Delivery::Protected
+                && api == wire::Api::Responses
+                && !has_review_terminal(&text)
+            {
+                return Err(stream_failure("missing or failed review completion"));
+            }
             return wire::response(post.profile, request, &text)
                 .map_err(|error| stream_error(StreamError::Malformed(error.message)));
         }

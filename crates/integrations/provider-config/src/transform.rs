@@ -175,6 +175,17 @@ pub fn openai_api(profile: &ProviderProfile) -> Option<OpenAiApi> {
     }))
 }
 
+/// A hosted profile calling `OpenAI`'s own API directly, on either its
+/// default Responses route or the profile's chosen chat completions route.
+#[must_use]
+pub fn is_openai_api(profile: &ProviderProfile) -> bool {
+    profile.protocol == ProviderProtocol::OpenAiCompatible
+        && profile.location == crate::EndpointLocation::Hosted
+        && profile.device.is_none()
+        && profile.sign_in.is_none()
+        && is_openai_endpoint(&profile.endpoint)
+}
+
 /// Whether `endpoint` is `OpenAI`'s own API.
 fn is_openai_endpoint(endpoint: &str) -> bool {
     endpoint

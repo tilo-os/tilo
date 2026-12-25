@@ -115,6 +115,16 @@ pub struct PersonProviders {
     direct: reqwest::Client,
 }
 
+// These reviewed turns consume only the final answer. On the official API,
+// per-token SSE envelopes can exhaust the wire budget before a small answer
+// arrives. Keep streaming for callers that rely on signs of life.
+fn whole_review(turn: &PersonTurn<'_>) -> bool {
+    turn.quiet.is_none()
+        && turn.request.tools.is_empty()
+        && turn.request.tool_choice == neutral::ToolChoice::None
+        && provider_transform::is_openai_api(turn.profile)
+}
+
 impl PersonProviders {
     /// The transport, its connections kept between turns.
     ///
@@ -147,8 +157,13 @@ impl PersonProviders {
         turn: PersonTurn<'_>,
         events: PersonEvents<'_>,
     ) -> Result<neutral::ModelResponse, neutral::ModelError> {
-        self.deliver(turn, events, provider_call::Delivery::RetryUnprocessed)
-            .await
+        self.deliver(
+            turn,
+            events,
+            provider_call::Delivery::RetryUnprocessed,
+            true,
+        )
+        .await
     }
 
     /// One reviewed delivery. Avoid conversation and cache hints, resending
@@ -158,7 +173,8 @@ impl PersonProviders {
         turn: PersonTurn<'_>,
         events: PersonEvents<'_>,
     ) -> Result<neutral::ModelResponse, neutral::ModelError> {
-        self.deliver(turn, events, provider_call::Delivery::Protected)
+        let stream = !whole_review(&turn);
+        self.deliver(turn, events, provider_call::Delivery::Protected, stream)
             .await
     }
 
@@ -167,6 +183,7 @@ impl PersonProviders {
         turn: PersonTurn<'_>,
         events: PersonEvents<'_>,
         delivery: provider_call::Delivery,
+        stream: bool,
     ) -> Result<neutral::ModelResponse, neutral::ModelError> {
         if !turn.private_addresses && !public_endpoint(&turn.profile.endpoint) {
             return Err(neutral::ModelError::new(
@@ -184,7 +201,7 @@ impl PersonProviders {
             profile_id: &turn.profile.id,
             model_id: turn.model,
             timeout: turn.timeout,
-            stream: true,
+            stream,
             trace: None,
         };
         let mut emit = |frame: &Response| {

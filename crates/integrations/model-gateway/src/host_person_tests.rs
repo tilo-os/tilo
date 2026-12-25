@@ -207,3 +207,6 @@ async fn a_call_that_names_no_silence_waits_for_its_own_end() {
     );
     assert!(took >= whole, "{took:?}");
 }
+
+#[path = "final_review_tests.rs"]
+mod final_review;

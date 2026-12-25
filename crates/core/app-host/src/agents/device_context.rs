@@ -34,6 +34,7 @@ use tilo_actions::remote::person_initiative::{
     MAX_KIND_BYTES, MAX_TITLE_CHARS, MAX_WAITING, MAX_WHY_CHARS, Propose,
 };
 use tilo_person_services::PersonServices;
+use tilo_person_services::model_answers::protocol::StopReason;
 use tilo_person_services::model_answers::{Interaction, ModelRefusal};
 use tilo_person_services::person_device_context::{
     DistilledBlocker, DistilledOpenLoop, DistilledPlan, DistilledResolution, OpenLoopsBook,
@@ -1442,7 +1443,13 @@ impl DistillRunner<'_> {
                         )
                         .await;
                 }
-                Some(answer.text())
+                // Settle reported usage even on refusal or an output limit.
+                // A partial turn can already contain parseable JSON.
+                if answer.response.stop_reason != StopReason::EndTurn {
+                    return None;
+                }
+                let text = answer.text();
+                (!text.trim().is_empty()).then_some(text)
             }
             Err(refusal) => {
                 tracing::warn!(
@@ -3316,6 +3323,101 @@ mod tests {
     use tilo_actions::remote::person_device_context::{
         CalendarData, ContactItem, FileProjectItem, NoteItem, ProfileData,
     };
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn review_stages_charge_every_answer_but_only_use_finished_text() {
+        use crate::agents::{FixedKeys, assistant, device_turn_tests};
+        use std::sync::Arc;
+        use test_http::{Reply, Responder};
+        use tilo_actions::remote::TestProvider;
+        use tilo_person_services::model_answers::{ProviderProtocol, scripted::Linking};
+
+        let plan = r#"{"callsToAction":[]}"#;
+        let reply = |finish: &str, text: &str| {
+            let chunk = json!({"choices":[{"index":0,"delta":{"content":text},
+                "finish_reason":finish}],"usage":{"prompt_tokens":1000,"completion_tokens":500}});
+            Reply::status(200)
+                .header("Content-Type", "text/event-stream")
+                .body(format!("data: {chunk}\n\ndata: [DONE]\n\n"))
+        };
+        let provider = Responder::start(vec![
+            reply("length", plan),
+            reply("content_filter", plan),
+            reply("stop", "   "),
+            reply("stop", plan),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace, _) = device_turn_tests::scout_on_a_device(dir.path()).await;
+        host.away();
+        let ws = host.workspaces();
+        let keeper = ws.device_cert().user_public_key;
+        let services = PersonServices::of(ws);
+        services.call_private_model_addresses(true);
+        services
+            .link_model_for(
+                &workspace,
+                &Linking {
+                    name: "Test provider",
+                    protocol: ProviderProtocol::OpenAiCompatible,
+                    endpoint: &format!("{}/v1", provider.url()),
+                    key: None,
+                    models: &["gpt-4o-mini"],
+                },
+                true,
+            )
+            .await
+            .unwrap();
+        let assistant = assistant::assistant_of(ws, &workspace, &keeper)
+            .await
+            .unwrap()
+            .unwrap();
+        let upload = serde_json::from_value(json!({
+            "deviceId":"notebook", "deviceName":"Notebook", "enabledSources":["notes"],
+            "sections":{"notes":[{"title":"Workshop", "excerpt":"The hall has 12 seats."}]}
+        }))
+        .unwrap();
+        services
+            .sync_device_context((&keeper, Some(&workspace)), upload)
+            .await
+            .unwrap();
+        let pending = services
+            .person_pending_device_distillation(&keeper, Some(&workspace))
+            .await
+            .unwrap();
+        let agents = ServerAgents::on_device(
+            ws.clone(),
+            Arc::new(TestProvider::new()),
+            Arc::new(FixedKeys),
+        );
+        let day = today();
+        let runner = DistillRunner {
+            host: &agents,
+            workspace: &workspace,
+            workspace_id: WorkspaceId::parse(&workspace).unwrap(),
+            keeper,
+            assistant: &assistant,
+            day: &day,
+            pending: &pending,
+        };
+        for expected in [None, None, None, Some(plan)] {
+            let result = runner
+                .ask_and_charge(
+                    None,
+                    Interaction::Task,
+                    Prompt::Json("Review"),
+                    "Workshop".into(),
+                    3072,
+                )
+                .await;
+            assert_eq!(result.as_deref(), expected);
+        }
+        assert_eq!(provider.drain_requests().len(), 4);
+        let after = assistant::assistant_of(ws, &workspace, &keeper)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.spent_on(&day), 1_800);
+    }
 
     #[test]
     fn only_active_work_here_offers_a_review_of_existing_tasks() {
