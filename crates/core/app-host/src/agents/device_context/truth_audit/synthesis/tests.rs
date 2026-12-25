@@ -6,8 +6,8 @@ use crate::agents::device_context::build_distill_input;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tilo_actions::remote::person_device_context::{
-    ContactItem, FileProjectItem, NoteItem, ProfileData, SortedGoalSeedItem, SortedPersonItem,
-    SortedProjectItem, SourceConflictRecord,
+    AppUsageItem, AppsData, ContactItem, FileProjectItem, NoteItem, ProfileData,
+    SortedGoalSeedItem, SortedPersonItem, SortedProjectItem, SourceConflictRecord,
 };
 
 const EXCERPT: &str = "Eden Vale advises Larch Works on Indigo Press. Only reviewer. Review prints Dec 27. Ticket Router is automated.\nChoir with Eden Lake — Grüße!\nQuoted from Lin: I prefer early meetings.";
@@ -174,6 +174,70 @@ fn current_sources_only_no_first_name_join_no_principal_replacement() {
     assert!(tail.contains("**Eden Lake** <eden.lake@names.example>"));
     assert!(tail.contains("Eden Vale `contributes_to` Paperwheel [src:file-001]"));
     assert!(tail.contains("Eden Vale `reports_to` Eden Lake [src:note-001] (subtext)"));
+}
+
+#[test]
+fn employment_and_tool_links_need_more_than_notes_or_app_activity() {
+    let mut sections = mixed();
+    sections.apps = Some(AppsData {
+        apps: vec![AppUsageItem {
+            name: "Paperwheel".into(),
+            minutes_30d: 30,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    sections.contacts = Some(vec![ContactItem {
+        name: "Eden Lake".into(),
+        organization: "Larch Works".into(),
+        job_title: "Editor".into(),
+        ..Default::default()
+    }]);
+    let audit = DeterministicAudit::analyze(&sections);
+    let base = build_distill_input("Fixture", &sections);
+    let sort = Stage2SortSummaryRecord::default();
+    let pass = ProfileGraph::new(&sections, &sort, &audit);
+    pass.input(&base);
+    let reply = serde_json::from_value(json!({
+        "people":[
+            {"canonicalName":"Eden Vale","role":"Reviewer","organization":"Unconfirmed Studio","sourceRefs":["src:note-001","src:mail-998"]},
+            {"canonicalName":"Eden Lake","role":"Editor","organization":"Larch Works","sourceRefs":["src:apps","src:note-001","src:contact-001"]}
+        ],
+        "relations":[
+            {"subject":"Eden Vale","predicate":"Works At","object":"Larch Works","sourceRefs":["src:apps","src:note-001","src:mail-998"]},
+            {"subject":"Larch Works","subjectKind":"organization","predicate":"uses_tool","object":"Paperwheel","objectKind":"project","sourceRefs":["src:apps"]},
+            {"subject":"Eden Vale","predicate":"uses_tool","object":"Paperwheel","objectKind":"project","sourceRefs":["src:note-001","src:file-001"]}
+        ]
+    })).unwrap();
+    let plan = pass.planning_input(&base, reply).unwrap();
+    let master = plan.strip_prefix(&base).unwrap();
+    assert!(!master.contains("Unconfirmed Studio"));
+    assert!(!master.contains("Eden Vale `works_at`"));
+    assert!(!master.contains("Larch Works `uses_tool`"));
+    assert!(master.contains("Editor @ Larch Works"));
+    assert!(master.contains("Eden Lake `works_at` Larch Works [src:contact-001,src:apps]"));
+    assert!(master.contains("Eden Vale `uses_tool` Paperwheel [src:file-001,src:note-001]"));
+}
+
+#[test]
+fn a_model_alias_cannot_absorb_a_later_canonical_person() {
+    let sections = mixed();
+    let audit = DeterministicAudit::analyze(&sections);
+    let base = build_distill_input("Fixture", &sections);
+    let sort = Stage2SortSummaryRecord::default();
+    let pass = ProfileGraph::new(&sections, &sort, &audit);
+    pass.input(&base);
+    let reply = serde_json::from_value(json!({
+        "people":[
+            {"canonicalName":"Eden Vale","aliases":["Eden Lake"],"sourceRefs":["src:note-001"]},
+            {"canonicalName":"Eden Lake","sourceRefs":["src:note-001"]}
+        ],
+        "relations":[
+            {"subject":"Eden Lake","predicate":"reports_to","object":"Eden Vale","objectKind":"person","sourceRefs":["src:note-001"]}
+        ]
+    })).unwrap();
+    let plan = pass.planning_input(&base, reply).unwrap();
+    assert!(plan.contains("Eden Lake `reports_to` Eden Vale [src:note-001]"));
 }
 
 #[test]

@@ -75,6 +75,17 @@ fn description(status: &str, summary: &str) -> String {
     }
 }
 
+/// Call after resolving references against the current evidence. A note of
+/// unknown authorship or app activity alone cannot establish employment or
+/// a company's technology stack.
+#[must_use]
+pub fn supports_relation(predicate: &str, refs: &[String]) -> bool {
+    !matches!(predicate, "works_at" | "uses_tool")
+        || refs
+            .iter()
+            .any(|id| !id.starts_with("src:note-") && id != "src:apps")
+}
+
 impl ProfileKnowledge {
     /// Baseline is always independent of both previously learned knowledge and
     /// the current model guesses. A real Me card can supply a missing profile.
@@ -335,6 +346,7 @@ impl ProfileKnowledge {
     ) -> Result<(), String> {
         if subject == object
             || refs.is_empty()
+            || !supports_relation(pred, refs)
             || pred.is_empty()
             || pred.len() > 40
             || !pred.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
@@ -354,6 +366,10 @@ impl ProfileKnowledge {
             // edge. They never add new predicates to the durable action API.
             (None, _) => Predicate::RelatesToConcept,
         };
+        // The profiler displays two citations. Keep the corroborating
+        // source visible even when the first two are Notes or apps.
+        let mut refs = refs.to_vec();
+        refs.sort_by_key(|id| !supports_relation(pred, std::slice::from_ref(id)));
         let request = AssertClaimRequest {
             subject: subject.to_owned(),
             predicate,

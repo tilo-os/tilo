@@ -8,6 +8,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct Identities {
     names: BTreeMap<(Kind, String), Option<String>>,
+    person_aliases: BTreeMap<String, Option<String>>,
     owners: BTreeMap<String, String>,
     shared: BTreeSet<String>,
     rejected: BTreeSet<String>,
@@ -144,8 +145,11 @@ impl Identities {
         if k.is_empty() {
             return;
         }
-        self.names
-            .entry((kind, k))
+        Self::register_unique(&mut self.names, (kind, k), id);
+    }
+
+    fn register_unique<K: Ord>(map: &mut BTreeMap<K, Option<String>>, key: K, id: &str) {
+        map.entry(key)
             .and_modify(|v| {
                 if v.as_deref() != Some(id) {
                     *v = None;
@@ -161,7 +165,14 @@ impl ProfileKnowledge {
     }
 
     pub(super) fn endpoint(&self, kind: Kind, name: &str) -> Option<String> {
-        let id = self.resolve(kind, name)?;
+        // A model alias may name a relation endpoint. It must never merge
+        // a later canonical person into the first person in response order.
+        let id = self.resolve(kind, name).or_else(|| {
+            if kind != Kind::Person {
+                return None;
+            }
+            self.identities.person_aliases.get(&fold_key(name))?.clone()
+        })?;
         if kind == Kind::Person && !self.admitted.contains(&id) {
             return None;
         }
@@ -301,7 +312,7 @@ impl ProfileKnowledge {
 
     pub(super) fn person(
         &mut self,
-        p: wire::MasteredPerson,
+        mut p: wire::MasteredPerson,
         refs: &[String],
     ) -> Result<(), String> {
         let name = &p.canonical_name;
@@ -344,6 +355,11 @@ impl ProfileKnowledge {
         if principal {
             return Ok(());
         }
+        // This would otherwise add both a verified role annotation and a
+        // company node before the implicit employment link is audited.
+        if !super::supports_relation("works_at", refs) {
+            p.organization.clear();
+        }
         let mut req = entity(Kind::Person, name, &p.sphere, "", &p.summary);
         for (attr, value) in [
             ("role", &p.role),
@@ -365,13 +381,11 @@ impl ProfileKnowledge {
             .iter()
             .filter(|a| fold_key(a).contains(' ') && !nonhuman(a))
         {
-            if self.resolve(Kind::Person, alias).as_ref() != self.principal.as_ref()
-                || self.principal.is_none()
-            {
-                self.identities.register(Kind::Person, alias, &id);
-            }
+            Identities::register_unique(&mut self.identities.person_aliases, fold_key(alias), &id);
         }
-        if let Some(org) = self.organization(&p.organization, refs) {
+        if !p.organization.is_empty()
+            && let Some(org) = self.organization(&p.organization, refs)
+        {
             let pred = match p.sphere.as_str() {
                 "founder" => "cofounder_of",
                 "investor" => "investor_at",

@@ -1420,13 +1420,9 @@ impl DeterministicAudit {
         relations.retain_mut(|rel| {
             let refs = self.extract_valid_refs(&rel.source_refs, &rel.explanation);
             let pred_low = rel.predicate.trim().to_ascii_lowercase();
-            // Neither a document of unknown authorship nor app activity
-            // establishes an employer or a company's technology stack.
-            if matches!(pred_low.as_str(), "works_at" | "uses_tool")
-                && refs
-                    .iter()
-                    .all(|id| id.starts_with("src:note-") || id == "src:apps")
-            {
+            if !tilo_person_services::person_knowledge::synthesis::supports_relation(
+                &pred_low, &refs,
+            ) {
                 return false;
             }
             if matches!(pred_low.as_str(), "blocked_by" | "risk_is")

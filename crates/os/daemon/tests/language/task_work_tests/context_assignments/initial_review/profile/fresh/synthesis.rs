@@ -29,12 +29,15 @@ fn scripted_graph() -> Value {
         "organizations":[{"canonicalName":"Kite Studio","sourceRefs":["src:note-002"]}],
         "people":[
             {"canonicalName":"Rae North","sourceRefs":["src:note-002"]},
-            {"canonicalName":"Rae West","sourceRefs":["src:note-004"]},
+            {"canonicalName":"Rae West","organization":"Invented Employer","sourceRefs":["src:note-004"]},
             {"canonicalName":"Missing Person","sourceRefs":["src:mail-001"]}
         ],
-        "relations":[{"subject":"Rae North","subjectKind":"person","predicate":"advises",
-            "object":"Kite Studio","objectKind":"organization","epistemic":"observed",
-            "confidence":"high","evidence":STUDIO,"sourceRefs":["src:note-002"]}],
+        "relations":[
+            {"subject":"Rae North","subjectKind":"person","predicate":"advises",
+                "object":"Kite Studio","objectKind":"organization","epistemic":"observed",
+                "confidence":"high","evidence":STUDIO,"sourceRefs":["src:note-002"]},
+            {"subject":"Rae North","predicate":"works_at","object":"Kite Studio","sourceRefs":["src:note-002"]}
+        ],
         "tensions":[{"kind":"hidden-risk","title":"Meeting schedule uncertain",
             "detail":"The receipt and meeting notes disagree on the date.",
             "sourceRefs":["src:note-003","src:note-005"]}]
@@ -64,6 +67,7 @@ fn check_planning(input: &str) {
     check_notes(raw);
     assert!(master.contains("'Rae' -> Rae North vs. Rae West"));
     assert!(master.contains("Rae North `advises` Kite Studio [src:note-002]"));
+    assert!(!master.contains("Invented Employer") && !master.contains("`works_at`"));
     assert!(master.contains("[Hidden Risk] **Meeting schedule uncertain**"));
     // The model did not return this second, independently audited conflict.
     let conflict = master
