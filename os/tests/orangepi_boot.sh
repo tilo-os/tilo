@@ -36,18 +36,20 @@ export_disk() {
 printf 'licence\n' > "$loader/LICENSE.rkbin"
 read -r hash _ < <(sha256sum "$loader/LICENSE.rkbin")
 printf 'license %s\n' "$hash" >> "$work/sources"
-read -r hash _ < <(sha256sum os/dev/orangepi-5b-uboot.sh)
-printf 'overlay %s\n' "$hash" >> "$work/sources"
 stage_loader() {
-  local config
+  local config hash
   config=$(python3 -I os/dev/sd-boot.py --rockchip-config "$1")
   cp "$work/sources" "$loader/pins.sha256"
+  if [[ $1 == orangepi-5b || $1 == odroid-m1s ]]; then
+    read -r hash _ < <(sha256sum "os/dev/$1-uboot.sh")
+    printf 'overlay %s\n' "$hash" >> "$loader/pins.sha256"
+  fi
   printf 'config %s\n' "$config" >> "$loader/pins.sha256"
 }
 
 # Same SoC, different wiring. Reject a mismatched image before installation
 # and a mismatched loader at export.
-boards=(orangepi-5-plus orangepi-5 orangepi-5b orangepi-5-max orangepi-5-ultra nanopi-r6c nanopi-r6s nanopc-t6 nanopc-t6-lts odroid-m2 armsom-sige7 quartz64-a quartz64-b rock-3c radxa-zero-3e radxa-zero-3w rock-5a rock-5b rock-5b-plus rock-5t rock-5c rock-5-itx cm3588-nas coolpi-4b indiedroid-nova orangepi-3b-v1-1 orangepi-3b-v2-1)
+boards=(orangepi-5-plus orangepi-5 orangepi-5b orangepi-5-max orangepi-5-ultra nanopi-r6c nanopi-r6s nanopc-t6 nanopc-t6-lts odroid-m1s odroid-m2 armsom-sige7 quartz64-a quartz64-b rock-3c radxa-zero-3e radxa-zero-3w rock-5a rock-5b rock-5b-plus rock-5t rock-5c rock-5-itx cm3588-nas coolpi-4b indiedroid-nova orangepi-3b-v1-1 orangepi-3b-v2-1)
 board=${boards[0]}
 esp="$raw@@16777216"
 python3 -I os/tests/board_boot_fixture.py "$work" "$esp" "${boards[@]}"
@@ -72,6 +74,7 @@ for board in "${boards[@]}"; do
   case "$board" in
     orangepi-5b) wrong=orangepi-5 ;;
     orangepi-5-ultra) wrong=orangepi-5-max ;;
+    odroid-m1s) wrong=odroid-m2 ;;
     quartz64-b) wrong=quartz64-a ;;
     *) wrong= ;;
   esac
@@ -87,6 +90,7 @@ for board in "${boards[@]}"; do
   tree=rk3588-$board.dtb
   case "$board" in
     orangepi-5b) sibling=orangepi-5; tree=rk3588s-$board.dtb ;;
+    odroid-m1s) sibling=odroid-m2; tree=rk3566-$board.dtb ;;
     quartz64-b) sibling=quartz64-a; tree=rk3566-$board.dtb ;;
     radxa-zero-3w) sibling=radxa-zero-3e; tree=rk3566-$board.dtb ;;
     nanopc-t6-lts) sibling=nanopc-t6 ;;
@@ -107,8 +111,8 @@ for board in "${boards[@]}"; do
   out=$work/export-$board
   export_disk "$out"
   (cd "$out" && sha256sum -c SHA256SUMS)
-  if [[ $board == orangepi-5b ]]; then
-    cmp os/dev/orangepi-5b-uboot.sh "$out/orangepi-5b-uboot.sh"
+  if [[ $board == orangepi-5b || $board == odroid-m1s ]]; then
+    cmp "os/dev/$board-uboot.sh" "$out/$board-uboot.sh"
   fi
   zstd -dc "$out/tilo-dev-$board.img.zst" | cmp "$raw" -
   for source in "$loader"/*.tar.gz "$loader/LICENSE.rkbin"; do

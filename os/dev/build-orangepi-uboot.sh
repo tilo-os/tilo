@@ -35,7 +35,7 @@ check_fit() {
     quartz64-a|quartz64-b) expected_board=pine64,$board ;;
     rock-3c|rock-5a|rock-5c|rock-5-itx) expected_board=radxa,$board ;;
     nanopi-r6c|nanopi-r6s) expected_board=friendlyarm,$board ;;
-    odroid-m2) expected_board=hardkernel,odroid-m2 ;;
+    odroid-m1s|odroid-m2) expected_board=hardkernel,$board ;;
     armsom-sige7) expected_board=armsom,sige7 ;;
     cm3588-nas) expected_board=friendlyarm,cm3588-nas ;;
     coolpi-4b) expected_board=coolpi,pi-4b ;;
@@ -77,8 +77,9 @@ out="$(cd "$out" && pwd)"
 stamp="$out/pins.sha256"
 expected="$(printf 'config %s\nu-boot %s\ntfa %s\nddr %s\nlicense %s\n' \
   "$config" "$uboot_sha256" "$tfa_sha256" "$ddr_sha256" "$license_sha256")"
-if [[ $board == orangepi-5b ]]; then
-  overlay="$(dirname "$0")/orangepi-5b-uboot.sh"
+overlay=
+if [[ $board == orangepi-5b || $board == odroid-m1s ]]; then
+  overlay="$(dirname "$0")/$board-uboot.sh"
   read -r digest _ < <(sha256sum "$overlay")
   expected+=$'\n'"overlay $digest"
 fi
@@ -150,12 +151,19 @@ make -C "$work/arm-trusted-firmware-2.14.0" CROSS_COMPILE="$tfa_cross" PLAT="$pl
 export BL31="$work/arm-trusted-firmware-2.14.0/build/$plat/release/bl31/bl31.elf"
 export ROCKCHIP_TPL="$src/$ddr"
 uboot="$work/u-boot-2026.07"
-if [[ $board == orangepi-5b ]]; then
+if [[ -n $overlay ]]; then
   bash "$overlay" "$uboot"
 fi
 make -C "$uboot" CROSS_COMPILE="$uboot_cross" "${config}_defconfig"
 make -C "$uboot" CROSS_COMPILE="$uboot_cross" -j"$jobs"
-if [[ $board == orangepi-5b ]]; then
+if [[ -n $overlay ]]; then
+  if [[ $board == odroid-m1s ]]; then
+    grep -Fxq 'CONFIG_ENV_IS_NOWHERE=y' "$uboot/.config"
+    if grep -Fxq 'CONFIG_ENV_IS_IN_MMC=y' "$uboot/.config"; then
+      echo "M1S loader uses persistent MMC environment" >&2
+      exit 1
+    fi
+  fi
   grep -Fxq 'CONFIG_CMD_BOOTFLOW_FULL=y' "$uboot/.config"
   grep -Fxq 'CONFIG_BOOTCOMMAND="bootflow scan -bG mmc1"' "$uboot/.config"
   sd=$(fdtget "$uboot/u-boot.dtb" /aliases mmc1)
