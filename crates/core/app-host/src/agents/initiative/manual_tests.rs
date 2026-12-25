@@ -156,7 +156,7 @@ fn snapshot_contracts(ws: &Workspaces, rows: &[String]) {
 
 // A failed review can reach clients that have no retry offer. Read the real
 // status the worker publishes, including when no model could be selected.
-async fn check_failed_analysis(onboarding: bool, answers: usize, expected: &str) {
+async fn check_failed_analysis(onboarding: bool, answers: &[&str], expected: &str) {
     use tilo_person_services::PersonServices;
     use tilo_person_services::model_answers::scripted::Reply;
 
@@ -166,14 +166,14 @@ async fn check_failed_analysis(onboarding: bool, answers: usize, expected: &str)
     let ws = host.workspaces();
     let person = ws.device_cert().user_public_key;
     let services = PersonServices::of(ws);
-    let script = if answers == 0 {
+    let script = if answers.is_empty() {
         let unused = ScriptedProvider::answering([]);
         services.answer_models_with(unused.clone());
         unused
     } else {
         let (script, _) = snapshot_model(ws, &workspace).await;
-        for _ in 0..answers {
-            script.then(Reply::text("["));
+        for answer in answers {
+            script.then(Reply::text(answer));
         }
         script
     };
@@ -213,24 +213,33 @@ async fn check_failed_analysis(onboarding: bool, answers: usize, expected: &str)
     assert_eq!(status.distillation_detail.as_deref(), Some(expected));
     assert!(status.distillation_pending && !status.briefing_ready);
     assert!(status.retry_id.is_none());
-    assert_eq!(script.asked().len(), answers);
+    assert_eq!(script.asked().len(), answers.len());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unconfigured_review_reports_no_response_without_diagnosing_a_connection() {
     let update = "I couldn't get a model response to check this update.";
-    Box::pin(check_failed_analysis(false, 0, update)).await;
+    Box::pin(check_failed_analysis(false, &[], update)).await;
     let plan = "I couldn't get a model response to prepare your plan.";
-    Box::pin(check_failed_analysis(true, 0, plan)).await;
+    Box::pin(check_failed_analysis(true, &[], plan)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unusable_answer_is_distinct_from_no_response() {
     let update = "I couldn't read the model's answer to this update.";
-    Box::pin(check_failed_analysis(false, 1, update)).await;
-    // Three sort results, a company outline, then the required plan.
+    Box::pin(check_failed_analysis(false, &["["], update)).await;
     let plan = "I couldn't use the model's answer to prepare your plan.";
-    Box::pin(check_failed_analysis(true, 5, plan)).await;
+    Box::pin(check_failed_analysis(true, &["{}", "{}", "{}", "["], plan)).await;
+    // Three classifications, synthesis, company and a malformed plan. No critique.
+    let replies = ["{}", "{}", "{}", r#"{"people":[]}"#, "{}", "["];
+    Box::pin(check_failed_analysis(true, &replies, plan)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_graph_that_fails_verification_reports_the_evidence_failure() {
+    let replies = ["{}", "{}", "{}", r#"{"facts":[]}"#];
+    let detail = "I couldn't verify the model's answer to prepare your plan.";
+    Box::pin(check_failed_analysis(true, &replies, detail)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

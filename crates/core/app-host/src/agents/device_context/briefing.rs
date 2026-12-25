@@ -287,7 +287,8 @@ pub(in crate::agents) async fn execute_analysis(
             input.observed_at_ms,
             &ground_instructions(),
         )
-        .await?;
+        .await
+        .map_err(super::profile::Failure::into_hold)?;
     if !result.reviewed || !result.references_valid || result.output.facts.is_empty() {
         return Err(AnalysisHold::Incomplete);
     }

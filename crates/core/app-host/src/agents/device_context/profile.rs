@@ -43,6 +43,37 @@ pub(super) struct ResultSet {
     pub references_valid: bool,
 }
 
+// Only the ordinary review reports the response outcome. A signed review
+// must preserve its existing hold reason and cannot infer retry authority.
+pub(super) enum Failure {
+    NoResponse,
+    UnusableAnswer,
+    Held(AnalysisHold),
+}
+
+impl From<AnalysisHold> for Failure {
+    fn from(hold: AnalysisHold) -> Self {
+        Self::Held(hold)
+    }
+}
+
+impl Failure {
+    pub(super) fn into_hold(self) -> AnalysisHold {
+        match self {
+            Self::Held(hold) => hold,
+            Self::NoResponse | Self::UnusableAnswer => AnalysisHold::Incomplete,
+        }
+    }
+
+    pub(super) fn detail(&self) -> &'static str {
+        match self {
+            Self::NoResponse => "I couldn't get a model response to prepare your plan.",
+            Self::UnusableAnswer => "I couldn't use the model's answer to prepare your plan.",
+            Self::Held(_) => "I couldn't verify the model's answer to prepare your plan.",
+        }
+    }
+}
+
 pub(super) fn plan_prompt(instructions: &str) -> String {
     format!(
         "{DISTILL_SYSTEM_PROMPT}\n\n{STAGE4_CEO_DIRECTIVE}\n\nTreat inferred schedules and priorities as suggestions only. They require the person's confirmation and must never be represented as active settings.{instructions}"
@@ -70,7 +101,7 @@ impl Profile<'_> {
         ordinal: u8,
         prompt: &str,
         body: Input,
-    ) -> Result<Option<T>, AnalysisHold> {
+    ) -> Result<Option<T>, Failure> {
         match self {
             Self::Ordinary {
                 runner,
@@ -97,16 +128,17 @@ impl Profile<'_> {
                 // ask_and_charge returns nonempty text only for a finished turn.
                 // A valid JSON value rejected by the schema or evidence audit
                 // cannot authorize another charge.
-                if matches!(ordinal, GRAPH | PLAN)
-                    && parsed.is_none()
-                    && let Some(text) = answer.as_deref()
-                    && parse_json_lenient::<serde::de::IgnoredAny>(text).is_none()
-                    && let Some(dispatch) = &runner.pending.dispatch
-                {
-                    dispatch
-                        .failed_profile(&PersonServices::of(&runner.host.workspaces))
-                        .await
-                        .map_err(|_| AnalysisHold::Unavailable)?;
+                if matches!(ordinal, GRAPH | PLAN) && parsed.is_none() {
+                    let text = answer.as_deref().ok_or(Failure::NoResponse)?;
+                    if parse_json_lenient::<serde::de::IgnoredAny>(text).is_none()
+                        && let Some(dispatch) = &runner.pending.dispatch
+                    {
+                        dispatch
+                            .failed_profile(&PersonServices::of(&runner.host.workspaces))
+                            .await
+                            .map_err(|_| AnalysisHold::Unavailable)?;
+                    }
+                    return Err(Failure::UnusableAnswer);
                 }
                 Ok(parsed)
             }
@@ -114,7 +146,7 @@ impl Profile<'_> {
                 let raw = review.ask(ordinal, prompt, body).await?;
                 serde_json::from_str(&raw)
                     .map(Some)
-                    .map_err(|_| AnalysisHold::Incomplete)
+                    .map_err(|_| Failure::Held(AnalysisHold::Incomplete))
             }
         }
     }
@@ -123,7 +155,7 @@ impl Profile<'_> {
         &self,
         shards: Stage2ShardInputs,
         now: i64,
-    ) -> Result<Stage2SortSummaryRecord, AnalysisHold> {
+    ) -> Result<Stage2SortSummaryRecord, Failure> {
         let people = self.ask::<Stage2PeopleShardOutput>(
             1,
             STAGE2_SHARD_PEOPLE_ENTITIES_PROMPT,
@@ -165,7 +197,7 @@ impl Profile<'_> {
         audit: &mut DeterministicAudit,
         now: i64,
         instructions: &str,
-    ) -> Result<ResultSet, AnalysisHold> {
+    ) -> Result<ResultSet, Failure> {
         self.progress("sort", "Connecting people, projects and goals…")
             .await?;
         let mut sort = Box::pin(self.classify(shards, now)).await?;
@@ -212,7 +244,7 @@ impl Profile<'_> {
         } = self
         {
             if !runner.is_current().await {
-                return Err(AnalysisHold::Changed);
+                return Err(AnalysisHold::Changed.into());
             }
             evidence::ground_profile(fields, Some(runner.pending), None, &mut draft)?;
             let verified = sweep.verify(runner, fast_model.clone(), &draft).await;
@@ -235,7 +267,7 @@ impl Profile<'_> {
         let reviewed = review.is_some();
         let (mut output, plan) = match review {
             Some(review) => (review, Some(draft)),
-            None if saved => return Err(AnalysisHold::Incomplete),
+            None if saved => return Err(AnalysisHold::Incomplete.into()),
             None => (draft, None),
         };
         // Check the original references before the audit removes bad ones.

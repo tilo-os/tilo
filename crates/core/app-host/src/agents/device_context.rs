@@ -2526,7 +2526,7 @@ impl ServerAgents {
                 larger_model,
                 sweep: &mut sweep,
             };
-            let Ok(result) = profile
+            let result = match profile
                 .run(
                     shards,
                     base_evidence,
@@ -2536,14 +2536,13 @@ impl ServerAgents {
                     &format!("\n{}{question_instructions}", profile::PROFILE_FACTS),
                 )
                 .await
-            else {
-                self.fail_distillation(
-                    &keeper,
-                    &pending,
-                    "I couldn't verify the model's answer to prepare your plan.",
-                )
-                .await;
-                return;
+            {
+                Ok(result) => result,
+                Err(failure) => {
+                    self.fail_distillation(&keeper, &pending, failure.detail())
+                        .await;
+                    return;
+                }
             };
             (
                 result.output,
