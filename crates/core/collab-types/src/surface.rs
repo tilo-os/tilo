@@ -32,6 +32,9 @@ use crate::receipt::{ReceiptSurface, SurfaceSource, WrittenDocument};
 /// The item step for any item in a footprint.
 pub const ANY_ITEM: &str = "*";
 
+/// The record the host creates for a verb declaring `notify` on its signed surface.
+pub const HOST_NOTICE_KIND: &str = "tl.tilo.host.Notice";
+
 /// The key a collection stores each item's value under, inside its entry.
 const ITEM_VALUE: &str = "v";
 
@@ -289,7 +292,9 @@ impl KindSurface {
             })
             .map(|verb| verb.id.clone())
             .collect();
-        let parent_actions = if in_store {
+        let parent_actions = if in_store && resource.kind == HOST_NOTICE_KIND {
+            notice_actions(file)
+        } else if in_store {
             parent_actions(file, resource)
         } else {
             BTreeMap::new()
@@ -305,6 +310,39 @@ impl KindSurface {
             producers,
         }
     }
+}
+
+fn writes_record(verb: &VerbSurface) -> bool {
+    verb.kind != ActionKind::Read
+        && verb.field.is_none()
+        && !verb.id.starts_with('$')
+        && !tilo_actions::surface::direct_edit(&verb.id)
+        && verb
+            .writes
+            .iter()
+            .any(|unit| unit == tilo_actions::surface::RESOURCE_UNIT)
+}
+
+/// A union target publishes one declaration on each of its types. The declaration
+/// must consistently name the same grant and the same effect everywhere it appears.
+fn notice_actions(file: &SurfaceFile) -> BTreeMap<String, (ActionKind, String)> {
+    let mut actions = BTreeMap::new();
+    for verb in file.resources.iter().flat_map(|owner| &owner.verbs) {
+        let grant =
+            (verb.notice && writes_record(verb)).then(|| (verb.kind, verb.offered().to_owned()));
+        actions
+            .entry(verb.id.clone())
+            .and_modify(|previous| {
+                if *previous != grant {
+                    *previous = None;
+                }
+            })
+            .or_insert(grant);
+    }
+    actions
+        .into_iter()
+        .filter_map(|(id, grant)| Some((id, grant?)))
+        .collect()
 }
 
 /// Follow writable placements up to their owners. A book holds contacts
@@ -325,15 +363,7 @@ fn parent_actions(
             seen.insert(&owner.kind);
             pending.push(&owner.kind);
             for verb in &owner.verbs {
-                if verb.kind != ActionKind::Read
-                    && verb.field.is_none()
-                    && !verb.id.starts_with('$')
-                    && !tilo_actions::surface::direct_edit(&verb.id)
-                    && verb
-                        .writes
-                        .iter()
-                        .any(|unit| unit == tilo_actions::surface::RESOURCE_UNIT)
-                {
+                if writes_record(verb) {
                     // An ambiguous id does not name a grant.
                     actions
                         .entry(verb.id.clone())
@@ -1041,7 +1071,7 @@ writes = ["document", "comments.*"]
         }
     }
 
-    fn reply_stamp(verb: &str, id: &str) -> crate::Stamp {
+    fn insertion_stamp(verb: &str, kind: &str, id: &str) -> crate::Stamp {
         crate::Stamp {
             verb: verb.into(),
             invoker: crate::Stamp::by(&tilo_member_types::Actor::Member(
@@ -1052,13 +1082,115 @@ writes = ["document", "comments.*"]
             invocation: "send-1".into(),
             context: Some(Box::new(tilo_actions::ActionContext {
                 resource: Some(tilo_actions::ActionResource {
-                    kind: "Message".into(),
+                    kind: kind.into(),
                     id: id.into(),
                     label: String::new(),
                 }),
                 ..Default::default()
             })),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_declared_notification_can_only_insert_a_new_notice_with_all_grants() {
+        use crate::claim::ChangeClaim;
+        use crate::receipt::{Allows, Receipt, ReceiptRefusal, check_claims};
+        use automerge::{
+            AutoCommit, ObjType, ROOT, ReadDoc,
+            transaction::{CommitOptions, Transactable},
+        };
+
+        // One verb offered on a union, one with no notify effect and one conflicting id.
+        let json = canonical(&serde_json::json!({"resources":[
+            {"kind":"Conversation","label":"Conversation","version":1,"verbs":[
+                {"id":"p1","name":"post","kind":"undoable","notice":true},
+                {"id":"quiet","kind":"undoable"},
+                {"id":"conflict","kind":"undoable","notice":true}
+            ]},
+            {"kind":"Thread","label":"Thread","version":1,"verbs":[
+                {"id":"p1","name":"post","kind":"undoable","notice":true},
+                {"id":"conflict","kind":"undoable"}
+            ]},
+            {"kind":HOST_NOTICE_KIND,"label":"Notice","version":1,"fields":[
+                {"path":"body","stored":"value","type":"text"}
+            ],"verbs":[{"id":"$create","kind":"undoable"}]}
+        ]}));
+        let hash = *blake3::hash(json.as_bytes()).as_bytes();
+        let source = ContentSurfaces::new(move |_, _| Some(json.as_bytes().to_vec()));
+        let mut held = AutoCommit::new();
+        let old = held.put_object(ROOT, "r:notice:old", ObjType::Map).unwrap();
+        held.put(&old, "k", HOST_NOTICE_KIND).unwrap();
+        let fields = held.put_object(&old, "f", ObjType::Map).unwrap();
+        held.put(&fields, "body", "First").unwrap();
+        held.commit();
+        let decide = |verb: &str, document: &str, id: &str, mixed: bool, allows: &Allows<'_>| {
+            let doc = WrittenDocument {
+                workspace: "w",
+                app: "chat",
+                document,
+            };
+            let surface = source
+                .surface(&doc, Some(HOST_NOTICE_KIND), Some(&hash))
+                .unwrap();
+            let mut next = held.clone();
+            let new = next
+                .put_object(ROOT, format!("r:{id}"), ObjType::Map)
+                .unwrap();
+            next.put(&new, "k", HOST_NOTICE_KIND).unwrap();
+            let body = next.put_object(&new, "f", ObjType::Map).unwrap();
+            next.put(&body, "body", "Second").unwrap();
+            if mixed {
+                next.put(&fields, "body", "Changed").unwrap();
+            }
+            let stamp = insertion_stamp(verb, HOST_NOTICE_KIND, id);
+            let hash = next
+                .commit_with(CommitOptions::default().with_message(stamp.message()))
+                .unwrap();
+            let change = next.get_change_by_hash(&hash).unwrap();
+            let read = crate::units::written(held.clone(), &change, &[]).unwrap();
+            let claim =
+                ChangeClaim::of_change(hash.0, change.message(), read.units.clone()).unwrap();
+            check_claims(
+                &[claim],
+                &doc,
+                Some(&[hash.0]),
+                Some(&|_| read.clone()),
+                None,
+                Some(&*surface),
+                allows,
+            )
+        };
+        let all: &Allows<'_> = &|_, _, _| true;
+        let notices = "*/tl.tilo.host.Notice#0";
+        let new = "notice:new";
+        assert_eq!(decide("p1", notices, new, false, all), Ok(Receipt::Admit));
+        for missing in ["field-edit", "$create", "post"] {
+            assert!(
+                matches!(
+                    decide("p1", notices, new, false, &|_, node, _| !node
+                        .to_string()
+                        .contains(missing)),
+                    Err(ReceiptRefusal::NotGranted { .. })
+                ),
+                "{missing}"
+            );
+        }
+        for (verb, document, id, mixed) in [
+            ("quiet", notices, new, false),
+            ("conflict", notices, new, false),
+            ("p1", notices, "notice:old", false),
+            ("p1", notices, new, true),
+            ("p1", "*/other#0", new, false),
+            ("p1", "*/tl.tilo.host.Notice/notice:new~0", new, false),
+        ] {
+            assert!(
+                matches!(
+                    decide(verb, document, id, mixed, all),
+                    Err(ReceiptRefusal::OutsideFootprint { .. })
+                ),
+                "{verb} {document} {id} mixed={mixed}"
+            );
         }
     }
 
@@ -1105,7 +1237,7 @@ writes = ["document", "comments.*"]
             if mixed {
                 next.put(&fields, "body", "Changed").unwrap();
             }
-            let stamp = reply_stamp(verb, id);
+            let stamp = insertion_stamp(verb, "Message", id);
             let hash = next
                 .commit_with(CommitOptions::default().with_message(stamp.message()))
                 .unwrap();

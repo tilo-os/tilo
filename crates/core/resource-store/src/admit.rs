@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use automerge::{Change as AmChange, ScalarValue};
+use collab_types::surface::HOST_NOTICE_KIND;
 use collab_types::touch::{Touch, Touched};
 
 use tilo_actions::{Did, HistoryOp};
@@ -818,9 +819,6 @@ fn outside_declared(verb: &crate::schema::Verb, app: &str, capability: &str) -> 
         capabilities.contains(capability) && surface_belongs_to(surface, app)
     })
 }
-
-/// The kind of the tilolang host's `Notice`, which a package's action writes to tell a person.
-const HOST_NOTICE_KIND: &str = "tl.tilo.host.Notice";
 
 /// The kind an outside effect waits as, which a package's action queues one of
 /// (`tilolang.effect`). Its entry names the app that queued it and the capability it carries

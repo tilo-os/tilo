@@ -105,14 +105,14 @@ pub struct Written {
     /// change wrote under. A receiver that read the change judges these as the direct-edit verb
     /// judges a write of them; one that could not judges the record unit whole.
     pub fields: Vec<Vec<PathStep>>,
-    /// Present only when the receiver saw a single new child inserted in the store.
+    /// Present only when the receiver saw a single new record inserted in the store.
     pub inserted: Option<InsertedRecord>,
 }
 
 /// Local evidence from the change and the receiver's own document. Never taken from a claim.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InsertedRecord {
-    pub(crate) parent: String,
+    pub(crate) parent: Option<String>,
     pub(crate) kind: String,
 }
 
@@ -131,10 +131,11 @@ fn insertion(
         return None;
     };
     let target = stamp.context?.resource?;
-    let (root, item) = target.id.rsplit_once('/')?;
-    if root.is_empty() || item.is_empty() {
-        return None;
-    }
+    let owner = match target.id.rsplit_once('/') {
+        Some((root, item)) if !root.is_empty() && !item.is_empty() => Some(root),
+        None if target.kind == crate::surface::HOST_NOTICE_KIND && !target.id.is_empty() => None,
+        _ => return None,
+    };
     let key = format!("{STORE_RECORD}{}", target.id);
     if !doc.get_all_at(ROOT, key.as_str(), before).ok()?.is_empty()
         || doc.get_all(ROOT, key.as_str()).ok()?.len() != 1
@@ -180,8 +181,12 @@ fn insertion(
             made.insert(OpId(counter, expanded.actor_id.clone()));
         }
     }
-    let parent = parent?;
     let kind = kind?;
+    if owner.is_none() && parent.is_none() && kind == target.kind {
+        return Some(InsertedRecord { parent, kind });
+    }
+    let root = owner?;
+    let parent = parent?;
     // Sibling items share a document prefix. The parent is stored explicitly.
     if kind != target.kind
         || parent == target.id
@@ -192,7 +197,10 @@ fn insertion(
     {
         return None;
     }
-    Some(InsertedRecord { parent, kind })
+    Some(InsertedRecord {
+        parent: Some(parent),
+        kind,
+    })
 }
 
 /// What `change` writes when applied to `before`, the record at the

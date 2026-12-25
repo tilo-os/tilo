@@ -551,7 +551,8 @@ fn edits_placement(
     surface: &dyn ReceiptSurface,
     verb: &str,
 ) -> bool {
-    crate::placed_owner(document.document).is_some()
+    surface.kind() != crate::surface::HOST_NOTICE_KIND
+        && crate::placed_owner(document.document).is_some()
         && (surface.produced_by(verb) || surface.parent_action(verb).is_some())
         && surface.verb(verb).is_none()
         && surface.editable(&[])
@@ -565,6 +566,14 @@ fn placement_action<'a>(
     surface: &'a dyn ReceiptSurface,
     verb: &str,
 ) -> Option<(ActionKind, &'a str)> {
+    if surface.kind() == crate::surface::HOST_NOTICE_KIND {
+        // A notification is a root record, created by a verb of the package.
+        // Its declaration identifies the grant, never permission to edit an old notice.
+        return (crate::placed_owner(document.document) == Some(surface.kind())
+            && surface.verb(verb).is_none())
+        .then(|| surface.parent_action(verb))
+        .flatten();
+    }
     if !edits_placement(document, surface, verb) {
         return None;
     }
@@ -589,9 +598,17 @@ fn admit_placement(
     let Some(insert) = read.and_then(|r| r.inserted.as_ref()) else {
         return Ok(false);
     };
+    let produces = match &insert.parent {
+        Some(parent) => {
+            crate::placed_owner(document.document) == Some(parent) && surface.produced_by(verb)
+        }
+        None => {
+            surface.kind() == crate::surface::HOST_NOTICE_KIND
+                && placement_action(document, surface, verb).is_some()
+        }
+    };
     if insert.kind != surface.kind()
-        || crate::placed_owner(document.document) != Some(&insert.parent)
-        || !surface.produced_by(verb)
+        || !produces
         || surface.verb(verb).is_some()
         || surface.verb(tilo_actions::CREATE_ACTION) != Some((ActionKind::Undoable, None))
     {
