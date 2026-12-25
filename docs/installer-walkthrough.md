@@ -357,11 +357,12 @@ from the computer before rebooting.
 The native release VM runs both prepared and guided alongside installs against
 a GPT containing an NTFS filesystem, a Linux filesystem, and a foreign ESP. It
 checks their partition identities and bytes before the first target boot and
-again after desktop acceptance. In prepared mode, the foreign loader paths hold
-architecture-matched controlled EFI applications rather than text sentinels.
-The check opens the installed systemd-boot menu with keyboard input, selects the
-displayed numeric entries, and requires distinct Windows-path and Linux-path
-markers on the firmware framebuffer. Entry-file presence alone cannot pass.
+again after desktop acceptance. The prepared disk starts with an eight-second
+systemd-boot countdown and two EFI test applications built for the machine's
+architecture. The check verifies that the countdown survives installation,
+waits for both operating systems to appear in the menu, and selects each by
+number on a separate boot. Each application must display its own success
+message on the firmware screen. This test does not cover opening a hidden menu.
 
 That controlled execution proves that Tilo preserved executable EFI bytes and
 that its same-ESP shortcuts are selectable. It is not evidence that Windows or
