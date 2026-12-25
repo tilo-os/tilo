@@ -1235,6 +1235,7 @@ impl PersonServices {
         let attempt = state.attempt(chosen)?.clone();
         let attempt_id = attempt.id.clone();
         let dispatch = ReviewDispatch::new(
+            self,
             person,
             workspace,
             &chosen.device_id,
@@ -1367,6 +1368,7 @@ impl PersonServices {
             ),
             dispatch: due.map(|wake| {
                 ReviewDispatch::new(
+                    self,
                     person,
                     workspace,
                     &chosen.device_id,

@@ -114,6 +114,7 @@ struct Dispatch {
     device: String,
     revision: String,
     claim: Claim,
+    profile: Option<bool>,
     started: AtomicBool,
 }
 
@@ -130,20 +131,38 @@ impl std::fmt::Debug for ReviewDispatch {
 
 impl ReviewDispatch {
     pub(super) fn new(
+        services: &PersonServices,
         person: &[u8; 32],
         workspace: Option<&str>,
         device: &str,
         revision: &str,
         claim: Claim,
     ) -> Self {
+        // Classifiers can be the first paid call. Freeze the onboarding
+        // choice for the whole dispatch and record it with that first claim.
+        let profile = match &claim {
+            Claim::Upload(a) if a.state == State::Fresh => {
+                Some(services.is_device_onboarding_held(person))
+            }
+            Claim::Upload(a) if !a.legacy => Some(a.profile),
+            _ => None,
+        };
         Self(Arc::new(Dispatch {
             person: *person,
             workspace: workspace.map(str::to_owned),
             device: device.to_owned(),
             revision: revision.to_owned(),
             claim,
+            profile,
             started: AtomicBool::new(false),
         }))
+    }
+
+    /// An ordinary upload carries its own profile choice across retries.
+    /// Scheduled and legacy work keep their existing routing.
+    #[must_use]
+    pub fn profile_review(&self) -> Option<bool> {
+        self.0.profile
     }
 
     pub(crate) fn scheduled(&self) -> bool {
@@ -252,6 +271,7 @@ impl ReviewDispatch {
                         let mut sent = upload.clone();
                         if sent.state == State::Fresh {
                             sent.eligibility.clone_from(&initial_grant);
+                            sent.profile = dispatch.profile == Some(true);
                         }
                         sent.state = State::Sent;
                         state

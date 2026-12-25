@@ -38,7 +38,7 @@ use tilo_person_services::model_answers::protocol::StopReason;
 use tilo_person_services::model_answers::{Interaction, ModelRefusal};
 use tilo_person_services::person_device_context::{
     DistilledBlocker, DistilledOpenLoop, DistilledPlan, DistilledResolution, OpenLoopsBook,
-    PendingDeviceDistillation, format_open_loops_for_distillation,
+    PendingDeviceDistillation, ReviewDispatch, format_open_loops_for_distillation,
 };
 use tilo_person_services::person_learned::{FactAuthority, FactUpdate};
 use tilo_server_protocol::WorkspaceId;
@@ -2389,8 +2389,12 @@ impl ServerAgents {
         )
         .await;
         let _ = writeln!(base_evidence, "\nOngoing goals: {}", json!(purposes));
-        let quick = !services.is_device_onboarding_held(&keeper)
-            && base_evidence.len() <= QUICK_REVIEW_BYTES;
+        let profile = pending
+            .dispatch
+            .as_ref()
+            .and_then(ReviewDispatch::profile_review)
+            .unwrap_or_else(|| services.is_device_onboarding_held(&keeper));
+        let quick = !profile && base_evidence.len() <= QUICK_REVIEW_BYTES;
         let (mut parsed, critical_review_applied, sorted_universe, company_blueprint) = if quick {
             services.set_device_distillation_progress(
                 &keeper,

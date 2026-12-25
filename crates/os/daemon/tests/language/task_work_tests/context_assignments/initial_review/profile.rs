@@ -1,0 +1,232 @@
+//! A small initial upload can require a full profile. Test what an ordinary
+//! private conversation receives after the daemon has reopened its stores.
+use super::{
+    Host, Member, Reply, ScriptedProvider, WhileAway, balance, call, close, context, enable_drafts,
+    failed_review, host, initiative, reject, restart, reviewed, snapshot,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tilo_actions::ActionAddress;
+use tilo_actions::remote::{RemoteActionTarget, person_day};
+use tilo_person_services::model_answers::protocol::{Content, Role};
+use tilo_person_services::person_learned as learned;
+
+const FIRST: &str = "I teach pottery at Cedar Hall.";
+const SECOND: &str = "I run the Juniper choir.";
+const SOURCE: &str = "Workshop notebook [src:note-001]";
+
+fn note() -> Value {
+    snapshot(&format!("{FIRST} {SECOND}"))
+}
+
+fn profile(script: &ScriptedProvider, malformed: bool) {
+    // The three parallel sorts and the company outline. A mistaken quick
+    // review can also parse the first answer and report success.
+    for _ in 0..4 {
+        script.then(Reply::text(r#"{"callsToAction":[]}"#).costing(1));
+    }
+    if malformed {
+        script.then(Reply::text("[").costing(1));
+        return;
+    }
+    script.then(Reply::text(r#"{"lifeSummary":"Workshop notes"}"#).costing(1));
+    // Both statements appear in the note, but only one citation exists.
+    let audited = json!({"lifeSummary":"Workshop notes","callsToAction":[], "facts":[
+        {"text":FIRST,"source":SOURCE},
+        {"text":SECOND,"source":"Choir notebook [src:note-999]"}
+    ]});
+    script.then(Reply::text(&audited.to_string()).costing(1));
+}
+
+async fn facts(owner: &Member) -> learned::Facts {
+    serde_json::from_value(call(owner, learned::target(learned::LIST), json!({})).await).unwrap()
+}
+
+async fn check_chat(host: &Host, owner: &Member, script: &ScriptedProvider) {
+    let before = script.asked().len();
+    script.then(Reply::text("Good morning."));
+    let chat = RemoteActionTarget {
+        provider: "so.tilo.chat".into(),
+        address: ActionAddress::new("tl:so.tilo.chat", "write_to"),
+    };
+    let who = tilo_member_types::MemberId::agent("scout", host.person());
+    call(owner, chat, json!({"who":who, "body":"Hello, Scout."})).await;
+    let asked = tilo_test_env::within("the private chat turn", async {
+        loop {
+            let asked = script.asked();
+            if asked.len() > before {
+                break asked;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(asked.len(), before + 1);
+    let system = asked[before]
+        .request
+        .messages
+        .iter()
+        .filter(|m| m.role == Role::System)
+        .flat_map(|m| &m.content)
+        .filter_map(|part| match part {
+            Content::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert!(system.contains(&format!("{FIRST} (from: {SOURCE})")));
+    assert!(!system.contains("src:note-999"));
+}
+
+async fn first_upload(host: &Host, malformed: bool) -> (Member, Arc<WhileAway>, Value) {
+    let owner = host.member("Notebook", host.workspace()).await;
+    let model = enable_drafts(host, &owner).await;
+    // Keep a separate automatic welcome turn out of the model script.
+    call(
+        &owner,
+        person_day::target(person_day::FINISH_INTRO),
+        json!({}),
+    )
+    .await;
+    let hold = call(
+        &owner,
+        context::target(context::DISTILL),
+        json!({"holdIntro":true}),
+    )
+    .await;
+    assert_eq!(hold["introHeld"], true);
+    profile(&model.script, malformed);
+    let receipt = call(&owner, context::target(context::SYNC), note()).await;
+    (owner, model, receipt["devices"][0]["contentHash"].clone())
+}
+
+async fn suggestions(owner: &Member, enabled: bool) {
+    call(
+        owner,
+        initiative::target(initiative::PROPOSALS, initiative::SET_CONTEXT_SUGGESTIONS),
+        json!({"enabled":enabled}),
+    )
+    .await;
+}
+
+async fn offer(owner: &Member) -> Value {
+    let status = call(owner, context::target(context::STATUS), json!({})).await;
+    assert_eq!(status["introHeld"], false);
+    assert!(status["retryId"].is_string());
+    json!({"retryId":status["retryId"]})
+}
+
+fn check_profile(recover: bool) {
+    host::run(move |host| async move {
+        let (mut owner, model, hash) = first_upload(&host, recover).await;
+        let mut retry = None;
+        if recover {
+            failed_review(&host).await;
+            let args = offer(&owner).await;
+            assert!(facts(&owner).await.facts.is_empty());
+            close(owner).await;
+            restart(&host, &model).await;
+            owner = host.member("Returning owner", host.workspace()).await;
+            call(&owner, context::target(context::SYNC), note()).await;
+            assert_eq!(offer(&owner).await, args);
+            assert_eq!(model.script.asked().len(), 5);
+            assert_eq!(balance(&host), (5, 0));
+            profile(&model.script, false);
+            let ack = call(&owner, context::target(context::DISTILL), args.clone()).await;
+            assert_eq!(ack["introHeld"], false);
+            retry = Some(args);
+        }
+        reviewed(&host).await;
+        let status = call(&owner, context::target(context::STATUS), json!({})).await;
+        assert_eq!(status["devices"][0]["distilledHash"], hash);
+        assert!(status.get("retryId").is_none());
+        let kept = facts(&owner).await;
+        assert_eq!(
+            kept.facts.len(),
+            1,
+            "after {} calls",
+            model.script.asked().len()
+        );
+        assert_eq!(kept.facts[0].text, FIRST);
+        assert_eq!(kept.facts[0].source, SOURCE);
+        assert_eq!(kept.facts[0].by.as_deref(), Some("scout"));
+        assert_eq!(status["devices"][0]["distilledFactsCount"], 1);
+
+        suggestions(&owner, false).await;
+        close(owner).await;
+        restart(&host, &model).await;
+        let owner = host.member("Chat", host.workspace()).await;
+        assert_eq!(facts(&owner).await, kept);
+        let replay = call(&owner, context::target(context::SYNC), note()).await;
+        assert_eq!(replay["distillationPending"], false);
+        assert_eq!(facts(&owner).await, kept);
+        if let Some(args) = retry {
+            reject(&owner, args, "already completed").await;
+        }
+        let calls = if recover { 11 } else { 6 };
+        assert_eq!(model.script.asked().len(), calls);
+        assert_eq!(balance(&host), (u64::try_from(calls).unwrap(), 0));
+        check_chat(&host, &owner, &model.script).await;
+        close(owner).await;
+    });
+}
+
+#[test]
+fn a_clean_initial_review_keeps_the_audited_fact_for_chat() {
+    check_profile(false);
+}
+
+#[test]
+fn retrying_the_initial_review_keeps_the_same_audited_fact_for_chat() {
+    check_profile(true);
+}
+
+#[test]
+fn replacing_an_offer_keeps_the_profile_but_changing_the_note_does_not() {
+    host::run(|host| async move {
+        let (owner, model, hash) = first_upload(&host, true).await;
+        failed_review(&host).await;
+        let old = offer(&owner).await;
+        suggestions(&owner, false).await;
+        reject(&owner, old.clone(), "paused").await;
+        suggestions(&owner, true).await;
+        let renewed = offer(&owner).await;
+        assert_ne!(old, renewed);
+        reject(&owner, old, "superseded").await;
+        profile(&model.script, true);
+        call(&owner, context::target(context::DISTILL), renewed.clone()).await;
+        failed_review(&host).await;
+        let failed = offer(&owner).await;
+        assert_ne!(failed, renewed);
+        assert!(facts(&owner).await.facts.is_empty());
+        assert_eq!(model.script.asked().len(), 10);
+        assert_eq!(balance(&host), (10, 0));
+
+        let quick = Reply::text(r#"{"callsToAction":[]}"#).costing(1);
+        model.script.then(quick.clone());
+        let changed = call(&owner, context::target(context::SYNC), snapshot(SECOND)).await;
+        assert_ne!(changed["devices"][0]["contentHash"], hash);
+        reviewed(&host).await;
+        reject(&owner, failed, "different note").await;
+        assert_eq!(model.script.asked().len(), 11);
+
+        // A genuine update to a reviewed note and its own explicit retry
+        // both use just one call, even if a different intro is now on hold.
+        model.script.then(Reply::text("[").costing(1));
+        call(&owner, context::target(context::SYNC), snapshot(FIRST)).await;
+        failed_review(&host).await;
+        let retry = offer(&owner).await;
+        call(
+            &owner,
+            context::target(context::DISTILL),
+            json!({"holdIntro":true}),
+        )
+        .await;
+        model.script.then(quick);
+        call(&owner, context::target(context::DISTILL), retry).await;
+        reviewed(&host).await;
+        assert_eq!(model.script.asked().len(), 13);
+        assert_eq!(balance(&host), (13, 0));
+        assert!(facts(&owner).await.facts.is_empty());
+        close(owner).await;
+    });
+}

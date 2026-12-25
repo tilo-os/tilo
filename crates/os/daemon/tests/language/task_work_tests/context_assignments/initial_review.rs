@@ -1,4 +1,7 @@
 //! A successful generation can be billable even when the answer is unusable.
+
+mod profile;
+
 use super::promise_clock::{failed_review, reviewed};
 use super::{
     Host, Member, SUBJECT, WhileAway, call, context, enable_drafts, host, on_return, review,

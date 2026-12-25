@@ -12,6 +12,10 @@ pub(super) struct Attempt {
     pub workspace: Option<String>,
     pub id: String,
     pub state: State,
+    /// This version started a profile analysis even if the upload was small.
+    /// It confers no permission and does not hold the intro open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub profile: bool,
     /// This input predates dispatch tracking. Keep it out of every other review,
     /// even after proving its scope and while an explicit retry is in flight.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -48,6 +52,7 @@ impl Attempt {
             workspace: workspace.map(str::to_owned),
             id: uuid::Uuid::new_v4().to_string(),
             state: State::Sent,
+            profile: false,
             legacy: false,
             removed_source: false,
             eligibility: None,
@@ -484,6 +489,9 @@ impl PersonServices {
                     };
                     let mut next = Attempt::new(Some(workspace));
                     next.legacy = legacy;
+                    // Replacing an offer for this version keeps its review depth.
+                    // A generation change in carry_uploads starts over.
+                    next.profile = previous.is_some_and(|a| a.profile);
                     if enabled {
                         if eligibility.is_none()
                             || (legacy && !state.proves_scope(self, person, workspace, device)?)
@@ -540,7 +548,9 @@ impl PersonServices {
                     .pending_upload(Some(workspace))
                     .ok_or(ERR_STALE_ANALYSIS)?;
                 let mut next = Attempt::new(Some(workspace));
-                next.legacy = state.attempt(device).is_some_and(|a| a.legacy);
+                let previous = state.attempt(device).ok_or(ERR_STALE_ANALYSIS)?;
+                next.legacy = previous.legacy;
+                next.profile = previous.profile;
                 if next.legacy && !state.proves_scope(self, person, workspace, device)? {
                     return Err(ERR_STALE_ANALYSIS.to_owned());
                 }
