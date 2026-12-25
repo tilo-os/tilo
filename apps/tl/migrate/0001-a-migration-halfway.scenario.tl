@@ -1,4 +1,4 @@
-/// A Thunderbird profile being brought in, halfway through its mail, and this computer's home
+/// A Thunderbird profile being brought in, with an account still to connect, and this computer's home
 /// folders reviewed with the documents and pictures chosen.
 scenario "a migration halfway" -> Migration {
     let m = root Migrations
@@ -56,7 +56,7 @@ scenario "a migration halfway" -> Migration {
     let tb = m.migrations.insert(
         Migration(
             source: "thunderbird",
-            title: "Thunderbird on this computer: mail, address books, calendars",
+            title: "Thunderbird profile Personal",
             device: "5b0e9c41d2a7f3e8",
             handle: "default-release",
             state: .running,
@@ -67,61 +67,16 @@ scenario "a migration halfway" -> Migration {
     )
     tb.items.insert(
         Item(
-            key: "account:sam@rivera.example",
+            key: "sam@rivera.example",
             kind: "account",
-            title: "sam@rivera.example",
-            count: 4,
-            counts: "folders",
+            title: "Connect sam@rivera.example and sync mail from its server",
             chosen: true,
         ),
     )
     tb.items.insert(
         Item(
-            key: "folder:sam@rivera.example/Inbox",
-            kind: "folder",
-            title: "Inbox",
-            count: 2412,
-            counts: "messages",
-            within: "account:sam@rivera.example",
-            chosen: true,
-        ),
-    )
-    tb.items.insert(
-        Item(
-            key: "folder:sam@rivera.example/Sent",
-            kind: "folder",
-            title: "Sent",
-            count: 861,
-            counts: "messages",
-            within: "account:sam@rivera.example",
-            chosen: true,
-        ),
-    )
-    tb.items.insert(
-        Item(
-            key: "folder:sam@rivera.example/Archive",
-            kind: "folder",
-            title: "Archive",
-            count: 5120,
-            counts: "messages",
-            within: "account:sam@rivera.example",
-            chosen: true,
-        ),
-    )
-    tb.items.insert(
-        Item(
-            key: "folder:sam@rivera.example/Junk",
-            kind: "folder",
-            title: "Junk",
-            count: 96,
-            counts: "messages",
-            within: "account:sam@rivera.example",
-        ),
-    )
-    tb.items.insert(
-        Item(
-            key: "addressbook:personal",
-            kind: "address book",
+            key: "contacts/Personal Address Book",
+            kind: "contacts",
             title: "Personal Address Book",
             count: 120,
             counts: "contacts",
@@ -130,8 +85,8 @@ scenario "a migration halfway" -> Migration {
     )
     tb.items.insert(
         Item(
-            key: "addressbook:collected",
-            kind: "address book",
+            key: "contacts/Collected Addresses",
+            kind: "contacts",
             title: "Collected Addresses",
             count: 1873,
             counts: "contacts",
@@ -140,7 +95,7 @@ scenario "a migration halfway" -> Migration {
     )
     tb.items.insert(
         Item(
-            key: "calendar:home",
+            key: "calendar/Home",
             kind: "calendar",
             title: "Home",
             count: 312,
@@ -148,13 +103,12 @@ scenario "a migration halfway" -> Migration {
             chosen: true,
         ),
     )
-    tb.unreadable.add("Local Folders: the index of Archives is damaged; repair it in Thunderbird")
+    tb.unreadable.add("Close Thunderbird to read the Work address book.")
     tb.brought.insert(Count(kind: "contacts", count: 120))
     tb.brought.insert(Count(kind: "events", count: 312))
-    tb.brought.insert(Count(kind: "messages", count: 1840))
     let earlier = tb.runs.insert(Run(run: "run-1", title: "Contacts"))
-    earlier.keys.add("addressbook:personal")
+    earlier.keys.add("contacts/Personal Address Book")
     let now = tb.runs.insert(Run(run: "run-2", title: "Mail, contacts and calendars"))
-    now.keys.add("calendar:home")
+    now.keys.add("calendar/Home")
     tb
 }
