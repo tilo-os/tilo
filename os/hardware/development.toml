@@ -8,6 +8,7 @@ development_boards = [
   { name = "orangepi-3b-v1-1", medium = "sd" },
   { name = "orangepi-3b-v2-1", medium = "sd" },
   { name = "orangepi-5", medium = "sd" },
+  { name = "orangepi-5b", medium = "sd" },
   { name = "orangepi-5-plus", medium = "sd" },
   { name = "orangepi-5-max", medium = "sd" },
   { name = "orangepi-5-ultra", medium = "sd" },
