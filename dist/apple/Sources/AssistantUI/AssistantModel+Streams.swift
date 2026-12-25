@@ -18,7 +18,8 @@ extension AssistantModel {
         follow(source.tasks()) { $0.tasks = $1; $0.keepSnapshot() }; follow(source.proposals()) { $0.applyProposals($1) }
         follow(source.automations()) { $0.automations = $1; $0.keepSnapshot() }
         follow(source.supervision()) { m, sup in m.supervision = sup; if m.person != nil, m.pairingHandoff == .waitingForSupervision { m.pairingHandoff = .awaitingIntro }; m.refreshPairingHandoff() }
-        follow(source.macContext()) { $0.macContext = $1 }; follow(source.sinceLeft()) { $0.sinceLeft = $1 }
+        follow(source.macContext()) { $0.macContext = $1; $0.refreshPairingHandoff() }
+        follow(source.sinceLeft()) { $0.sinceLeft = $1 }
         follow(source.joinStops()) { $0.joinStops = $1 }; follow(source.joinApproved()) { $0.joinApproved = $1 }
         follow(source.pageLook()) { $0.look = $1; $0.keepSnapshot() }; follow(source.liveTitles()) { $0.retitle(mountKey: $1.0, title: $1.1) }
         listen(.main)

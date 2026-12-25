@@ -72,7 +72,16 @@ extension TiloSource {
     private func mutateDay(_ op: @MainActor () async throws -> TiloLive.PersonDay) async throws { if let u = try await takenValue(op) { applyDay(Self.day(from: u)) } }
     public func startIntro() async throws { try await mutateDay { try await self.engine.startPersonDayIntro() } }
     public func pauseIntro() async throws { try await mutateDay { try await self.engine.pausePersonDayIntro() } }
-    public func finishIntro() async throws { try await mutateDay { try await self.engine.finishPersonDayIntro() } }
+    public func finishIntro() async throws {
+        let session = sessionGen, roster = rosterRevision
+        try await taken {
+            guard self.sessionGen == session, self.rosterRevision == roster else { throw SourceProblem.signedOut }
+            let receipt = try await self.engine.finishPersonDayIntro()
+            guard self.sessionGen == session, self.rosterRevision == roster else { throw SourceProblem.signedOut }
+            guard case .done = receipt.intro else { throw TiloEngine.Problem.noAnswer }
+            self.applyDay(Self.day(from: receipt))
+        }
+    }
     public func setDayZone(_ zone: String) async throws { try await mutateDay { try await self.engine.setPersonDayZone(zone, origin: .person) } }
     public func setDayHours(workdays: UInt8, starts: Int?, ends: Int?) async throws { try await mutateDay { try await self.engine.setPersonDayHours(workdays: workdays, starts: starts, ends: ends) } }
     public func addDayWindow(kind: String, label: String, startMinute: Int, endMinute: Int, weekdays: UInt8) async throws { try await mutateDay { try await self.engine.addPersonDayWindow(kind: kind, label: label, startMinute: startMinute, endMinute: endMinute, weekdays: weekdays) } }
@@ -171,6 +180,10 @@ extension TiloSource {
 
     private func readAndSyncDay(gen: Int) async throws -> AssistantCore.PersonDay {
         var effective = try await engine.personDay()
+        #if os(macOS)
+        // Restoring Mac setup is a read. Leave an unset zone for the owner to choose.
+        if macContextCoordinator != nil { return Self.day(from: effective) }
+        #endif
         if effective.zone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let id = TimeZone.current.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
             if !id.isEmpty, rejectedDayZone != id, gen == sessionGen {

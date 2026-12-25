@@ -180,7 +180,16 @@ extension AssistantModel {
     public func forget(_ learned: Supervision.Learned.ID) { perform { try await self.source.forget(learned) } }
     public func startIntro() { open(.main); perform { try await self.source.startIntro() } }
     public func pauseIntro() { setupBackStep = nil; perform { try await self.source.pauseIntro() } }
-    public func finishIntro() { setupBackStep = nil; perform { try await self.source.finishIntro() } }
+    public func finishIntro() {
+        guard !finishingIntro, let owner = person else { return }
+        finishingIntro = true
+        setupBackStep = nil
+        perform {
+            defer { self.finishingIntro = false }
+            guard self.person == owner else { return }
+            try await self.source.finishIntro()
+        }
+    }
     public func switchWorkspace(_ workspaceID: String) { open(.main); conversations = [:]; clearProposals(); putAwayStage(); openLiveTabs = []; perform { try await self.source.switchWorkspace(workspaceID) } }
     @discardableResult public func createProfile(name: String) async -> Bool { let ok = await call { try await self.source.createProfile(name: name) }; if ok { open(.main) }; return ok }
     public func assignProfile(_ profileID: String, to workspaceID: String? = nil) { perform { try await self.source.assignProfile(profileID, to: workspaceID) } }

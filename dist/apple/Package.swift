@@ -103,6 +103,9 @@ let package = Package(
         .testTarget(name: "AssistantUITests", dependencies: [
             "AssistantCore", "AssistantUI", "AssistantDrawing",
             .target(name: "AssistantMacContext", condition: .when(platforms: [.macOS])),
+            .target(name: "AssistantTilo", condition: .when(platforms: [.macOS])),
+            .target(name: "TiloLive", condition: .when(platforms: [.macOS])),
+            .target(name: "ShellCore", condition: .when(platforms: [.macOS])),
         ] + voiceTargets),
         .testTarget(name: "TiloLiveTests", dependencies: [
             "ShellCore", "TiloLive", "AssistantCore", "AssistantClosed", "AssistantTilo",

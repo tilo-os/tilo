@@ -42,6 +42,7 @@ public final class AssistantModel {
     public internal(set) var supervision = Supervision()
     public internal(set) var macContext: MacContextState = .unsupported
     var retryingMacReview = false
+    var finishingIntro = false
     public internal(set) var conversations: [Chat: Conversation] = [:]
     public internal(set) var threads: [AssistantThread.ID: AssistantThread] = [:]
     @ObservationIgnored var modelLoad: Task<Void, Never>?
@@ -140,12 +141,18 @@ public final class AssistantModel {
     public var day: PersonDay? { supervision.day }
     public var introStarting: Bool { setup == .ready && day?.intro == .going }
     public var needsMacContextSetup: Bool { person != nil && !joinStops && reach != .unreachable && setup == .ready && macContext.isSupported && !macContext.hasCompletedOnboardingStep }
+    // A briefing can be ready without a conversational intro having started.
+    // Present the existing last step without asking the host to start a turn.
+    private var needsPersonalization: Bool {
+        day?.intro == .going || (day?.intro == .notStarted && macContext.isSupported &&
+            macContext.hasCompletedOnboardingStep && macContext.isBriefingReady)
+    }
     public var showsSetupFunnel: Bool {
         guard person != nil, !joinStops, reach != .unreachable else { return false }
         if setupBackStep != nil { return true }
         switch setup {
         case .makingWorkspace, .makingAssistant, .noAssistant, .assistantStopped, .needsProvider, .needsModel: return true
-        case .ready: return needsMacContextSetup || day?.intro == .going || (pairingHandoff != .idle && (day == nil || day?.intro == .notStarted))
+        case .ready: return needsMacContextSetup || needsPersonalization || (pairingHandoff != .idle && (day == nil || day?.intro == .notStarted))
         case .unknown, .findingAssistant: return pairingHandoff != .idle
         }
     }
@@ -165,10 +172,12 @@ public final class AssistantModel {
     func clearProposals() { proposals = []; selectedProposals = []; knownProposalIDs = []; isStartingProposals = false; isRequestingProposals = false }
     func refreshPairingHandoff() {
         guard pairingHandoff != .idle, setup == .ready else { return }
-        if let intro = day?.intro { if intro != .notStarted { pairingHandoff = .idle } }
+        if macContext.isSupported, macContext.hasCompletedOnboardingStep, conversation(.main).isLoaded {
+            pairingHandoff = .idle
+        } else if let intro = day?.intro { if intro != .notStarted { pairingHandoff = .idle } }
         else if pairingHandoff == .awaitingIntro, conversations[.main]?.isLoaded == true { pairingHandoff = .idle }
     }
-    public var isInSetupProcess: Bool { person != nil && !joinStops && reach != .unreachable && setup == .ready && setupBackStep == nil && !needsMacContextSetup && day?.intro == .going }
+    public var isInSetupProcess: Bool { person != nil && !joinStops && reach != .unreachable && setup == .ready && setupBackStep == nil && !needsMacContextSetup && needsPersonalization }
     public var setupStepIndex: Int {
         if let back = setupBackStep { return back == .macContext ? 3 : 2 }
         return setup == .ready ? (macContext.isSupported ? (needsMacContextSetup ? 3 : 4) : 3) : 2

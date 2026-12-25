@@ -65,7 +65,7 @@ struct SetupFunnelView: View {
                         Button(AssistantWords.setupSkipForNow.said) { model.pauseIntro() }.buttonStyle(BoxButtonStyle())
                         Button(AssistantWords.setupFinish.said) { model.finishIntro() }
                             .buttonStyle(BoxButtonStyle(isMain: topics.contains(where: \.done) || !model.conversation(.main).items.isEmpty))
-                    }
+                    }.disabled(model.finishingIntro)
                 }
             }
             if case .assistantStopped = model.setup {
