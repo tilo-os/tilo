@@ -69,12 +69,12 @@ final class MacOnboardingTests: XCTestCase {
             XCTAssertEqual(writes, expected.joined(separator: ","), file: file, line: line)
         }
 
-        func chooseModel() async throws {
+        func chooseModel(intro: AssistantCore.DayIntro = .notStarted) async throws {
             let label = "Cedar, Example"
             await drive.until("the new owner's model") { self.drive.has(label, role: "AXButton") }
             try await assertWrites(["create-agent"])
             drive.press(label, role: "AXButton")
-            await drive.until("the Mac step") { self.model.needsMacContextSetup && self.model.day?.intro == .notStarted }
+            await drive.until("the Mac step") { self.model.needsMacContextSetup && self.model.day?.intro == intro }
             try await assertWrites(["create-agent", "set-assignments"])
         }
 
@@ -198,6 +198,165 @@ final class MacOnboardingTests: XCTestCase {
         try await visit.assertWrites(["create-agent", "set-assignments", "finish-intro", "finish-intro"])
     }
 
+    private var approve: String { AssistantWords.learnApprove.said(["version": "7"]) }
+
+    private func review(_ visit: Visit, intro: AssistantCore.DayIntro = .notStarted) async throws {
+        try await visit.chooseModel(intro: intro)
+        await visit.drive.until("review of the current saved version") { visit.drive.has(self.approve, role: "AXButton") }
+        await visit.drive.settle()
+        XCTAssertTrue(visit.drive.shows(AssistantWords.learnCost.said))
+        XCTAssertTrue(visit.drive.shows(AssistantWords.learnScope.said))
+        XCTAssertTrue(visit.drive.shows(AssistantWords.learnVerified.said(["version": "7"])))
+        XCTAssertFalse(visit.drive.has(AssistantWords.tryAgain.said, role: "AXButton"))
+        XCTAssertFalse(visit.drive.has(AssistantWords.setupMacContinue.said, role: "AXButton"))
+        try await visit.assertWrites(["create-agent", "set-assignments"])
+    }
+
+    func testFreshApprovalLearnsOnceFinishesAndOpensMainAfterRestart() async throws {
+        let visit = try open("{held:true,stopped:true,full:3}")
+        let records: String
+        do {
+            defer { visit.close() }
+            try await review(visit)
+            let next = AssistantWords.setupMacContinue.said
+            visit.drive.key("\r", code: 36)
+            await visit.drive.settle()
+            try await visit.assertWrites(["create-agent", "set-assignments"])
+            visit.drive.press(approve, role: "AXButton")
+            await visit.drive.until("same-version durable facts and ordinary briefing") { visit.drive.has(next, role: "AXButton") }
+            XCTAssertTrue(visit.model.macContext.canReleaseIntroduction)
+            try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
+            visit.drive.press(next, role: "AXButton")
+            try await visit.finish()
+            try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once", "distill", "finish-intro"])
+            records = try await visit.run("return JSON.stringify(records)")
+        }
+        try await checkRestart(records)
+    }
+
+    func testNormalIntroductionResumesAfterContinueWithoutReauthorizing() async throws {
+        let visit = try open("{held:false,stopped:true,full:3,intro:'going',noStage:true}")
+        let saved: String
+        do {
+            defer { visit.close() }
+            try await review(visit, intro: .going)
+            visit.drive.press(approve, role: "AXButton")
+            let next = AssistantWords.setupMacContinue.said
+            await visit.drive.until("ready without an introduction hold") { visit.drive.has(next, role: "AXButton") }
+            visit.drive.press(next, role: "AXButton")
+            await visit.drive.until("ordinary conversational introduction") { visit.model.isInSetupProcess }
+            try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
+            saved = try await visit.run("return JSON.stringify(records)")
+        }
+        let resumed = try open(saved)
+        let finished: String
+        do {
+            defer { resumed.close() }
+            await resumed.drive.until("resumed introduction") {
+                resumed.model.isInSetupProcess && resumed.model.macContext.isBriefingReady
+            }
+            try await resumed.assertWrites([])
+            try await resumed.finish()
+            try await resumed.assertWrites(["finish-intro"])
+            finished = try await resumed.run("return JSON.stringify(records)")
+        }
+        try await checkRestart(finished)
+    }
+
+    func testCancelInvalidatesApprovalAndChangingTheCopyRequiresANewPress() async throws {
+        let visit = try open("{held:false,stopped:true,full:3}")
+        defer { visit.close() }
+        try await review(visit)
+        guard case .offered(let stale) = visit.model.macContext.learning else { return XCTFail("No review") }
+        visit.drive.key(" ", code: 49)
+        await visit.drive.until("Space activates Cancel") { visit.model.macContext.learning == .idle }
+        visit.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+        await visit.drive.until("new review") { visit.drive.has(self.approve, role: "AXButton") }
+        await visit.source.approveMacLearning(stale)
+        try await visit.run("records.changed = true")
+        visit.drive.press(approve, role: "AXButton")
+        await visit.drive.until("changed version") { visit.model.macContext.contextCheck == .unavailable }
+        try await visit.assertWrites(["create-agent", "set-assignments"])
+    }
+
+    func testLearningNeedsMatchingReadbackAndCurrentReviewOnRelaunch() async throws {
+        for failure in ["lost", "different", "uncertain", "changedAfter"] {
+            snapshot.forget()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            let visit = try open("{held:false,stopped:true,full:3,\(failure):true}")
+            let records: String
+            do {
+                defer { visit.close() }
+                try await review(visit)
+                visit.drive.press(approve, role: "AXButton")
+                await visit.drive.until("hold or uncertain result") {
+                    visit.model.macContext.contextCheck == .unavailable
+                }
+                XCTAssertFalse(visit.model.macContext.isBriefingReady)
+                XCTAssertFalse(visit.model.macContext.hasCompletedOnboardingStep)
+                XCTAssertTrue(DesktopLayer(model: visit.model).setupRequired)
+                try await visit.assertWrites(["create-agent", "set-assignments", "analyze-once"])
+                records = try await visit.run("return JSON.stringify(records)")
+            }
+            let reopened = try open(records)
+            defer { reopened.close() }
+            await reopened.drive.until("passive reconciliation") {
+                reopened.model.setup == .ready && reopened.model.macContext.contextCheck == .unavailable
+            }
+            await reopened.drive.settle()
+            XCTAssertFalse(reopened.drive.has(approve, role: "AXButton"))
+            XCTAssertFalse(reopened.drive.has(AssistantWords.setupMacContinue.said, role: "AXButton"))
+            XCTAssertFalse(reopened.drive.has(AssistantWords.tryAgain.said, role: "AXButton"))
+            if failure == "lost" {
+                XCTAssertEqual(reopened.model.macContext.learning, .consumed)
+                try await reopened.run("records.lost = false; records.stopped = false")
+                reopened.drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+                await reopened.drive.until("the original learned result") { reopened.model.macContext.isBriefingReady }
+                XCTAssertFalse(reopened.model.macContext.hasCompletedOnboardingStep)
+            }
+            try await reopened.assertWrites([])
+        }
+    }
+
+    func testSignedHoldStaysDistinctFromConsumedAndCannotStartLearning() async throws {
+        for version in [2, 3] {
+            snapshot.forget()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            let visit = try open("{held:false,stopped:true,full:\(version),refused:true}")
+            defer { visit.close() }
+            try await visit.chooseModel()
+            let check = AssistantWords.checkAssistant.said
+            await visit.drive.until("status only") { visit.drive.has(check, role: "AXButton") }
+            await visit.drive.settle()
+            XCTAssertEqual(visit.model.macContext.learning, version == 3 ? .held : .idle)
+            XCTAssertFalse(visit.drive.has(approve, role: "AXButton"))
+            try await visit.assertWrites(["create-agent", "set-assignments"])
+        }
+    }
+
+    func testApprovalCardAtBothMacSizesAndAppearances() async throws {
+        if let fonts = ProcessInfo.processInfo.environment["TILO_FONTS_DIR"] {
+            Typeface.register(in: URL(fileURLWithPath: fonts))
+        }
+        let visit = try open("{held:false,stopped:true,full:3}")
+        defer { visit.close() }
+        try await review(visit)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            visit.window.appearance = NSAppearance(named: appearance)
+            for size in [NSSize(width: 1180, height: 1084), NSSize(width: 880, height: 560)] {
+                visit.window.setContentSize(size)
+                await visit.drive.settle(280)
+                visit.drive.picture("learning-\(Int(size.width))-\(appearance.rawValue)", of: visit.window.contentView)
+                for word in [AssistantWords.learnSaved, .learnSources, .model, .learnDestination, .learnCap, .learnExpiry] {
+                    XCTAssertTrue(visit.drive.shows(word.said), word.said)
+                }
+                XCTAssertTrue(visit.drive.has(approve, role: "AXButton"))
+                XCTAssertTrue(visit.drive.has(AssistantWords.cancel.said, role: "AXButton"))
+            }
+        }
+        try await visit.assertWrites(["create-agent", "set-assignments"])
+    }
+
     private func checkRestart(_ records: String) async throws {
         let reopened = try open(records)
         defer { reopened.close() }
@@ -227,9 +386,12 @@ final class MacOnboardingTests: XCTestCase {
       distilledHash:'v4',distillationPending:false}],hasContext:true,distillationPending:false,
       briefingReady:true,introHeld:records.held,lifeSummary:'Print exhibition'});
     window.writes = []; window.sent = []; window.reads = 0;
-    const device = {person,workspace,ownWorkspace:async()=>({id:workspace,name:'Press'}),
+    const offer = {state:'fullOffered',version:3,generation:'7',recordedAtMs:Date.now()-400000,
+      offerId:'opaque-offer',expiresAtMs:Date.now()+60000,parts:3,enabledSources:['calendar','notes'],
+      model:'Cedar',destination:'Example provider',dayLimitMicros:1000000,maxCalls:6};
+    const device = {person,workspace,analysisFullVersion:records.full,ownWorkspace:async()=>({id:workspace,name:'Press'}),
       async invoke({provider,address:{resource,action}}, args, options) {
-        if (!['list','read','status','summary'].includes(action)) writes.push(action);
+        if (!['list','read','status','summary','analysis-offer'].includes(action)) writes.push(action);
         switch (resource + ' ' + action) {
         case 'chat.agent read': return done({agents:records.created ? [primary] : []});
         case 'chat.agent create-agent': records.created = true; return done({agent:primary.id});
@@ -241,13 +403,35 @@ final class MacOnboardingTests: XCTestCase {
         case 'assistant.day finish-intro':
           if (records.partial) return done({zone:''});
           records.intro = 'done'; return done(day());
+        case 'assistant.context analysis-offer':
+        case 'assistant.context analyze-once': {
+          if (records.full !== 3 || !options?.strict || !options.invocation || args.version !== 3) return unknown();
+          const receipt = value => ({...done(value),invocation:options.invocation});
+          if (action === 'analysis-offer') {
+            if (records.refused) return receipt({state:'held',reason:'unverifiedUpload'});
+            if (records.attempt && !records.uncertain) return receipt(records.lost ? {state:'consumed'} :
+              {state:'learned',facts:records.different ? 2 : 5});
+            return receipt(offer);
+          }
+          if (records.attempt || args.offerId !== offer.offerId || args.expiresAtMs !== offer.expiresAtMs ||
+              args.approval !== 'learnFromCurrentSavedVersionOnce') return unknown();
+          records.attempt = true;
+          if (records.lost || records.uncertain) return unknown();
+          records.stopped = false;
+          if (records.changedAfter) records.changed = true;
+          return receipt({state:'learned',facts:5});
+        }
         case 'assistant.context status': {
           reads++;
           const status = context();
+          status.devices[0].enabledSources = ['calendar','notes'];
+          if (records.attempt && !records.stopped) status.devices[0].distilledFactsCount = 5;
+          if (records.changed) Object.assign(status.devices[0], {contentHash:'v5',distilledHash:'v5'});
           if (records.writing) Object.assign(status, {distillationStage:'briefing',briefingReady:false});
           if (records.stopped) {
             Object.assign(status, {distillationPending:true,distillationStage:'failed',briefingReady:false,
               distillationDetail:'Analysis is on hold. The original private workspace has not been verified.'});
+            if (records.noStage) delete status.distillationStage;
             Object.assign(status.devices[0], {distillationPending:true,distilledHash:'v3'});
           }
           return done(status);

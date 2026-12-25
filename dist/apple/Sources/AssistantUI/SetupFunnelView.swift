@@ -134,6 +134,7 @@ private struct SetupStepSurface: View {
         // Give the picker room before it scrolls. The enclosing frame still centers a card that fits.
         if let step = model.setupBackStep { return step == .model && !model.models.isEmpty ? 8 : 28 }
         if case .needsModel = model.setup { return 8 }
+        if showsMacStep, case .offered = model.macContext.learning { return 23 }
         #endif
         return 28
     }

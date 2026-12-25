@@ -50,8 +50,16 @@ struct MacProgressCard: View {
     let mode: MacContextPanel.Mode
     @Environment(AssistantModel.self) private var model; @Environment(\.wording) private var wording; @Environment(\.accessibilityReduceMotion) private var reduced
     private var state: MacContextState { model.macContext }
-    private enum Phase: Equatable { case idle, going(MacAnalysis), ready, stopped, kept, check(MacContextState.ContextCheck) }
+    private enum Phase: Equatable {
+        #if os(macOS)
+        case learning(MacLearning)
+        #endif
+        case idle, going(MacAnalysis), ready, stopped, kept, check(MacContextState.ContextCheck)
+    }
     private var phase: Phase {
+        #if os(macOS)
+        if mode == .onboarding, state.learning != .idle { return .learning(state.learning) }
+        #endif
         if let check = state.contextCheck, !(mode == .onboarding && state.canReleaseIntroduction) { return .check(check) }
         if let step = MacAnalysis.now(state) { return .going(step) }
         if MacAnalysis.stopped(state) { return .stopped }
@@ -64,6 +72,10 @@ struct MacProgressCard: View {
         let phase = phase
         VStack(alignment: .leading, spacing: 14) {
             switch phase {
+            #if os(macOS)
+            case .learning(let learning):
+                MacLearningCard(learning: learning)
+            #endif
             case .check(let check):
                 let title: AssistantWords = switch check {
                 case .checking: .macChecking
