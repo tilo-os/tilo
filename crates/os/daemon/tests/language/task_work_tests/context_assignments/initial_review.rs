@@ -1,6 +1,7 @@
 //! A successful generation can be billable even when the answer is unusable.
 
 mod profile;
+mod recovery;
 
 use super::promise_clock::{failed_review, reviewed};
 use super::{
