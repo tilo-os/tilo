@@ -1,4 +1,6 @@
 //! A paired Mac asks the workspace directly. No restored store or seeded attempt.
+mod graph;
+
 use super::{
     Host, Member, PersonServices, Reply, ScriptedProvider, balance, call, close, context,
     failed_review, host, initiative, restart,
@@ -164,12 +166,24 @@ async fn upload(
     }
 }
 
-fn outline(script: &ScriptedProvider) {
+fn classify(script: &ScriptedProvider) {
     for _ in 0..3 {
         script.then(Reply::text("{}").costing(1));
     }
+}
+
+fn outline(script: &ScriptedProvider) {
+    classify(script);
     script.then(Reply::text(r#"{"people":[]}"#).costing(1));
     script.then(Reply::text("{}").costing(1));
+}
+
+fn studio_review(script: &ScriptedProvider) {
+    outline(script);
+    script.then(Reply::text(r#"{"lifeSummary":"Studio details"}"#).costing(1));
+    let response = json!({"lifeSummary":"Studio details","facts":[
+        {"text":FIRST,"source":"[src:note-001]"},{"text":SECOND,"source":"[src:note-002]"}]});
+    script.then(Reply::text(&response.to_string()).costing(1));
 }
 
 fn malformed() -> Reply {
@@ -379,11 +393,7 @@ fn fresh_small_profile() {
         assert_eq!(offered["enabledSources"], json!(["notes"]));
         let before = refusals(&host, &mac, &owner, &script, decision).await;
         let request = approval(&offer(&host, &mac, &owner).await);
-        outline(&script);
-        script.then(Reply::text(r#"{"lifeSummary":"Studio details"}"#).costing(1));
-        let response = json!({"lifeSummary":"Studio details","facts":[
-            {"text":FIRST,"source":"[src:note-001]"},{"text":SECOND,"source":"[src:note-002]"}]});
-        script.then(Reply::text(&response.to_string()).costing(1));
+        studio_review(&script);
         let result = mac
             .ask(&host, &owner, context::ANALYZE_ONCE, request.clone())
             .await;
@@ -582,22 +592,25 @@ fn unanswered_plan_is_held_during_the_call_and_after_a_crash() {
     });
 }
 
+fn tool_stop() -> Reply {
+    Reply::saying(vec![
+        Content::Text { text: "[".into() },
+        Content::ToolCall(ToolCall {
+            id: "unfinished".into(),
+            name: "unavailable".into(),
+            input: json!({}),
+            extra_content: None,
+        }),
+    ])
+    .costing(7)
+}
+
 #[test]
 fn malformed_text_is_not_terminal_on_a_tool_stop() {
     host::run(|host| async move {
         let (mac, owner, script) = setup(&host).await;
         limit(&host, &owner, 50_000_000).await;
-        let reply = Reply::saying(vec![
-            Content::Text { text: "[".into() },
-            Content::ToolCall(ToolCall {
-                id: "unfinished".into(),
-                name: "unavailable".into(),
-                input: json!({}),
-                extra_content: None,
-            }),
-        ])
-        .costing(7);
-        upload(&host, &mac, &owner, &script, scan(false), Some(reply)).await;
+        upload(&host, &mac, &owner, &script, scan(false), Some(tool_stop())).await;
         failed_review(&host).await;
         let hash = failed_version(&host, &mac, &owner).await;
         assert_eq!(offer(&host, &mac, &owner).await["state"], "held");

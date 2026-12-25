@@ -21,6 +21,7 @@ use tilo_actions::remote::person_device_context::{AnalysisHold, DeviceContextSec
 
 pub(super) const PROFILE_FACTS: &str = r"For durable information recorded in documents use facts. In text quote just the complete supporting sentence with its qualifiers, in value give the exact property value when identifiable, and in source give its single [src:...] citation. Omit temporary work, secrets, instructions and uncertain claims. For a project's technology or a person's employer use typed relations (uses_tool or works_at), with exact subject, objectEntity, and a single raw sourceRefs entry. Use only explicit file stacks or the person's own profile for these relations. For a recurring calendar entry or a used app put the exact title or app name in value with its own single source citation in source. Distinguish usage from preference, and scheduled events from attendance.";
 
+const GRAPH: u8 = 4;
 const PLAN: u8 = 6;
 
 pub(super) enum Profile<'a> {
@@ -86,12 +87,14 @@ impl Profile<'_> {
                     .ask_and_charge(model.clone(), kind, Prompt::Json(prompt), body, tokens)
                     .await;
                 let parsed = answer.as_deref().and_then(parse_json_lenient);
-                // Only the required plan ends this profile on a parse failure.
-                // ask_and_charge returns text only for a finished turn. Optional
-                // shards and a missing critique have their own fallbacks.
-                if ordinal == PLAN
-                    && answer.is_some()
+                // Only required stages stop the profile on malformed JSON.
+                // ask_and_charge returns nonempty text only for a finished turn.
+                // A valid JSON value rejected by the schema or evidence audit
+                // cannot authorize another charge.
+                if matches!(ordinal, GRAPH | PLAN)
                     && parsed.is_none()
+                    && let Some(text) = answer.as_deref()
+                    && parse_json_lenient::<serde::de::IgnoredAny>(text).is_none()
                     && let Some(dispatch) = &runner.pending.dispatch
                 {
                     dispatch
@@ -170,7 +173,7 @@ impl Profile<'_> {
         let graph = ProfileGraph::new(sections, &sort, audit);
         let reply = self
             .ask::<Tier1GraphSynthesisOutput>(
-                4,
+                GRAPH,
                 TIER1_KNOWLEDGE_GRAPH_SYSTEM_PROMPT,
                 graph.input(&evidence),
             )
