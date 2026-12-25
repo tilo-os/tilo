@@ -91,6 +91,14 @@ action open_titles(bag: Bag) -> List<Text> {
     return bag.items.filter(item -> not item.done).map(item -> item.title)
 }
 
+view by_title(bag: Bag) {
+    stack {
+        for item in bag.items.sort_by(i -> i.title.lower()) {
+            text(item.title)
+        }
+    }
+}
+
 view discuss_first(bag: Bag) {
     if let item = bag.items.first() {
         discussion(item)
@@ -463,6 +471,33 @@ view deck(d: Deck) {
 
     tilo_test_env::scenario! {
         fn lazy_rows_are_built_when_shown_and_keep_their_places;
+
+        phase a_computed_order_reads_each_item_once_and_keeps_ties_in_place_order;
+        {
+            let rows = Rows::new(5);
+            for (i, title) in ["Åsa", "Z", "åSA", "b"].iter().enumerate() {
+                rows.retitle(i, title);
+            }
+            let hidden = rows.items[4].clone();
+            rows.rt.set_member_policy(
+                Vec::new(),
+                Some(std::rc::Rc::new(move |_, at| *at != hidden)),
+            );
+            let before = rows.rt.items_built();
+            let mut view = rows.view("by_title");
+            assert_eq!(texts(view.tree()), ["b", "Z", "Åsa", "åSA"]);
+            assert_eq!(rows.rt.items_built() - before, 4);
+            rows.call("move_before", vec![
+                Value::resource(&rows.bag),
+                Value::resource(&rows.items[2]),
+                Value::resource(&rows.items[0]),
+            ]);
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["b", "Z", "åSA", "Åsa"]);
+            rows.retitle(0, "A");
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["A", "b", "Z", "åSA"]);
+        }
 
         phase a_draft_stays_with_the_resource_its_editor_was_drawn_for;
         {

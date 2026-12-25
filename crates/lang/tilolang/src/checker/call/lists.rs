@@ -552,6 +552,7 @@ impl Checker<'_> {
             }
             None => (list, None),
         };
+        let collection = matches!(list.ty, Ty::Collection(_));
         let mut fl = self.new_for(list, elem);
         self.push_sink();
         self.bind_local(&param.name, fl.item_local);
@@ -606,15 +607,15 @@ impl Checker<'_> {
         // in the order the list holds them, whichever direction.
         let kept = self.fresh(out_ty.clone());
         let missing = self.fresh(out_ty.clone());
+        let item = || Ex::local(fl.item_local, elem.clone());
+        let push_keys = Stmt::Eval(Self::push_item(Ex::local(keys, keys_ty.clone()), key));
+        let push_kept = || Self::push_item(Ex::local(kept, out_ty.clone()), item());
         if let Some(present) = &present {
-            let item = || Ex::local(fl.item_local, elem.clone());
-            let push_keys = Stmt::Eval(Self::push_item(Ex::local(keys, keys_ty.clone()), key));
-            let push_kept = Self::push_item(Ex::local(kept, out_ty.clone()), item());
             self.emit(Stmt::Eval(Ex::new(
                 Ek::If(
                     Box::new(present.clone()),
                     Box::new(Ex::new(
-                        Ek::Seq(vec![push_keys], Box::new(push_kept)),
+                        Ek::Seq(vec![push_keys], Box::new(push_kept())),
                         Ty::Unit,
                     )),
                     Box::new(Self::push_item(Ex::local(missing, out_ty.clone()), item())),
@@ -622,10 +623,12 @@ impl Checker<'_> {
                 Ty::Unit,
             )));
         } else {
-            self.emit(Stmt::Eval(Self::push_item(
-                Ex::local(keys, keys_ty.clone()),
-                key,
-            )));
+            self.emit(push_keys);
+            // A collection yields a new reference on every read. Keep the one the key
+            // was computed from instead of walking the collection again to sort it.
+            if collection {
+                self.emit(Stmt::Eval(push_kept()));
+            }
         }
         let mut inner = self.pop_sink();
         fl.body.append(&mut inner);
@@ -634,16 +637,21 @@ impl Checker<'_> {
             keys,
             Ex::host(Imp::ListNew, Vec::new(), keys_ty.clone()),
         )];
+        let keep_items = collection || present.is_some();
+        if keep_items {
+            stmts.push(Stmt::Set(
+                kept,
+                Ex::host(Imp::ListNew, Vec::new(), out_ty.clone()),
+            ));
+        }
         if present.is_some() {
-            for keep in [kept, missing] {
-                stmts.push(Stmt::Set(
-                    keep,
-                    Ex::host(Imp::ListNew, Vec::new(), out_ty.clone()),
-                ));
-            }
+            stmts.push(Stmt::Set(
+                missing,
+                Ex::host(Imp::ListNew, Vec::new(), out_ty.clone()),
+            ));
         }
         stmts.push(Stmt::ForList(Box::new(fl)));
-        let source = if present.is_some() { kept } else { list_local };
+        let source = if keep_items { kept } else { list_local };
         let mut sorted = Ex::host(
             Imp::ListSortByKey,
             vec![Ex::local(source, Ty::Text), Ex::local(keys, keys_ty)],

@@ -376,13 +376,26 @@ impl Core {
 
     /// A list in another order: sorted by the keys beside it, or reversed (`sort_by(k, desc)`).
     fn ordered(&self, imp: Imp, a: &Args<'_>) -> HResult<Option<Wasm>> {
-        let mut items = self.list_items(a.h(0)?)?;
+        let list = a.h(0)?;
         if imp == Imp::ListReverse {
+            let mut items = self.list_items(list)?;
             items.reverse();
             return self.ret_h(Value::List(items));
         }
-        let keys = self.list_items(a.h(1)?)?;
-        self.ret_h(Value::List(sorted_by_keys(&items, &keys)?))
+        let keys = a.h(1)?;
+        // A computed order already holds the two lists. Borrow both so only the
+        // result copies the items, and the sort never copies the keys.
+        let sorted = {
+            let frames = self.frames.borrow();
+            if let (Value::List(items), Value::List(keys)) = (frames.get(list)?, frames.get(keys)?)
+            {
+                sorted_by_keys(items, keys)?
+            } else {
+                drop(frames);
+                sorted_by_keys(&self.list_items(list)?, &self.list_items(keys)?)?
+            }
+        };
+        self.ret_h(Value::List(sorted))
     }
 
     /// Where an item stands: in a list as it stands, or in a collection's items.
