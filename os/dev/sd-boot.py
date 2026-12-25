@@ -30,6 +30,8 @@ ROCKCHIP_BOARDS = {
     "nanopc-t6-lts": "nanopc-t6-rk3588",
     "odroid-m2": "odroid-m2-rk3588s",
     "armsom-sige7": "sige7-rk3588",
+    "quartz64-a": "quartz64-a-rk3566",
+    "quartz64-b": "quartz64-b-rk3566",
     "rock-3c": "rock-3c-rk3566",
     "radxa-zero-3e": "radxa-zero-3-rk3566",
     "radxa-zero-3w": "radxa-zero-3-rk3566",
