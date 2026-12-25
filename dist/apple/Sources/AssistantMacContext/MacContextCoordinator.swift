@@ -148,6 +148,18 @@ struct MacContextScope: Equatable {
         defaults.removeObject(forKey: preference + ".learning")
     }
 
+    // This Mac can remember dismissing the empty scan prompt or pressing
+    // Continue on one released briefing. Neither records a completed intro.
+    func rememberContinue(_ revisions: [String: String], in defaults: UserDefaults) {
+        defaults.set(revisions, forKey: preference + ".continued")
+    }
+
+    func continued(_ status: DeviceContextStatusDTO, in defaults: UserDefaults) -> Bool {
+        guard let saved = defaults.dictionary(forKey: preference + ".continued") as? [String: String] else { return false }
+        if status.devices.isEmpty { return saved.isEmpty && Self.check(status) == nil && status.distillationStage == nil }
+        return Self.releasedBriefing(status) == saved
+    }
+
     func selected(in defaults: UserDefaults) -> Set<MacContextSource> {
         let names = defaults.stringArray(forKey: preference + ".selected") ?? defaults.stringArray(forKey: "TiloMacContextEnabledSources")
         return names.map { Set($0.compactMap(MacContextSource.init(rawValue:))) } ?? Set(MacContextSource.allCases)
@@ -207,7 +219,6 @@ struct MacContextScope: Equatable {
 @MainActor
 public final class MacContextCoordinator {
     private static let enabledKey = "TiloMacContextEnabledSources"
-    private static let onboardedWorkspacesKey = "TiloMacContextOnboardedWorkspaces"
     private static let lastHashesByWorkspaceKey = "TiloMacContextLastHashesByWorkspace"
     private static let legacyOnboardedKey = "TiloMacContextOnboarded"
     private static let legacyLastHashKey = "TiloMacContextLastHash"
@@ -351,13 +362,6 @@ public final class MacContextCoordinator {
 
     // MARK: Workspace-scoped persistence & session lifecycle
 
-    private func markCurrentWorkspaceOnboarded() {
-        defaults.removeObject(forKey: Self.legacyOnboardedKey)
-        guard let key = session?.key else { return }
-        var saved = defaults.stringArray(forKey: Self.onboardedWorkspacesKey) ?? []
-        if !saved.contains(key) { saved.append(key); defaults.set(Array(saved.suffix(64)), forKey: Self.onboardedWorkspacesKey) }
-    }
-
     private func setLastSyncedHash(_ hash: String?) {
         defaults.removeObject(forKey: Self.legacyLastHashKey)
         guard let key = session?.key else { return }
@@ -374,14 +378,9 @@ public final class MacContextCoordinator {
         self.allowStartupScan = allowStartupScan
         self.verifyPrimary = verifyPrimary
         lastSyncedHash = (defaults.dictionary(forKey: Self.lastHashesByWorkspaceKey) as? [String: String])?[scope.key] ?? ""
-        let onboarded = (defaults.stringArray(forKey: Self.onboardedWorkspacesKey) ?? []).contains(scope.key)
-        guard scope.matches(engine.state) else {
-            publish { $0.hasCompletedOnboardingStep = onboarded }
-            unavailable()
-            return
-        }
+        guard scope.matches(engine.state) else { unavailable(); return }
         publish {
-            $0 = MacContextState(isSupported: true, hasCompletedOnboardingStep: onboarded, enabledSources: scope.selected(in: defaults))
+            $0 = MacContextState(isSupported: true, hasCompletedOnboardingStep: false, enabledSources: scope.selected(in: defaults))
             $0.contextCheck = .checking
         }
         Task { [weak self] in
@@ -498,9 +497,11 @@ public final class MacContextCoordinator {
     }
 
     private func finishOnboarding() {
-        markCurrentWorkspaceOnboarded()
+        guard let scope = current, state.allowsLocalContext else { return }
+        defaults.removeObject(forKey: Self.legacyOnboardedKey)
+        scope.rememberContinue(briefingRevisions ?? [:], in: defaults)
         publish { $0.hasCompletedOnboardingStep = true }
-        if localStarted, !backgroundAllowed, let scope = current, scope.allowsBackground(state.enabledSources, in: defaults) {
+        if localStarted, !backgroundAllowed, scope.allowsBackground(state.enabledSources, in: defaults) {
             backgroundAllowed = true
             installSystemObservers()
         }
@@ -1286,6 +1287,7 @@ public final class MacContextCoordinator {
         cancelScan()
         publish {
             $0.contextCheck = .unavailable
+            $0.hasCompletedOnboardingStep = false
             $0.reviewRetry = nil
             $0.distillationDetail = nil
             $0.distillationStage = nil
@@ -1384,7 +1386,9 @@ public final class MacContextCoordinator {
             updateSourceWatchers()
         }
         let counts = Dictionary(uniqueKeysWithValues: (own?.itemCounts ?? [:]).compactMap { k, v in MacContextSource(rawValue: k).map { ($0, v) } })
+        let continued = current?.continued(status, in: defaults) == true
         publish {
+            $0.hasCompletedOnboardingStep = continued
             $0.distillationPending = status.distillationPending; $0.distillationStage = status.distillationStage
             $0.contextCheck = check; $0.reviewRetry = offer
             $0.distillationDetail = status.distillationDetail; $0.briefingReady = status.briefingReady; $0.lifeSummary = check == nil || check == .held ? status.lifeSummary : ""

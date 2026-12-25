@@ -140,12 +140,24 @@ public final class AssistantModel {
     public var isStarting: Bool { reach == .unknown || setup == .findingAssistant || setup == .makingWorkspace || waitsForFirstTry }
     public var day: PersonDay? { supervision.day }
     public var introStarting: Bool { setup == .ready && day?.intro == .going }
-    public var needsMacContextSetup: Bool { person != nil && !joinStops && reach != .unreachable && setup == .ready && macContext.isSupported && !macContext.hasCompletedOnboardingStep }
-    // A briefing can be ready without a conversational intro having started.
-    // Present the existing last step without asking the host to start a turn.
+    public var needsMacContextSetup: Bool {
+        guard person != nil, !joinStops, reach != .unreachable, setup == .ready, macContext.isSupported else { return false }
+        // An introduction finished on another device survives a fresh cache.
+        // A held, missing or stale briefing still needs the Mac review step.
+        if day?.intro == .done, macContext.isBriefingReady, macContext.allowsLocalContext { return false }
+        return !macContext.hasCompletedOnboardingStep
+    }
+
+    // Only the shared day can confirm Finish. A local Continue on a matching
+    // briefing can resume Personalize, including after a lost day/profile read.
     private var needsPersonalization: Bool {
-        day?.intro == .going || (day?.intro == .notStarted && macContext.isSupported &&
-            macContext.hasCompletedOnboardingStep && macContext.isBriefingReady)
+        switch day?.intro {
+        case .going: return true
+        case .done, .paused: return false
+        case .notStarted, .unknown, nil:
+            return macContext.isSupported && macContext.hasCompletedOnboardingStep &&
+                macContext.isBriefingReady && macContext.allowsLocalContext
+        }
     }
     public var showsSetupFunnel: Bool {
         guard person != nil, !joinStops, reach != .unreachable else { return false }

@@ -318,6 +318,64 @@ final class MacOnboardingTests: XCTestCase {
         }
     }
 
+    func testFinishedLearningSurvivesFreshPreferencesAndStaleFlagsCannotSkipReview() async throws {
+        let first = try open("{held:false,stopped:true,full:3}")
+        let saved: String
+        do {
+            defer { first.close() }
+            try await review(first)
+            first.drive.press(approve, role: "AXButton")
+            let next = AssistantWords.setupMacContinue.said
+            await first.drive.until("learned and released") { first.drive.has(next, role: "AXButton") }
+            first.drive.press(next, role: "AXButton")
+            try await first.finish()
+            saved = try await first.run("return JSON.stringify(records)")
+        }
+        // Even the exact local Continue cannot finish a different profile.
+        let missing = try open("({...\(saved),intro:'unknown'})")
+        do {
+            defer { missing.close() }
+            await missing.drive.until("no shared completion") {
+                missing.model.day?.intro == .unknown && missing.model.isInSetupProcess
+            }
+            XCTAssertTrue(missing.model.showsSetupFunnel)
+            try await missing.assertWrites([])
+        }
+
+        // Cold restore on a different Mac with no local dismissal or snapshot.
+        snapshot.forget()
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        let fresh = try open(saved)
+        do {
+            defer { fresh.close() }
+            await fresh.drive.until("the owner's finished introduction and released briefing") {
+                fresh.model.setup == .ready && fresh.model.day?.intro == .done &&
+                    fresh.model.macContext.isBriefingReady && fresh.model.macContext.allowsLocalContext
+            }
+            await fresh.drive.settle()
+            XCTAssertFalse(fresh.model.macContext.hasCompletedOnboardingStep)
+            XCTAssertFalse(fresh.model.needsMacContextSetup)
+            XCTAssertFalse(fresh.model.showsSetupFunnel)
+            try await fresh.assertWrites([])
+        }
+
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set([String(repeating: "7d", count: 32) + ":press"], forKey: "TiloMacContextOnboardedWorkspaces")
+        for changed in ["held:true", "stopped:true,attempt:false", "stale:true"] {
+            let restored = try open("({...\(saved),\(changed)})")
+            defer { restored.close() }
+            await restored.drive.until("verified review still required") {
+                restored.model.setup == .ready && restored.model.day?.intro == .done &&
+                restored.model.macContext.isSupported && restored.model.macContext.contextCheck != .checking
+            }
+            await restored.drive.settle()
+            XCTAssertTrue(restored.model.needsMacContextSetup, changed)
+            XCTAssertFalse(restored.model.macContext.hasCompletedOnboardingStep, changed)
+            XCTAssertFalse(restored.drive.has(AssistantWords.setupFinish.said, role: "AXButton"))
+            try await restored.assertWrites([])
+        }
+    }
+
     func testSignedHoldStaysDistinctFromConsumedAndCannotStartLearning() async throws {
         for version in [2, 3] {
             snapshot.forget()
@@ -427,6 +485,7 @@ final class MacOnboardingTests: XCTestCase {
           status.devices[0].enabledSources = ['calendar','notes'];
           if (records.attempt && !records.stopped) status.devices[0].distilledFactsCount = 5;
           if (records.changed) Object.assign(status.devices[0], {contentHash:'v5',distilledHash:'v5'});
+          if (records.stale) status.devices[0].distilledHash = 'v3';
           if (records.writing) Object.assign(status, {distillationStage:'briefing',briefingReady:false});
           if (records.stopped) {
             Object.assign(status, {distillationPending:true,distillationStage:'failed',briefingReady:false,

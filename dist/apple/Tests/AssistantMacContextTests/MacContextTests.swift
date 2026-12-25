@@ -206,7 +206,7 @@ final class MacContextTests: XCTestCase {
         defaults.set(["person-1:ws-old"], forKey: "TiloMacContextOnboardedWorkspaces")
         coord.handleSignedOut(); XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)
         coord.handleSignedIn(personID: "person-1", workspaceID: "ws-old", verifyPrimary: { false })
-        XCTAssertTrue(coord.currentState.hasCompletedOnboardingStep)
+        XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep, "An old device preference cannot confirm a briefing")
         coord.handleSignedOut()
         coord.handleSignedIn(personID: "person-1", workspaceID: "ws-fresh-after-wipe", verifyPrimary: { false })
         XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)
