@@ -355,9 +355,44 @@ fn storage_at_compact_widths_can_return_to_a_fit_without_resizing() {
             .is_some()
     };
     assert!(!app.view(resizing));
+    let limit = app.view(|preview| preview.storage.selected());
+    app.view(|preview| {
+        let value = control(preview, "installer.storage.limit").unwrap();
+        assert_eq!(
+            value.accessibility().unwrap().name,
+            Some(sized(limit << 30, Units::Gibibytes))
+        );
+    });
+    paint_app(
+        &mut app,
+        "installer-storage-at-limit",
+        STORAGE_CONTROLS,
+        viewport,
+        "light",
+    );
+    let slider = |preview: &mut InstallerPreview| {
+        control(preview, "installer.storage.slider")
+            .unwrap()
+            .get_rect()
+    };
+    let track = app.view(slider);
+    app.act([InstallerPreviewEffect::SetStorageSize { gib: 40 }]);
+    assert!(!app.view(resizing));
+    paint_app(
+        &mut app,
+        "installer-storage-before-resize",
+        &["installer.storage.keep", "installer.next"],
+        viewport,
+        "light",
+    );
+    app.click("installer.storage.keep");
+    assert!(!app.view(resizing));
+    assert_eq!(app.view(|preview| preview.storage.selected()), limit);
     app.act([InstallerPreviewEffect::SetStorageSize { gib: 64 }]);
     app.edit(|preview| preview.storage.accept(facts()));
+    app.settle();
     assert!(app.view(resizing));
+    assert_eq!(app.view(slider), track);
     for (tag, theme, size) in [
         ("dark-text2", Theme::dark().with_text_scale(2.0), (320, 800)),
         ("dark", Theme::dark(), (1180, 820)),
@@ -378,8 +413,11 @@ fn storage_at_compact_widths_can_return_to_a_fit_without_resizing() {
     app.click("installer.storage.keep");
     assert!(!app.view(resizing));
     // One more GiB crosses the alignment and staging boundary.
-    let fit = app.view(|preview| preview.storage.preferred_gib.unwrap());
-    app.act([InstallerPreviewEffect::SetStorageSize { gib: fit + 1 }]);
+    assert_eq!(
+        app.view(|preview| preview.storage.preferred_gib),
+        Some(limit)
+    );
+    app.act([InstallerPreviewEffect::SetStorageSize { gib: limit + 1 }]);
     assert!(app.view(resizing));
 }
 

@@ -536,29 +536,30 @@ impl InstallerPreview {
                                 .push(Box::new(endpoint(max))),
                         ));
                 }
-                if plan.shrink.is_some()
-                    && let Some(gib) = self.storage.without_resize_gib
-                {
+                // Show the boundary before the first drag, and keep the same
+                // shortcut when the selection crosses it in either direction.
+                if let Some(gib) = self.storage.without_resize_gib.filter(|&gib| gib < max) {
                     let keep = t("installer-storage-keep");
-                    let use_size = t_args(
-                        "installer-storage-use-size",
-                        &[("size", sized(gib << 30, Units::Gibibytes).into())],
-                    );
-                    let fit = self
-                        .resolved_button(
-                            "installer.storage.keep",
-                            &use_size,
-                            InstallerPreviewEffect::SetStorageSize { gib },
+                    let size = sized(gib << 30, Units::Gibibytes);
+                    let limit = if self.storage.selected() == gib {
+                        direct::disk_line(
+                            &keep,
+                            Text::new(&size).with_id("installer.storage.limit"),
                         )
-                        .with_accessible_name(&format!("{use_size}. {keep}"))
-                        .role(ButtonRole::Secondary);
-                    picker = picker.push(Box::new(
-                        Row::new()
-                            .with_justify(taffy::JustifyContent::SpaceBetween)
-                            .with_align_items(taffy::AlignItems::Center)
-                            .push(Box::new(Text::new(&keep).with_role(TextRole::Label)))
-                            .push(Box::new(fit)),
-                    ));
+                    } else {
+                        let use_size =
+                            t_args("installer-storage-use-size", &[("size", size.into())]);
+                        let fit = self
+                            .resolved_button(
+                                "installer.storage.keep",
+                                &use_size,
+                                InstallerPreviewEffect::SetStorageSize { gib },
+                            )
+                            .with_accessible_name(&format!("{keep}. {use_size}"))
+                            .role(ButtonRole::Secondary);
+                        direct::disk_line(&keep, fit)
+                    };
+                    picker = picker.push(Box::new(limit));
                 }
                 content = content.push(Box::new(picker));
             }

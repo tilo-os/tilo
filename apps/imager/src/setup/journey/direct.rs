@@ -54,7 +54,7 @@ pub(super) fn disk_capacity(bytes: u64) -> String {
     )
 }
 
-fn disk_line(label: &str, amount: super::Text) -> super::Row {
+pub(super) fn disk_line(label: &str, amount: impl super::Widget + 'static) -> super::Row {
     use super::{Row, Text, TextRole};
     Row::new()
         .with_justify(taffy::JustifyContent::SpaceBetween)
@@ -92,7 +92,12 @@ pub(super) fn drive_preview(plan: &crate::backend::plan::Plan) -> ui::widget::Co
         &[("temporary", sized_up(temporary, Units::Gibibytes).into())],
     );
     let retained = retained_bytes(plan);
+    // The explanation can gain lines as the size changes. Keep it below
+    // the picker so the controls stay under the pointer.
     layout::related()
+        .push(Box::new(
+            Text::new(&partition_effect(plan)).with_id("installer.storage.effect"),
+        ))
         .push(Box::new(disk_line(
             &t("installer-storage-after"),
             Text::new(&impact)
@@ -322,8 +327,8 @@ mod tests {
             assert!(preview.review_storage_summary().unwrap().contains(&resize));
             preview.journey.page = Page::Storage;
             let body = preview.body(&Theme::default());
-            let intro = super::super::harness::control(&body, "installer.intro").unwrap();
-            assert_eq!(intro.accessibility().unwrap().name, Some(resize));
+            let effect = super::super::harness::control(&body, "installer.storage.effect").unwrap();
+            assert_eq!(effect.accessibility().unwrap().name, Some(resize));
             preview.journey.page = Page::Review;
             preview
                 .storage

@@ -195,14 +195,14 @@ your files.
 
 Setup suggests a smaller base size if that lets you keep your existing
 partitions unchanged. If you increase the size, check the description
-above the slider. It shows which partition would shrink and its size
+below the slider. It shows which partition would shrink and its size
 before and after installation.
 
-To keep the partition unchanged, choose the size next to **Avoid resizing**.
-For example, **Use 49 GiB** sets the base size to 49 GiB. This option
-appears only when a smaller installation fits without shrinking a partition.
-If you don’t see it and the plan still calls for shrinking, go back to
-leave your disk unchanged.
+When only part of the slider range fits in unused space, **Max without
+resizing** shows the largest base size that keeps every partition intact.
+For example, choose **Use 49 GiB** to reach that limit from either side.
+At the limit, the size appears in place of the button. If every size
+requires shrinking a partition, go back to leave your disk unchanged.
 
 Setup remembers a size you choose and checks the disk again when you
 return. If that size no longer fits, setup suggests a new one. Check the
