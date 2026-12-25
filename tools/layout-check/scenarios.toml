@@ -711,6 +711,12 @@ file = "apps/tl/migrate/0009-choose-browser-data.scenario.tl"
 title = "Choose browser data"
 
 [[scenario]]
+name = "migrate/several-browsers"
+app = "migrate"
+file = "apps/tl/migrate/0010-several-browsers.scenario.tl"
+title = "Several browsers"
+
+[[scenario]]
 name = "monitor/a-busy-machine"
 app = "monitor"
 file = "apps/tl/monitor/0001-a-busy-machine.scenario.tl"
