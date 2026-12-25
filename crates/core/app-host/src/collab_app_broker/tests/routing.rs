@@ -25,6 +25,129 @@
 
 use super::*;
 
+/// A live window can ask about one of its own record's actions even when no device
+/// runs its connector. No other request may use the window in place of that connector.
+#[tokio::test(flavor = "current_thread")]
+async fn an_asked_step_of_a_live_action_needs_no_connection_lease() {
+    use crate::services::{ConnectionActions, HostedWorkspaces, ProcessServices};
+    use tilo_actions::remote::{
+        ActionCallError, ActionProvider, Caller, InvokeRequest, application_action_target,
+    };
+
+    struct Offline;
+    impl HostedWorkspaces for Offline {
+        fn host_actions(&self, _: &str) -> Option<Arc<dyn ActionProvider + Send + Sync>> {
+            None
+        }
+
+        fn connection_actions<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ConnectionActions> + Send + 'a>>
+        {
+            Box::pin(std::future::ready(ConnectionActions::Unplaced(
+                "nobody holds this connection".into(),
+            )))
+        }
+    }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let membership = local_directory_fixture().membership.unwrap();
+            let services = ProcessServices {
+                hosted_workspaces: Some(Arc::new(Offline)),
+                ..membership.services()
+            };
+            let mut fixture = local_directory_fixture_with_authority(
+                membership.authority(),
+                services,
+                None,
+                None,
+            );
+            fixture.membership = Some(membership);
+            fixture.directory_state.borrow_mut().operation = tilo_actions::OperationKind::Document;
+            let action =
+                published_directory_action(&fixture.directory_state.borrow().row()).unwrap();
+            let peer = fixture.peer_id;
+            let state = Arc::clone(&fixture.state);
+            state.publishers.surfaces.lock().unwrap().insert(
+                peer,
+                PublishedSurface {
+                    peer_id: peer,
+                    app_id: fixture.route.app_id.clone(),
+                    route: fixture.route.clone(),
+                    actions: vec![action.clone()],
+                    live: true,
+                },
+            );
+            let caller =
+                Caller::local_person("fixture-owner").in_workspace(fixture.cluster_id.clone());
+            let target = application_action_target(
+                &fixture.cluster_id,
+                &fixture.route.app_id,
+                action.address.resource,
+                action.address.action,
+            );
+            let mut request = InvokeRequest::plain(target, serde_json::Map::new());
+            request.asks = true;
+            let attempt =
+                |from, request: &InvokeRequest| state.action_invoke(&caller, from, None, request);
+            let unavailable = |answer: Result<_, ActionCallError>| {
+                assert!(
+                    matches!(answer, Err(ActionCallError::Unavailable { .. })),
+                    "{answer:?}"
+                );
+            };
+            unavailable(fixture.drive(attempt(Some(peer), &request)).await);
+            request.on_behalf_of = Some(tilo_actions::InvocationId::new());
+            unavailable(fixture.drive(attempt(None, &request)).await);
+            let asked = fixture.drive(attempt(Some(peer), &request)).await;
+            assert!(
+                matches!(asked, Err(ActionCallError::ConfirmationRequired(_))),
+                "{asked:?}"
+            );
+            assert!(fixture.take_invocation().is_none());
+
+            request.asks = false;
+            unavailable(fixture.drive(attempt(Some(peer), &request)).await);
+            request.asks = true;
+            let surface = state
+                .publishers
+                .surfaces
+                .lock()
+                .unwrap()
+                .remove(&peer)
+                .unwrap();
+            unavailable(fixture.drive(attempt(Some(peer), &request)).await);
+            use tilo_actions::ExecutionLocus::{ClientLocal, ServerPreferred};
+            use tilo_actions::OperationKind::{Document, Effect};
+            for (operation, locus, tag) in [
+                (Effect, ClientLocal, None),
+                (Document, ServerPreferred, None),
+                (Document, ClientLocal, Some(tilo_actions::LEAVES_TAG)),
+                (Document, ClientLocal, Some("outside:caldav.import")),
+            ] {
+                let mut publish = surface.clone();
+                let action = publish.actions.first_mut().unwrap();
+                action.kind = operation;
+                action.locus = locus;
+                if let Some(tag) = tag {
+                    action.contract.tags.push(tag.into());
+                }
+                state
+                    .publishers
+                    .surfaces
+                    .lock()
+                    .unwrap()
+                    .insert(peer, publish);
+                unavailable(fixture.drive(attempt(Some(peer), &request)).await);
+            }
+            assert!(fixture.take_invocation().is_none());
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn ordinary_person_requested_uuid_survives_actual_delivery_and_completion() {
     use tilo_actions::remote::{Caller, InvokeArgument, InvokeRequest, RemoteActionTarget};

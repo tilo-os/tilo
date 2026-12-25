@@ -24,6 +24,32 @@ use super::own_device::is_person_here;
 use crate::services::ConnectionActions;
 
 impl AppBrokerState {
+    /// A question from the action this window is serving about a step on its own document
+    /// goes back to the same live publisher for ordinary admission.
+    /// No launch, server operation or call that leaves the workspace takes this route.
+    pub(super) fn asks_on_own_document(
+        &self,
+        peer: u64,
+        workspace: &str,
+        app: &str,
+        request: &InvokeRequest,
+    ) -> bool {
+        request.asks
+            && request.on_behalf_of.is_some()
+            && tilo_actions::remote::application_provider_resource(&request.target.provider)
+                .is_none()
+            && self.peer_action(peer, &request.target.address).is_some_and(
+                |(publisher, here, _, action)| {
+                    publisher == app
+                        && here == workspace
+                        && action.locus == tilo_actions::ExecutionLocus::ClientLocal
+                        && action.kind == tilo_actions::OperationKind::Document
+                        && !action.contract.leaves()
+                        && action.contract.outside_capabilities().next().is_none()
+                },
+            )
+    }
+
     /// Place `request`, a call to an app, and run it there: here when this device runs the app's
     /// connection or the app keeps none, on the device that has the connection's lease
     /// otherwise ([`tilo_workspace_service::work::connection_call`]), and nowhere, with why, while no device has
@@ -138,7 +164,7 @@ impl AppBrokerState {
     /// status is read from, which its completion and its cancellation end, what proves a call
     /// its app makes for it still serves a live one, and what taking back the invocation it
     /// serves takes back with it.
-    fn record_kept(self: &Arc<Self>, caller: &Caller, request: &InvokeRequest) {
+    pub(super) fn record_kept(self: &Arc<Self>, caller: &Caller, request: &InvokeRequest) {
         let Some(records) = self.invocations.get() else {
             return;
         };

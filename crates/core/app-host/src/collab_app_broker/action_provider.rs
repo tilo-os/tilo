@@ -2675,12 +2675,20 @@ impl AppBrokerState {
             };
             return self.invoke_directory(caller, root, origin, request);
         }
-        // A call to an app runs where the app runs: placed first, by where its connection is.
-        // One another of the person's devices sent through an app needs a grant naming the app
-        // here to reach another app's action.
-        if application_provider(&request.target.provider).is_some() {
+        // A call to an app runs where its connection runs. A question about a local
+        // document step the caller itself publishes already has its destination.
+        if let Some((workspace, app)) = application_provider(&request.target.provider) {
             if let Err(refused) = self.refuse_undriven(caller, request) {
                 return Pending::ready(Err(refused));
+            }
+            if let Some(peer) = own_peer
+                && caller.workspace() == Some(workspace)
+                && self.asks_on_own_document(peer, workspace, app, request)
+            {
+                self.record_kept(caller, request);
+                let mut local = request.clone();
+                local.target.provider = OWN_PROVIDER.into();
+                return self.invoke_published(caller, own_peer, launch, origin, &local);
             }
             return self.invoke_application(caller, (origin, serving), request);
         }
@@ -2722,6 +2730,17 @@ impl AppBrokerState {
         if request.target.provider == tilo_action_services::own_device::PROVIDER {
             return Pending::ready(self.invoke_own_device(caller, origin, request));
         }
+        self.invoke_published(caller, own_peer, launch, origin, request)
+    }
+
+    fn invoke_published(
+        self: &Arc<Self>,
+        caller: &Caller,
+        own_peer: Option<u64>,
+        launch: Option<&LaunchScope>,
+        origin: Option<&super::published_invocation::InvocationCaller>,
+        request: &InvokeRequest,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
         let answered = if let Some(origin) = origin {
             self.bridge_to_application(caller, (own_peer, launch, origin, request))
         } else if provider_workspace(&request.target.provider).is_none() {
