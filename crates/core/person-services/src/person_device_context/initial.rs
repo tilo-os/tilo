@@ -46,6 +46,20 @@ pub(super) enum State {
 }
 
 impl Attempt {
+    // An origin tag alone cannot buy another dispatch. Keep the original
+    // review depth, never an old approval or proof for a different receipt.
+    fn carry_pending(&mut self, previous: &Self, retagged: bool) {
+        if retagged {
+            self.profile = previous.profile;
+        }
+        self.workspace.clone_from(&previous.workspace);
+        self.eligibility.clone_from(&previous.eligibility);
+        self.state = match previous.state {
+            State::Requested | State::FailedProfile(_) => State::Sent,
+            other => other,
+        };
+    }
+
     fn review_workspace(&self) -> Option<&str> {
         self.workspace.as_deref().filter(|_| !self.removed_source)
     }
@@ -241,18 +255,7 @@ impl DeviceContextStore {
                     .attempt(d)
                     .filter(|a| d.distillation_pending && !a.legacy)
                 {
-                    // An origin tag alone cannot buy another dispatch. Keep
-                    // the original review depth, never its old approval or
-                    // terminal proof for the now different receipt.
-                    if retagged == Some(id) {
-                        next.profile = a.profile;
-                    }
-                    next.workspace.clone_from(&a.workspace);
-                    next.eligibility.clone_from(&a.eligibility);
-                    next.state = match a.state {
-                        State::Requested | State::FailedProfile(_) => State::Sent,
-                        other => other,
-                    };
+                    next.carry_pending(a, retagged == Some(id));
                 } else {
                     next.removed_source = self.withdrawn_at != old.withdrawn_at
                         && ((!d.distillation_pending
