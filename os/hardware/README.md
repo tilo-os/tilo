@@ -678,15 +678,21 @@ for the EliteBook, Medion and Surface Pro OLED. Leave audio unqualified.
 Choose the exact model in the table, including screen size and panel.
 Keep the files and the resulting image private.
 
-On Windows, the Surface collector checks the
+On Windows, the collector checks the laptop before reading drivers, even
+when you choose a folder with `--source`. On ASUS, Dell, HP and Medion
+laptops it compares **System Manufacturer** and **System Model** with the
+selected profile. If they disagree, open **System Information** and choose
+the matching collector. If the model is unknown, stop. The driver filenames
+can be identical on different laptops. The collector keeps the Windows
+model strings out of the firmware folder.
+
+On Surface, the collector checks the
 [system SKU](https://learn.microsoft.com/surface/surface-system-sku-reference)
-before reading drivers, including when you pass `--source`. If the size
-doesn’t match, download the collector for the size Windows reports. If
-Windows can’t identify the model, open System Information and check
+before reading drivers. If the size differs, choose the size Windows
+reports. If Windows can’t identify the model, open System Information and check
 **System SKU**. Surface Pro 11 owners must still confirm the OLED panel.
 The SKU doesn’t distinguish LCD from OLED. When processing an export on
-Linux, check the source model yourself. Driver filenames alone can’t
-identify it.
+Linux, check the source laptop and panel yourself.
 
 On the laptop, open the [model picker](https://tilo.so/docs/install/), choose
 your laptop and expand **Building a test image?** Download the collector into

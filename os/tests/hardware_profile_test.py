@@ -168,22 +168,66 @@ class HardwareProfileTest(unittest.TestCase):
         ):
             stage_board_firmware.installed_packages(self.root, self.work)
 
+    def run_windows_collector(self, collector, identity, args):
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.dict(os.environ, SystemRoot=str(self.root)),
+            patch.object(sys, "argv", [str(collector), *args]),
+            patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, identity)) as query,
+        ):
+            try:
+                runpy.run_path(str(collector), run_name="__main__")
+            finally:
+                # An explicit export or a rejected identity needs no driver inventory.
+                query.assert_called_once()
+
+    def test_windows_collector_requires_the_matching_laptop_even_for_an_export(self):
+        for suffix, identity in [
+            ("asus-vivobook-s15", b"ASUSTeK COMPUTER INC.\r\nVivobook S 15 S5507QA_S5507QA"),
+            ("asus-zenbook-a14", b"ASUS\r\nZenbook A14 UX3407RA"),
+            ("dell-latitude-7455", b"Dell Inc.\r\nLatitude 7455"),
+            ("dell-inspiron-14-plus-7441", b"Dell\r\nDell Inspiron 14 Plus 7441"),
+            ("hp-elitebook-ultra-g1q", b"HP\r\nHP EliteBook Ultra G1q 14 inch Notebook PC"),
+            ("hp-omnibook-x14", b"HP\r\nHP OmniBook X 14-fe0xxx"),
+            ("medion-sprchrgd-14-s1", b"MEDION\r\nSPRCHRGD 14 S1"),
+        ]:
+            with self.subTest(model=suffix):
+                profile = "x1e80100-" + suffix
+                collector = stage_board_firmware.make_collector(profile, self.work)
+                self.run_windows_collector(collector, identity, ["--source", str(self.firmware)])
+                manifest = json.loads((self.work / profile / "manifest.json").read_text())
+                self.assertEqual(manifest["profile"], profile)
+                self.assertEqual(set(manifest), {"schema_version", "profile", "files"})
+                self.assertCountEqual(manifest["files"], hardware_profile.load_definition(profile)["firmware"])
+
+    def test_windows_collector_does_not_read_drivers_when_identity_is_uncertain(self):
+        profile = "x1e80100-asus-vivobook-s15"
+        collector = stage_board_firmware.make_collector(profile, self.work)
+        for identity, hint in [
+            (b"Dell Inc.\r\nLatitude 7455", "Choose Dell Latitude 7455"),
+            (b"ASUS\r\nZenbook A14 UX3407RA", "Choose ASUS UX3407RA"),
+            (b"ASUS\r\nS5507QA2", "System Information"),
+            (b"ASUS\r\nS5507QA_UX3407RA", "System Information"),
+            (b"PRIVATE\r\nS5507QA", "System Information"),
+            (b"ASUS", "System Information"),
+            (b"", "identify this laptop"),
+        ]:
+            for args in ([], ["--source", str(self.firmware)]):
+                with self.subTest(identity=identity, args=args), patch.object(sys, "stderr", io.StringIO()) as errors:
+                    with self.assertRaises(SystemExit) as stopped:
+                        self.run_windows_collector(collector, identity, args)
+                    self.assertEqual(stopped.exception.code, 1)
+                    self.assertIn(hint, errors.getvalue())
+                    self.assertNotIn("PRIVATE", errors.getvalue())
+                    self.assertNotIn("--source", errors.getvalue())
+                    self.assertFalse((self.work / profile).exists())
+
     def test_surface_collector_checks_the_laptop_before_reading_drivers(self):
         profile = "x1e80100-microsoft-romulus15"
         collector = stage_board_firmware.make_collector(profile, self.work)
         export = ["--source", str(self.firmware)]
         for name in stage_board_firmware.required_files(profile):
             (self.firmware / name).write_bytes(b"fixture")
-
-        def run(sku, args):
-            result = subprocess.CompletedProcess([], 0, sku)
-            with (
-                patch.object(sys, "platform", "win32"),
-                patch.dict(os.environ, SystemRoot=str(self.root)),
-                patch.object(sys, "argv", [str(collector), *args]),
-                patch.object(subprocess, "run", return_value=result),
-            ):
-                runpy.run_path(str(collector), run_name="__main__")
 
         for sku, args, hint in [
             (b"Surface_Laptop_7th_Edition_2036", [], "13.8-inch"),
@@ -194,13 +238,13 @@ class HardwareProfileTest(unittest.TestCase):
         ]:
             with self.subTest(sku=sku), patch.object(sys, "stderr", io.StringIO()) as errors:
                 with self.assertRaises(SystemExit) as stopped:
-                    run(sku, args)
+                    self.run_windows_collector(collector, sku, args)
                 self.assertEqual(stopped.exception.code, 1)
                 self.assertIn(hint, errors.getvalue())
                 self.assertNotIn("--source", errors.getvalue())
                 self.assertFalse((self.work / profile).exists())
 
-        run(b"Surface_Laptop_7th_Edition_For_Business_2037\r\n", export)
+        self.run_windows_collector(collector, b"Surface_Laptop_7th_Edition_For_Business_2037\r\n", export)
         manifest = (self.work / profile / "manifest.json").read_text()
         self.assertEqual(json.loads(manifest)["profile"], profile)
         self.assertNotIn("Surface_Laptop", manifest)
