@@ -5823,7 +5823,51 @@ mod tests {
         }
     }
 
-    fn analysis_actions() -> [(&'static str, serde_json::Value); 3] {
+    #[tokio::test]
+    async fn a_lost_actions_link_still_redials_phone_updates_deltas_and_unrelated_syncs() {
+        use tilo_actions::remote::{
+            InvokeRequest, RemoteActionMessage, person_device_context as context,
+        };
+        use tilo_server_protocol::refusal::Refusal;
+        let body = serde_json::json!({
+            "deviceId":"proofs", "platform":"macos", "deviceName":"Studio", "clearDisabled":false,
+            "enabledSources":["reminders"], "contentHash":"ab".repeat(32),
+            "sections":{"reminders":[{"title":"Send proofs"}]}
+        });
+        for kind in [
+            "phone",
+            "delta",
+            "ordinary",
+            "other-resource",
+            "other-provider",
+        ] {
+            let mut target = context::target(context::SYNC);
+            let mut fields = body.clone();
+            if kind != "ordinary" {
+                fields["transfer"] = serde_json::json!({"id":"daily","count":2,"index":1});
+            }
+            match kind {
+                "phone" => fields["platform"] = serde_json::json!("ios"),
+                "delta" => fields["baseHash"] = serde_json::json!("prior"),
+                "other-resource" => target.address.resource = "another".into(),
+                "other-provider" => target.provider = "other".into(),
+                _ => {}
+            }
+            let request = InvokeRequest::plain(target, fields.as_object().unwrap().clone());
+            let id = request.invocation;
+            let result = ask_with_redial(1, RemoteActionMessage::Invoke(request), async { Some(2) }, |link, message| {
+                assert!(matches!(message, RemoteActionMessage::Invoke(call) if call.invocation == id));
+                std::future::ready(if link == 1 {
+                    Err(Refusal::Other(format!("{LINK_FAILED} carried no answer")))
+                } else {
+                    Ok(vec![link])
+                })
+            }).await;
+            assert_eq!(result.unwrap(), [2], "{kind}");
+        }
+    }
+
+    fn analysis_actions() -> [(&'static str, serde_json::Value); 5] {
         use tilo_actions::remote::person_device_context as context;
         let version = context::ANALYSIS_FULL_VERSION;
         let offer = context::AnalysisOfferRequest::Status { version };
@@ -5847,6 +5891,23 @@ mod tests {
                 .unwrap(),
             ),
             (context::ANALYZE_ONCE, serde_json::to_value(submit).unwrap()),
+            (
+                context::SYNC,
+                serde_json::json!({
+                    "deviceId":"studio", "deviceName":"Studio", "platform":"macos",
+                    "clearDisabled":true, "enabledSources":["reminders"], "contentHash":"ab".repeat(32),
+                    "sections":{"reminders":[{"title":"Print proofs"}]}
+                }),
+            ),
+            (
+                context::SYNC,
+                serde_json::json!({
+                    "deviceId":"studio", "deviceName":"Studio", "platform":"macos",
+                    "clearDisabled":false, "enabledSources":["reminders","notes"], "contentHash":"ab".repeat(32),
+                    "scanRevision":"ef".repeat(32), "transfer":{"id":"proofs","index":1,"count":2},
+                    "sections":{"notes":[{"title":"Workshop","excerpt":"Matte paper"}]}
+                }),
+            ),
         ]
     }
 
@@ -5881,14 +5942,6 @@ mod tests {
             let id = request.invocation;
             let message = RemoteActionMessage::Invoke(request);
             let unsigned = signed_workspace_message(message.clone(), &scope, &cert, &root).await;
-            let result = ask_with_redial(
-                1,
-                unsigned,
-                async { panic!("unexpected redial") },
-                |_, _| async { panic!("unexpected unsigned dispatch") },
-            )
-            .await;
-            assert!(matches!(result, Err(Refusal::Invalid(_))));
             let signed = signed_workspace_message(message, &scope, &cert, &key).await;
             let attempts = Mutex::new(Vec::new());
             let result = ask_with_redial(
@@ -5917,6 +5970,15 @@ mod tests {
             .await;
             assert!(result.is_err());
             assert_eq!(*attempts.lock_recover(), [(1, id)]);
+
+            let result = ask_with_redial(
+                1,
+                unsigned,
+                async { panic!("unexpected redial") },
+                |_, _| async { panic!("unexpected unsigned dispatch") },
+            )
+            .await;
+            assert!(matches!(result, Err(Refusal::Invalid(_))));
 
             // A status read may reconnect, but it must stay an observation.
             let status = RemoteActionMessage::Observe {

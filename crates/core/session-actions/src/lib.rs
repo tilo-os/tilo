@@ -2101,6 +2101,82 @@ mod tests {
         }
     }
 
+    #[test]
+    fn reconnect_after_not_ready_never_resends_a_manual_mac_scan() {
+        use tilo_actions::remote::person_device_context as context;
+        let scan = serde_json::json!({
+            "deviceId":"proofs", "platform":"macos", "deviceName":"Studio",
+            "enabledSources":["reminders","notes"], "clearDisabled":true,
+            "contentHash":"af".repeat(32), "sections":{"reminders":[{"title":"Send proofs"}]}
+        });
+        let request = |body: &serde_json::Value| {
+            InvokeRequest::plain(
+                context::target(context::SYNC),
+                body.as_object().unwrap().clone(),
+            )
+        };
+        let mut first = scan.clone();
+        first["contentHash"] = serde_json::json!("uploading");
+        first["transfer"] = serde_json::json!({"id":"studio-visit","index":0,"count":2});
+        let mut last = first.clone();
+        last["clearDisabled"] = serde_json::json!(false);
+        last["transfer"]["index"] = serde_json::json!(1);
+        last["contentHash"] = scan["contentHash"].clone();
+        last["sections"] =
+            serde_json::json!({"notes":[{"title":"Workshop","excerpt":"Matte paper"}]});
+        for mut part in [scan, first, last] {
+            check_private_reconnect(request(&part), false);
+            part["scanRevision"] = serde_json::json!("cd".repeat(32));
+            check_private_reconnect(request(&part), false);
+        }
+    }
+
+    #[test]
+    fn reconnect_after_an_accepted_mac_scan_can_read_the_completed_receipt() {
+        use tilo_actions::remote::person_device_context as context;
+        let scan = InvokeRequest::plain(context::target(context::SYNC), serde_json::json!({
+            "deviceId":"studio", "deviceName":"Studio", "platform":"macos", "clearDisabled":true,
+            "enabledSources":["reminders"], "sections":{"reminders":[{"title":"Print proofs"}]}
+        }).as_object().unwrap().clone());
+        let id = scan.invocation;
+        let device = Device::new(id, false);
+        let workspace_id = WorkspaceId::from_u128(1);
+        let actions = SessionActions::new(
+            Arc::clone(&device) as Arc<dyn RemoteSession>,
+            workspace_id,
+            DEVICE,
+        );
+        let receipt = actions
+            .invoke(&caller(), scan)
+            .wait_timeout(Duration::from_secs(5))
+            .ok()
+            .flatten()
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.status, ReceiptStatus::Accepted);
+        let wake = device.wake.lock_recover().clone().unwrap();
+        device.heard.lock_recover().push(Heard::Undeliverable {
+            workspace_id,
+            to: DEVICE,
+            refusal: Refusal::NotReady,
+        });
+        wake();
+        device.connection.store(2, Ordering::Relaxed);
+        wake();
+        *device.state.lock_recover() = InvocationUpdate::Succeeded {
+            invocation: id,
+            output: tilo_actions::ActionOutput {
+                value: Some(serde_json::json!({"hasContext":true,"distillationPending":true})),
+                ..Default::default()
+            },
+        };
+        let state = actions.observe(&caller(), &id).unwrap();
+        assert!(
+            matches!(state.update, InvocationUpdate::Succeeded {invocation, ..} if invocation == id)
+        );
+        assert_eq!(*device.invocations.lock_recover(), [(id, false)]);
+    }
+
     fn check_private_reconnect(private: InvokeRequest, has_snapshot: bool) {
         let id = private.invocation;
         let ordinary = InvocationId::new();
