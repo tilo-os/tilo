@@ -2425,8 +2425,10 @@ impl PersonServices {
         };
         self.commit_device_scan(&guard, workspace, current, scan)
             .await?;
+        // A review publishes its receipt and progress under this same guard.
+        let status = self.device_status(person, workspace);
         drop(guard);
-        self.device_status(person, workspace)
+        status
     }
 
     async fn commit_device_scan(
@@ -2628,8 +2630,9 @@ impl PersonServices {
                     .remove(person);
             }
         }
+        let status = self.device_status(person, workspace);
         drop(guard);
-        self.device_status(person, workspace)
+        status
     }
 
     async fn request_device_review(
