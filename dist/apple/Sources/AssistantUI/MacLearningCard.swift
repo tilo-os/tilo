@@ -31,10 +31,10 @@ struct MacLearningCard: View {
             }
         }
         .font(.small125).lineHeight(.exact(points: 18)).foregroundStyle(Token.ink2).fixedSize(horizontal: false, vertical: true)
-        .onChange(of: learning) {
+        .onChange(of: learning, initial: true) { previous, current in
             let (heading, detail): (AssistantWords, AssistantWords)
-            switch learning {
-            case .held(let reason): (heading, detail) = reason.words
+            switch current {
+            case .held(let reason) where previous != current: (heading, detail) = reason.words
             case .legacyPage: (heading, detail) = (.learnLegacyTitle, .learnLegacy)
             default: return
             }

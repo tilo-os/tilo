@@ -260,8 +260,12 @@ final class MacOnboardingTests: XCTestCase {
         try await visit.run("records.answering=true")
         await visit.source.look()
         await visit.drive.until("answer streaming") { model.isWriting(.main) }
-        try await visit.run("window.releaseStatus(); delete window.pauseStatus")
-        await visit.drive.settle()
+        let before = try XCTUnwrap(model.macContext.lastSyncedAt)
+        try await visit.run("records.replaced = true; window.releaseStatus(); delete window.pauseStatus")
+        await visit.drive.until("reconciled the newer saved status") {
+            guard let returned = model.macContext.lastSyncedAt else { return false }
+            return returned > before && model.macContext.learning == .legacyPage
+        }
         XCTAssertTrue(model.isWriting(.main))
         XCTAssertEqual(model.drafts[.main]?.text, "Unsaved follow-up")
         XCTAssertEqual(model.macContext.learning, .legacyPage)
