@@ -1939,26 +1939,25 @@ async fn arrival(
     writes: &mut tokio::sync::broadcast::Receiver<ResourceWrite>,
     (workspace, app, record): (&str, &str, &str),
 ) -> Woken {
-    match changed {
-        Some(mut changed) => loop {
-            tokio::select! {
-                change = &mut changed => return Woken::Keys(change),
-                write = writes.recv() => match write {
-                    Ok(write) if write.is(workspace, app, record) => return Woken::Wrote,
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                        return Woken::Closed;
-                    }
-                },
-            }
-        },
-        None => loop {
+    use tokio::sync::broadcast::error::RecvError;
+
+    let written = async {
+        loop {
             match writes.recv().await {
                 Ok(write) if write.is(workspace, app, record) => return Woken::Wrote,
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return Woken::Closed,
+                Ok(_) => {}
+                // The write we need may be among the ones we missed.
+                Err(RecvError::Lagged(_)) => return Woken::Wrote,
+                Err(RecvError::Closed) => return Woken::Closed,
             }
+        }
+    };
+    match changed {
+        Some(change) => tokio::select! {
+            keys = change => Woken::Keys(keys),
+            wake = written => wake,
         },
+        None => written.await,
     }
 }
 
