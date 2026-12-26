@@ -120,12 +120,13 @@ d-ph2j2n5e = Assistenten pausieren oder fortsetzen
 d-fvxwz3bz = Anweisungen aktualisieren
 
 d-s47uejnf = Frage zur Einrichtung
-    .w-show-me-how-to-back-up = Zeig mir, wie ich meine Identität sichere, prüfe, wer importierte Dateien sehen kann, Konten verbinde und ein weiteres Gerät hinzufüge. Lass Dateien und Einstellungen unverändert.
+    .w-show-me-how-to-back-up = Zeig mir, wie ich meine Identität und den Arbeitsbereich sichere, Zugriffe prüfe, Konten verbinde und ein weiteres Gerät hinzufüge. Ändere nichts.
 
 d-wesumyeb = Einrichtungshilfen
     .w-set-up-your-workspace = Arbeitsbereich einrichten
     .w-close-guide = Anleitung schließen
-    .w-devices-and-backup = Geräte und Sicherung
+    .w-identity-and-devices = Identität und Geräte
+    .w-workspace-backups = Arbeitsbereich sichern
     .w-check-who-can-see-imported-files = Prüfe, wer importierte Dateien sehen kann
     .w-you-re-the-only-member = { $name } · Du bist das einzige Mitglied
     .w-you-share-check-access-before-importing = Du teilst { $name } mit anderen. Prüfe vor dem Import die Zugriffsrechte.
