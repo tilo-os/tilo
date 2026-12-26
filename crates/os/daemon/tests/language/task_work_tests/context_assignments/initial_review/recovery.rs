@@ -3,6 +3,7 @@ mod before_dispatch;
 mod continuation;
 mod graph;
 mod limits;
+mod recall;
 mod scan_revision;
 mod selection;
 
@@ -53,7 +54,15 @@ impl Mac {
     }
 
     fn signed(&self, workspace: &str, verb: &str, args: &Value) -> InvokeRequest {
-        let target = context::target(verb);
+        self.signed_target(workspace, context::target(verb), args)
+    }
+
+    fn signed_target(
+        &self,
+        workspace: &str,
+        target: RemoteActionTarget,
+        args: &Value,
+    ) -> InvokeRequest {
         let mut request = host::call(&target.provider, target.address, args);
         request.signed = Some(Box::new(
             tilo_server_protocol::invocation::sign_invocation_now(
