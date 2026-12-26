@@ -404,24 +404,28 @@ view window(a: Assistant) {
     on show(t: chat.Thread): set(renaming_thread, .none).then(set(place, "/thread/{t.id()}"))
     let p = models.models
     if let why = unreadable(p) {
-        ui.EmptyState(
-            "Couldn’t load models",
-            icon: .triangle_alert,
-            message: why,
-            error: true,
-            action: "Models & API keys",
-        ) {
-            on act: open_model_settings(a)
+        setup_fallback(guide) {
+            ui.EmptyState(
+                "Couldn’t load models",
+                icon: .triangle_alert,
+                message: why,
+                error: true,
+                action: "Models & API keys",
+            ) {
+                on act: open_model_settings(a)
+            }
         }
     } else if not has_model(p) {
         setup_window(a, main_draft, p, guide)
     } else if let why = unreadable(workspace.agents) {
-        ui.EmptyState(
-            "The workspace's agents could not be read",
-            message: why,
-            icon: .triangle_alert,
-            error: true,
-        )
+        setup_fallback(guide) {
+            ui.EmptyState(
+                "The workspace's agents could not be read",
+                message: why,
+                icon: .triangle_alert,
+                error: true,
+            )
+        }
     } else {
         match main_assistant(workspace.agents) {
             .none => setup_window(a, main_draft, p, guide),
@@ -431,18 +435,20 @@ view window(a: Assistant) {
                     title: std.say("Assistant"),
                 ) {
                     content: {
-                        if let why = unreadable(workspace.members) {
-                            ui.EmptyState(
-                                "Couldn’t load workspace members",
-                                message: why,
-                                icon: .triangle_alert,
-                                error: true,
-                            )
-                        } else {
-                            ui.EmptyState(
-                                "{ag.name} is unavailable",
-                                icon: .bot,
-                            )
+                        setup_fallback(guide) {
+                            if let why = unreadable(workspace.members) {
+                                ui.EmptyState(
+                                    "Couldn’t load workspace members",
+                                    message: why,
+                                    icon: .triangle_alert,
+                                    error: true,
+                                )
+                            } else {
+                                ui.EmptyState(
+                                    "{ag.name} is unavailable",
+                                    icon: .bot,
+                                )
+                            }
                         }
                     }
                 },
@@ -2145,9 +2151,26 @@ view supervision_pane(
     }
 }
 
+/// A missing chat service must not block local setup or discard a draft.
+/// Closing the guide leaves the original error and recovery action intact.
+template view setup_fallback(guide: State<Bool>, content: View) {
+    if guide {
+        ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
+            stack(padding: .section, align: .center, fill) {
+                stack(gap: .section, max: 1rem * (space.width - 2.0).min(28.0)) {
+                    setup_tools(set(guide, false))
+                    content
+                }
+            }
+        }
+    } else {
+        content
+    }
+}
+
 fn setup_question() -> Text {
     std.say(
-        "Show me how to back up my identity, check who can see imported files, connect accounts and add another device. Leave files and settings unchanged.",
+        "Show me how to back up my identity and workspace, check access, connect accounts and add another device. Don’t change anything.",
     )
 }
 
@@ -2162,7 +2185,7 @@ view setup_starter(draft: State<RichText>, guide: State<Bool>) {
 }
 
 view setup_tools(close: Action) {
-    stack(gap: .related) {
+    stack(gap: if space.compact { .none } else { .related }) {
         row(align: .center, gap: .related) {
             ui.Text("Set up your workspace", role: .title, fill: 1.0)
             ui.Button("Close guide", icon: .x, icon_only: true, role: .plain) {
@@ -2170,7 +2193,7 @@ view setup_tools(close: Action) {
             }
         }
         stack(gap: .none) {
-            ui.ListRow("Devices and backup", icon: .monitor_smartphone, mark: .arrow_up_right) {
+            ui.ListRow("Identity and devices", icon: .monitor_smartphone, mark: .arrow_up_right) {
                 on activate: session.open_settings(link: "settings://devices_sync")
             }
             // Keep the destination in the local guide, never in the question sent to a model.
@@ -2202,6 +2225,9 @@ view setup_tools(close: Action) {
             ui.ListRow("Connect accounts", icon: .mail, mark: .arrow_up_right) {
                 on activate: session.open_settings(link: "settings://accounts")
             }
+            ui.ListRow("Workspace backups", icon: .archive, mark: .arrow_up_right) {
+                on activate: session.open_app(app: "so.tilo.backups")
+            }
         }
     }
 }
@@ -2221,7 +2247,11 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders, guid
     stack(gap: .none, fill) {
         ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
             stack(gap: .group, padding: .section, align: .center, fill) {
-                stack(gap: .group, align: .stretch, max: 1rem * (space.width - 2.0).min(40.0)) {
+                stack(
+                    gap: if guide and space.compact { .related } else { .group },
+                    align: .stretch,
+                    max: 1rem * (space.width - 2.0).min(40.0),
+                ) {
                     if guide {
                         setup_tools(set(guide, false).then(set(dismissed, true)))
                     } else {

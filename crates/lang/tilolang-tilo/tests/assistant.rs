@@ -163,14 +163,14 @@ fn setup_help_is_an_editable_unsent_question_before_and_after_connecting() {
     assert!(question.written_text().contains("back up my identity"));
     assert!(!shown(&mut open).iter().any(|line| line.contains(offer)));
 
-    assert_shows(&mut open, "Devices and backup");
+    assert_shows(&mut open, "Identity and devices");
     let edited = Value::Rich(RichValue::from_text("Only help me add my laptop"));
     open.edit(&input, &edited).unwrap();
     models(&ada, true);
     agents(&ada, true);
     open.poll_patches().unwrap();
     let input = key_of(&open, "ui.RichInput");
-    assert_shows(&mut open, "Devices and backup");
+    assert_shows(&mut open, "Identity and devices");
     assert_eq!(open.bound_value(&input), Some(edited));
     assert!(!shown(&mut open).iter().any(|line| line.contains(offer)));
 
@@ -241,7 +241,7 @@ fn setup_shortcuts_open_the_chosen_destination_without_a_model_or_a_send() {
     assert!(sent.calls().is_empty());
     for (title, action, arg, destination) in [
         (
-            "Devices and backup",
+            "Identity and devices",
             "open-settings",
             "link",
             "settings://devices_sync",
@@ -259,6 +259,7 @@ fn setup_shortcuts_open_the_chosen_destination_without_a_model_or_a_send() {
             "link",
             "settings://accounts",
         ),
+        ("Workspace backups", "open-app", "app", "so.tilo.backups"),
     ] {
         activate_row(&mut open, title);
         assert!(
@@ -266,7 +267,7 @@ fn setup_shortcuts_open_the_chosen_destination_without_a_model_or_a_send() {
                 .contains(&(arg.to_owned(), Value::text(destination)))
         );
     }
-    assert_eq!(sent.calls().len(), 4);
+    assert_eq!(sent.calls().len(), 5);
     let close = button_in(&mut open, "Close guide");
     open.fire(&close, "press").unwrap();
     open.poll_patches().unwrap();
@@ -275,6 +276,50 @@ fn setup_shortcuts_open_the_chosen_destination_without_a_model_or_a_send() {
         open.bound_value(&key_of(&open, "ui.RichInput")),
         Some(draft)
     );
+}
+
+#[test]
+fn setup_keeps_local_tools_and_the_unsent_draft_when_chat_is_unavailable() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, false);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    let sent = provider_host(&ada);
+    let place = tilo_app_id::assistant::SETUP_HELP
+        .strip_prefix("show-")
+        .unwrap();
+    let unavailable = json!({tilolang_runtime::store::UNREADABLE: "Service unavailable"});
+    reading(&ada, "models", "tilo.models#ModelProviders", &unavailable);
+    open.poll_patches().unwrap();
+    assert!(open.show_place(place).unwrap());
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Couldn’t load models");
+    activate_row(&mut open, "Workspace backups");
+    assert!(
+        sent.last_args("open-app")
+            .contains(&("app".into(), Value::text("so.tilo.backups")))
+    );
+
+    models(&ada, true);
+    open.poll_patches().unwrap();
+    let draft = Value::Rich(RichValue::from_text("Help me move my files"));
+    open.edit(&key_of(&open, "ui.RichInput"), &draft).unwrap();
+    reading(
+        &ada,
+        "workspace:tilo.workspace.agent",
+        "tilo.workspace#WorkspaceAgent",
+        &unavailable,
+    );
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "The workspace's agents could not be read");
+    assert_shows(&mut open, "People and access");
+    agents(&ada, false);
+    open.poll_patches().unwrap();
+    assert_eq!(
+        open.bound_value(&key_of(&open, "ui.RichInput")),
+        Some(draft)
+    );
+    assert_eq!(sent.calls().len(), 1);
 }
 
 #[test]
