@@ -104,17 +104,17 @@ async fn clearing_an_absent_source_cannot_rearm_a_claimed_promise() {
 
 #[tokio::test]
 async fn closing_the_lease_while_membership_waits_prevents_the_signed_write() {
-    cancel_during_membership(Interruption::AfterWithdrawal).await;
+    Box::pin(cancel_during_membership(Interruption::AfterWithdrawal)).await;
 }
 
 #[tokio::test]
 async fn cancelling_the_first_signed_scan_cannot_publish_an_ordinary_review() {
-    cancel_during_membership(Interruption::FirstScan).await;
+    Box::pin(cancel_during_membership(Interruption::FirstScan)).await;
 }
 
 #[tokio::test]
 async fn an_expired_signer_cannot_publish_an_unattributed_first_scan() {
-    cancel_during_membership(Interruption::ExpiredSigner).await;
+    Box::pin(cancel_during_membership(Interruption::ExpiredSigner)).await;
 }
 
 enum Interruption {
@@ -132,8 +132,8 @@ async fn cancel_during_membership(case: Interruption) {
     let dir = tempfile::tempdir().unwrap();
     let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
     let (key, mut owner) = device_cert(&root, "Studio", DeviceCapabilities::member());
-    let expires = tilo_clock::unix_now_ms() + 600_000;
-    owner.expires_at_ns = Some(expires * 1_000_000);
+    let expires = tilo_clock::unix_now_ms().checked_add(600_000).unwrap();
+    owner.expires_at_ns = Some(expires.checked_mul(1_000_000).unwrap());
     sign_device_cert(&mut owner, &root).unwrap();
     remember_admitted(&owner, &key);
     let host = test_host(dir.path(), &key, &owner).await;
@@ -202,7 +202,7 @@ async fn cancel_during_membership(case: Interruption) {
     let result = if matches!(case, Interruption::ExpiredSigner) {
         drop(guard);
         std::future::poll_fn(|cx| {
-            tilo_clock::with_wall_ms(expires + 1, || upload.as_mut().poll(cx))
+            tilo_clock::with_wall_ms(expires.checked_add(1).unwrap(), || upload.as_mut().poll(cx))
         })
         .await
     } else {
