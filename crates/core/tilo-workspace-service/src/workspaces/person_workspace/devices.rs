@@ -2950,7 +2950,22 @@ impl Devices {
 /// The certificate does not encode, this device holds no copy of the person's workspace, or the
 /// record refused it.
 pub async fn keep(workspaces: &super::Workspaces, cert: &DeviceCert) -> Result<(), String> {
-    super::apply(workspaces, DEVICES, Devices::keeping(cert)?).await
+    let result = super::apply(workspaces, DEVICES, Devices::keeping(cert)?).await;
+    // On entry the index can advance between reading the list and taking
+    // its write turn. A missing document stops the write before the action
+    // runs. Only the joining device waits, never a host admitting a peer.
+    if cert.device_public_key == workspaces.device_cert().device_public_key
+        && let Err(why) = &result
+        && why.ends_with(super::super::resources::NOT_HELD_YET)
+    {
+        let (app, record) = DEVICES;
+        workspaces
+            .resource_document_waiting(&super::workspace_id(workspaces), app, record)
+            .await
+            .map_err(|error| error.to_string())?;
+        return super::apply(workspaces, DEVICES, Devices::keeping(cert)?).await;
+    }
+    result
 }
 
 /// Keep `cert`, a device the host admitted into the person's own workspace `workspace`, in the
