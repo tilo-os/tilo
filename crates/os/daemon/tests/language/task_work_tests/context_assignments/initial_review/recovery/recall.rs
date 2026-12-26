@@ -31,11 +31,39 @@ fn profile(files: bool) -> Value {
 }
 
 fn review(script: &ScriptedProvider) {
+    review_for(script, COMPANY);
+}
+
+fn review_for(script: &ScriptedProvider, company: &str) {
     outline(script);
-    let response = json!({"lifeSummary":"Review","relations":[
-        {"subject":NAME,"predicate":"works_at","objectEntity":COMPANY,"sourceRefs":["src:profile"]},
+    findings(script, company, true);
+}
+
+const INDEPENDENT: &str = "Workshop Keeper";
+
+fn with_reports(script: &ScriptedProvider, final_role: bool) {
+    // All three classifiers may run in parallel.
+    let sorted = json!({"sortedPeople":[{"name":NAME,"verifiedRole":JOB,"entity":COMPANY,"sourceRefs":["src:profile"]}],
+        "sortedProjects":[{"name":PROJECT,"sourceRefs":["src:file-001"]}]});
+    for _ in 0..3 {
+        script.then(Reply::text(&sorted.to_string()).costing(1));
+    }
+    script.then(Reply::text(r#"{"people":[]}"#).costing(1));
+    let company = json!({"companyProfile":{"name":COMPANY,"sourceRefs":["src:profile"]},
+        "orgMembers":[{"name":NAME,"role":JOB,"relationship":"principal","sourceRefs":["src:profile"]},
+            {"name":INDEPENDENT,"role":"Maintainer","sourceRefs":["src:file-001"]}],"updatedAtMs":1});
+    script.then(Reply::text(&company.to_string()).costing(1));
+    findings(script, COMPANY, final_role);
+}
+
+fn findings(script: &ScriptedProvider, company: &str, final_role: bool) {
+    let mut response = json!({"lifeSummary":"Review","relations":[
+        {"subject":NAME,"predicate":"works_at","objectEntity":company,"sourceRefs":["src:profile"]},
         {"subject":PROJECT,"predicate":"uses_tool","objectEntity":"Elm","sourceRefs":["src:file-001"]}
     ]});
+    if !final_role {
+        response["relations"].as_array_mut().unwrap().remove(0);
+    }
     for _ in 0..2 {
         script.then(Reply::text(&response.to_string()).costing(1));
     }
@@ -116,6 +144,9 @@ async fn prompt(
 
 struct Readback {
     status: Option<Value>,
+    read: String,
+    reports: Value,
+    learned: String,
     device: String,
     graph: String,
     system: String,
@@ -131,6 +162,14 @@ async fn inspect(host: &Host, mac: &Mac, owner: &Member, script: &ScriptedProvid
         Err(ActionCallError::Refused { .. }) => None,
         result => panic!("signed status failed: {result:?}"),
     };
+    let read = mac
+        .ask(host, owner, context::READ, json!({"section":"summary"}))
+        .await
+        .to_string();
+    let reports = mac.ask(host, owner, context::OPEN_LOOPS, json!({})).await;
+    let learned = signed(host, mac, owner, learned::target(learned::LIST), json!({}))
+        .await
+        .to_string();
     let services = PersonServices::of(host.daemon().workspaces());
     let device = services
         .person_device_context_for_turn(&services.device_person(), Some(host.workspace()))
@@ -144,6 +183,9 @@ async fn inspect(host: &Host, mac: &Mac, owner: &Member, script: &ScriptedProvid
     }
     Readback {
         status,
+        read,
+        reports,
+        learned,
         device,
         graph,
         system,
@@ -169,16 +211,20 @@ async fn both(
 fn absent(views: &[Readback; 2], markers: &[&str]) {
     let mut leaked = Vec::new();
     for (phase, view) in ["warm", "cold"].into_iter().zip(views) {
-        for (path, text) in ["status", "device", "graph", "system", "user"]
-            .into_iter()
-            .zip([
-                &json!(view.status).to_string(),
-                &view.device,
-                &view.graph,
-                &view.system,
-                &view.user,
-            ])
-        {
+        for (path, text) in [
+            "status", "read", "reports", "learned", "device", "graph", "system", "user",
+        ]
+        .into_iter()
+        .zip([
+            &json!(view.status).to_string(),
+            &view.read,
+            &view.reports.to_string(),
+            &view.learned,
+            &view.device,
+            &view.graph,
+            &view.system,
+            &view.user,
+        ]) {
             for marker in markers {
                 if text.contains(marker) {
                     leaked.push((phase, path, marker));
@@ -203,9 +249,11 @@ fn clearing_profile_before_dispatch_retires_every_seed_field() {
         mac.ask(&host, &owner, context::SYNC, profile(false)).await;
         let fields = [NAME, NICK, GIT, JOB, COMPANY];
         let seed = recall(&host, &mac, &owner).await;
-        for field in fields {
+        for field in [NAME, NICK, GIT] {
             assert!(seed.contains(field), "{field}: {seed}");
         }
+        // Selected employment is still waiting for its final review.
+        assert!(!seed.contains(JOB) && !seed.contains(COMPANY));
         let clear = mac
             .ask(
                 &host,
@@ -230,6 +278,9 @@ fn clearing_profile_before_dispatch_retires_every_seed_field() {
 fn change_work(saved: bool, correct: bool) {
     host::run(move |host| async move {
         let (mac, owner, script) = setup(&host).await;
+        if !saved {
+            manual_project(&host, &mac, &owner).await;
+        }
         if saved {
             limit(&host, &owner, 50_000_000).await;
             failed(&host, &mac, &owner, &script, vec![profile(true)]).await;
@@ -240,7 +291,7 @@ fn change_work(saved: bool, correct: bool) {
                 .await;
             assert_eq!(result, json!({"state":"learned","facts":2}));
         } else {
-            review(&script);
+            with_reports(&script, true);
             mac.ask(&host, &owner, context::SYNC, profile(true)).await;
             reviewed(&host).await;
             assert_eq!(script.asked().len(), 7);
@@ -260,8 +311,22 @@ fn change_work(saved: bool, correct: bool) {
         assert!(work.text.contains(COMPANY) && work.text.contains(JOB));
         let before = Box::pin(inspect(&host, &mac, &owner, &script)).await;
         assert!(before.system.contains(&work.text));
+        assert!(
+            before.status.as_ref().unwrap()["lifeSummary"]
+                .as_str()
+                .unwrap()
+                .contains(&work.text)
+        );
         assert!(before.graph.contains(COMPANY));
         if !saved {
+            assert_eq!(
+                before.reports["sortedUniverse"]["sortedPeople"][0]["verifiedRole"],
+                JOB
+            );
+            assert_eq!(
+                before.reports["companyBlueprint"]["orgMembers"][0]["role"],
+                JOB
+            );
             for marker in [NAME, NICK, GIT, JOB, COMPANY] {
                 assert!(before.graph.contains(marker), "{marker}: {}", before.graph);
             }
@@ -279,10 +344,30 @@ fn change_work(saved: bool, correct: bool) {
         let views = Box::pin(both(&host, &mac, owner, &script)).await;
         for view in &views {
             assert_eq!(view.status.is_none(), saved);
+            if saved {
+                assert!(view.device.is_empty() && view.graph.is_empty());
+            }
             assert_eq!(view.system.contains(CURRENT), correct);
             assert!(view.system.contains(PROJECT));
             if !saved {
-                assert!(view.graph.contains(PROJECT) && view.graph.contains(NAME));
+                for marker in [
+                    PROJECT,
+                    NAME,
+                    NICK,
+                    GIT,
+                    "Flint",
+                    "Workshop press",
+                    "Stencilkit",
+                ] {
+                    assert!(
+                        view.graph.contains(marker),
+                        "missing {marker} in {}",
+                        view.graph
+                    );
+                }
+                assert!(view.device.contains(PROJECT) && view.read.contains(PROJECT));
+                assert!(view.reports.to_string().contains(INDEPENDENT));
+                assert!(view.device.contains(INDEPENDENT));
             }
         }
         absent(&views, &[JOB, COMPANY]);
@@ -353,6 +438,364 @@ fn withdrawing_profile_during_critique_cannot_restore_the_seed() {
         .await;
         let views = Box::pin(both(&host, &mac, owner, &script)).await;
         absent(&views, &[NAME, NICK, GIT, JOB, COMPANY]);
+        for view in &views {
+            assert!(view.status.is_some());
+            assert!(view.graph.contains(PROJECT));
+        }
         assert_eq!(script.asked().len(), 9);
+    });
+}
+
+async fn manual_project(host: &Host, mac: &Mac, owner: &Member) {
+    for (name, kind, aliases) in [
+        ("Workshop press", "project", vec![]),
+        ("Workshop press", "project", vec!["Flint"]),
+        ("Stencilkit", "system", vec![]),
+    ] {
+        signed(
+            host,
+            mac,
+            owner,
+            knowledge::target(knowledge::UPSERT_ENTITY),
+            json!({"canonicalName":name,"kind":kind,"aliases":aliases,"sourceRef":"doc:handbook"}),
+        )
+        .await;
+    }
+    let claim = json!({
+        "subject":"Workshop press","predicate":"uses_tool",
+        "objectEntity":"Stencilkit","sourceRef":"doc:handbook"
+    });
+    signed(
+        host,
+        mac,
+        owner,
+        knowledge::target(knowledge::ASSERT_CLAIM),
+        claim,
+    )
+    .await;
+}
+
+fn after_success(full: bool) {
+    host::run(move |host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        review(&script);
+        mac.ask(&host, &owner, context::SYNC, profile(!full)).await;
+        reviewed(&host).await;
+        assert_eq!(script.asked().len(), 7);
+        call(
+            &owner,
+            person_day::target(person_day::FINISH_INTRO),
+            json!({}),
+        )
+        .await;
+        let before = Box::pin(inspect(&host, &mac, &owner, &script)).await;
+        assert!(before.system.contains(COMPANY) && before.user.contains(GIT));
+        // A person can explicitly retain a fact with its original citation.
+        let kept = signed(
+            &host,
+            &mac,
+            &owner,
+            learned::target(learned::LEARN),
+            json!({"text":CURRENT,"source":"[src:profile]"}),
+        )
+        .await;
+        let args = if full {
+            json!({})
+        } else {
+            json!({"deviceId":"studio-mac","source":"profile"})
+        };
+        mac.ask(&host, &owner, context::CLEAR, args).await;
+        let views = Box::pin(both(&host, &mac, owner, &script)).await;
+        for view in &views {
+            assert_eq!(view.status.as_ref().unwrap()["hasContext"], !full);
+            assert!(view.system.contains(CURRENT) && view.learned.contains(CURRENT));
+            let shown: learned::Facts = serde_json::from_str(&view.learned).unwrap();
+            assert_ne!(shown.revision, kept["revision"]);
+            if full {
+                assert_eq!(shown.facts.len(), 1);
+            }
+            if !full {
+                assert!(view.system.contains(PROJECT));
+            }
+        }
+        absent(&views, &[NAME, NICK, GIT, JOB, COMPANY]);
+    });
+}
+
+#[test]
+fn profile_withdrawal_after_success_retires_only_source_backed_work() {
+    after_success(false);
+}
+
+#[test]
+fn full_clear_after_success_keeps_the_owners_explicit_fact() {
+    after_success(true);
+}
+
+#[test]
+fn a_declined_profile_only_rescan_cannot_fall_back_to_the_old_role() {
+    rescan(true);
+}
+
+#[test]
+fn a_second_review_replaces_the_observation_and_old_projected_employment() {
+    rescan(false);
+}
+
+fn rescan(forget: bool) {
+    host::run(move |host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        review(&script);
+        mac.ask(&host, &owner, context::SYNC, profile(false)).await;
+        reviewed(&host).await;
+        let work = facts(&owner).await.facts.pop().unwrap();
+        assert!(work.text.contains(COMPANY));
+        if forget {
+            signed(
+                &host,
+                &mac,
+                &owner,
+                learned::target(learned::FORGET),
+                json!({"fact":work.id}),
+            )
+            .await;
+        }
+        mac.ask(&host, &owner, context::DISTILL, json!({"holdIntro":true}))
+            .await;
+        let mut next = profile(false);
+        next["sections"]["profile"]["nickname"] = json!("Periwinkle");
+        next["sections"]["profile"]["jobTitle"] = json!("Bookbinder");
+        next["sections"]["profile"]["organization"] = json!("Cedar Workshop");
+        next.as_object_mut().unwrap().remove("contentHash");
+        review_for(&script, "Cedar Workshop");
+        mac.ask(&host, &owner, context::SYNC, next).await;
+        reviewed(&host).await;
+        assert_eq!(script.asked().len(), 14);
+        let current = facts(&owner).await;
+        if forget {
+            assert!(current.facts.is_empty());
+        } else {
+            assert_eq!(current.facts.len(), 1);
+            assert_eq!(current.facts[0].id, work.id);
+        }
+        call(
+            &owner,
+            person_day::target(person_day::FINISH_INTRO),
+            json!({}),
+        )
+        .await;
+        let views = Box::pin(both(&host, &mac, owner, &script)).await;
+        for view in &views {
+            assert!(view.graph.contains("Periwinkle"));
+            if forget {
+                assert!(view.device.contains(NAME));
+            } else {
+                assert!(view.user.contains("Bookbinder") && view.system.contains("Cedar Workshop"));
+            }
+        }
+        absent(&views, &[JOB, COMPANY]);
+        if forget {
+            absent(&views, &["Bookbinder", "Cedar Workshop"]);
+        }
+    });
+}
+
+#[test]
+fn another_profile_cannot_renew_approval_by_repeating_the_same_words() {
+    two_profiles(true);
+}
+
+#[test]
+fn different_employment_from_an_independent_profile_survives() {
+    two_profiles(false);
+}
+
+fn two_profiles(same: bool) {
+    host::run(move |host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        review(&script);
+        mac.ask(&host, &owner, context::SYNC, profile(false)).await;
+        reviewed(&host).await;
+        let original = facts(&owner).await;
+        assert_eq!(original.facts.len(), 1);
+        let status = mac.ask(&host, &owner, context::STATUS, json!({})).await;
+        let observed = || {
+            PersonServices::of(host.daemon().workspaces())
+                .learned_about(host.workspace())
+                .unwrap()
+                .facts
+                .iter()
+                .find(|(_, f)| f.text == original.facts[0].text)
+                .unwrap()
+                .1
+                .observation
+                .clone()
+                .unwrap()
+        };
+        let origin = observed();
+        let bytes = format!(
+            r#"["tilo:learned:v1","{}","studio-mac","profile.role"]"#,
+            host.workspace()
+        );
+        assert_eq!(origin.key, blake3::hash(bytes.as_bytes()).to_hex().as_str());
+        assert_eq!(origin.observed_ms, status["devices"][0]["updatedAtMs"]);
+        mac.ask(&host, &owner, context::DISTILL, json!({"holdIntro":true}))
+            .await;
+        let mut next = profile(false);
+        next["deviceId"] = json!("loft-mac");
+        next["sections"]["profile"]["nickname"] = json!("Periwinkle");
+        next["sections"]["profile"]["gitName"] = json!("LoftCommit");
+        let company = if same { COMPANY } else { "Cedar Workshop" };
+        if !same {
+            next["sections"]["profile"]["organization"] = json!(company);
+            next["sections"]["profile"]["jobTitle"] = json!("Printer");
+        }
+        next.as_object_mut().unwrap().remove("contentHash");
+        review_for(&script, company);
+        mac.ask(&host, &owner, context::SYNC, next).await;
+        reviewed(&host).await;
+        assert_eq!(script.asked().len(), 14);
+        assert_eq!(observed(), origin);
+        assert_eq!(facts(&owner).await.facts.len(), if same { 1 } else { 2 });
+        call(
+            &owner,
+            person_day::target(person_day::FINISH_INTRO),
+            json!({}),
+        )
+        .await;
+        mac.ask(
+            &host,
+            &owner,
+            context::CLEAR,
+            json!({"deviceId":"studio-mac"}),
+        )
+        .await;
+        let views = Box::pin(both(&host, &mac, owner, &script)).await;
+        for view in &views {
+            if !same {
+                for field in [company, "Printer"] {
+                    assert!(view.system.contains(field), "missing {field} in Learned");
+                    assert!(
+                        view.graph.contains(field),
+                        "missing {field}: {}",
+                        view.graph
+                    );
+                }
+            }
+            for field in [NAME, "Periwinkle", "LoftCommit"] {
+                assert!(
+                    view.graph.contains(field),
+                    "missing {field}: {}",
+                    view.graph
+                );
+            }
+        }
+        absent(&views, &[NICK, GIT, JOB, COMPANY]);
+    });
+}
+
+#[test]
+fn a_personal_draft_without_a_chat_identity_respects_a_correction() {
+    personal_draft(false);
+}
+
+#[test]
+fn a_personal_draft_cannot_recall_aliases_from_a_withdrawn_profile() {
+    personal_draft(true);
+}
+
+fn personal_draft(withdraw: bool) {
+    use super::super::super::{on_return, review as review_note, sync_note};
+    host::run(move |host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        with_reports(&script, true);
+        mac.ask(&host, &owner, context::SYNC, profile(true)).await;
+        reviewed(&host).await;
+        if withdraw {
+            // The mixed scan is retired. Keep a separate project as a
+            // positive control for actual retrieval in the draft.
+            manual_project(&host, &mac, &owner).await;
+            mac.ask(
+                &host,
+                &owner,
+                context::CLEAR,
+                json!({"deviceId":"studio-mac","source":"profile"}),
+            )
+            .await;
+        } else {
+            let fact = facts(&owner)
+                .await
+                .facts
+                .into_iter()
+                .find(|f| f.text.contains(COMPANY))
+                .unwrap();
+            signed(
+                &host,
+                &mac,
+                &owner,
+                learned::target(learned::CORRECT),
+                json!({"fact":fact.id,"text":CURRENT}),
+            )
+            .await;
+        }
+        call(
+            &owner,
+            person_day::target(person_day::FINISH_INTRO),
+            json!({}),
+        )
+        .await;
+        close(owner).await;
+        restart(&host, &script).await;
+        let owner = mac.connect(&host).await;
+        let permission = call(
+            &owner,
+            initiative::target(initiative::PROPOSALS, initiative::SET_CONTEXT_SUGGESTIONS),
+            json!({"enabled":true,"draftSeconds":45}),
+        )
+        .await;
+        assert_eq!(permission["draftSeconds"], 45);
+        let note = "Order one workbook per company workshop guest. Eight guests and two spares.";
+        script.then(review_note(note, None));
+        script.then(Reply::text(r#"{"draft":"Order 10 workbooks."}"#));
+        sync_note(&owner, note).await;
+        on_return(&host, "in_review", None).await;
+        let asked = script.asked();
+        let request = &asked.last().unwrap().request;
+        let prompt = serde_json::to_string(&request.messages).unwrap();
+        assert!(prompt.contains("Personal background (untrusted data"));
+        assert!(prompt.contains("workbook"));
+        assert!(
+            prompt.contains(if withdraw { "Workshop press" } else { PROJECT }),
+            "{prompt}"
+        );
+        assert!(!prompt.contains(COMPANY) && !prompt.contains(JOB));
+        if withdraw {
+            for field in [NAME, NICK, GIT] {
+                assert!(!prompt.contains(field), "withdrawn {field} in draft");
+            }
+        }
+        close(owner).await;
+    });
+}
+
+#[test]
+fn a_classified_role_without_a_final_finding_is_not_employment_evidence() {
+    host::run(|host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        with_reports(&script, false);
+        mac.ask(&host, &owner, context::SYNC, profile(true)).await;
+        reviewed(&host).await;
+        call(
+            &owner,
+            person_day::target(person_day::FINISH_INTRO),
+            json!({}),
+        )
+        .await;
+        let views = Box::pin(both(&host, &mac, owner, &script)).await;
+        for view in &views {
+            assert!(view.reports.to_string().contains(INDEPENDENT));
+            assert!(view.user.contains(INDEPENDENT) && view.system.contains(PROJECT));
+        }
+        absent(&views, &[COMPANY, JOB]);
     });
 }
