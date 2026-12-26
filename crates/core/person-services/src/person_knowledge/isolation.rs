@@ -129,7 +129,7 @@ pub(super) fn project(
     view
 }
 
-pub(super) fn filter_sources(
+fn filter_sources(
     book: &KnowledgeBook,
     independent: &[ContextSource],
     isolated: bool,
@@ -235,6 +235,36 @@ pub(super) fn prune(view: &mut KnowledgeBook, independent: &[ContextSource], iso
 }
 
 impl super::PersonServices {
+    pub(super) fn before_reseeding(
+        &self,
+        person: &[u8; 32],
+        book: &KnowledgeBook,
+        sources: &Projection,
+    ) -> KnowledgeBook {
+        if sources.isolated {
+            return project(book, &sources.independent, true);
+        }
+        let mut view = filter_sources(book, &sources.independent, false);
+        if view.entities.values().any(|e| e.by == "distillation")
+            || view.claims.values().any(|c| c.by == "distillation")
+        {
+            match self.load_device_open_loops(person) {
+                Ok(reports) => exclude_flattened(book, &mut view, reports),
+                Err(error) => {
+                    // With an unreadable ledger the lossy report rows cannot
+                    // prove their origin. Independent writers and raw seeds
+                    // are unaffected, and no stored material is changed.
+                    tracing::warn!(%error, "could not check prior report citations");
+                    view.entities
+                        .retain(|_, e| e.by != "distillation" || e.authority.is_person());
+                    view.claims
+                        .retain(|_, c| c.by != "distillation" || c.authority.is_person());
+                }
+            }
+        }
+        view
+    }
+
     /// An edit receipt can itself read existing data. Check before changing
     /// anything, under the same graph slot as the action. Single-entity
     /// upserts have a precise target. Other graph edits can return conflicts,
@@ -251,7 +281,10 @@ impl super::PersonServices {
         let Some(sources) = self.graph_projection(asking.person(), Some(asking.workspace())) else {
             return Ok(());
         };
-        let visible = project(book, &sources.independent, sources.isolated);
+        let mut visible = self.before_reseeding(asking.person(), book, &sources);
+        if !sources.isolated {
+            prune(&mut visible, &sources.independent, false);
+        }
         let safe = if let Some(request) = upsert {
             let (_, id) = book.upsert_target(request);
             id == visible.upsert_target(request).1
@@ -269,4 +302,86 @@ impl super::PersonServices {
         }
         Ok(())
     }
+}
+
+// Older versions mastered reports *before* checking all the citations.
+// Compare the two typed projections of the same sealed report. Only exclude
+// exact distillation contributions missing from the independent projection.
+// No inference from job words, goal titles, or unrelated file citations.
+fn exclude_flattened(
+    book: &KnowledgeBook,
+    view: &mut KnowledgeBook,
+    mut reports: crate::person_device_context::OpenLoopsBook,
+) {
+    use super::{DistillationProjection, PersonServices};
+    use std::collections::BTreeMap;
+
+    let Some(original) = PersonServices::profile_update(&DistillationProjection::reports(&reports))
+    else {
+        return;
+    };
+    ProfileDecisions::default().project_reports(&mut reports);
+    let independent = PersonServices::profile_update(&DistillationProjection::reports(&reports));
+    let retained = independent
+        .iter()
+        .flat_map(|u| &u.entities)
+        .map(|e| ((e.kind, &e.canonical_name), e))
+        .collect::<BTreeMap<_, _>>();
+    let original_entities = original
+        .entities
+        .iter()
+        .map(|e| ((e.kind, &e.canonical_name), e))
+        .collect::<BTreeMap<_, _>>();
+
+    // Compare the exact typed endpoints in the original book, even if a
+    // Profile endpoint is temporarily absent while the view is reseeded.
+    let key = |c: &super::AssertClaimRequest| {
+        (
+            c.subject.clone(),
+            c.predicate,
+            c.object_entity.clone(),
+            super::model::clean_text(&c.object_literal, 1000),
+            c.source_ref.clone(),
+        )
+    };
+    let mut excluded = original.claims.iter().map(key).collect::<BTreeSet<_>>();
+    for edge in independent.iter().flat_map(|u| &u.claims).map(key) {
+        excluded.remove(&edge);
+    }
+    let endpoint = |id: &String| book.entities.get(id).map(|e| e.canonical_name.clone());
+    view.claims.retain(|_, c| {
+        c.by != "distillation"
+            || c.authority.is_person()
+            || !endpoint(&c.subject_id).is_some_and(|subject| {
+                excluded.contains(&(
+                    subject,
+                    c.predicate,
+                    c.object_entity_id.as_ref().and_then(endpoint),
+                    c.object_literal.clone(),
+                    c.source_ref.clone(),
+                ))
+            })
+    });
+    view.entities.retain(|_, e| {
+        if e.by != "distillation" || e.authority.is_person() {
+            return true;
+        }
+        let id = (e.kind, &e.canonical_name);
+        let Some(old) = original_entities.get(&id) else {
+            return true;
+        };
+        if old.source_ref != e.source_ref {
+            return true;
+        }
+        let Some(kept) = retained.get(&id) else {
+            return false;
+        };
+        if e.summary == old.summary && old.summary != kept.summary {
+            e.summary.clear();
+        }
+        if e.status == old.status && old.status != kept.status {
+            e.status.clear();
+        }
+        true
+    });
 }

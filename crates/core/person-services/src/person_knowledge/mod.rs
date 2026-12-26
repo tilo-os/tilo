@@ -163,6 +163,17 @@ pub struct DistillationProjection<'a> {
     pub open_loops: &'a [OpenLoopItem],
 }
 
+impl<'a> DistillationProjection<'a> {
+    pub(crate) fn reports(book: &'a crate::person_device_context::OpenLoopsBook) -> Self {
+        Self {
+            sorted_universe: book.sorted_universe.as_ref(),
+            company_blueprint: book.company_blueprint.as_ref(),
+            executive_dossier: book.executive_dossier.as_ref(),
+            ..Default::default()
+        }
+    }
+}
+
 impl PersonServices {
     #[must_use]
     pub fn knowledge_root(&self, person: &[u8; 32], workspace: Option<&str>) -> PathBuf {
@@ -193,13 +204,8 @@ impl PersonServices {
         if let Some(sources) = sources {
             // Filter before scoring, alias lookup, traversal and automatic fallback.
             // Never replace the cached book or save a projected view.
-            let project =
-                || isolation::project(&guard.book, &sources.independent, sources.isolated);
-            let mut visible = if sources.isolated {
-                project()
-            } else {
-                isolation::filter_sources(&guard.book, &sources.independent, false)
-            };
+            let project = || self.before_reseeding(person, &guard.book, &sources);
+            let mut visible = project();
             let mut index = KnowledgeIndex::build(&visible);
             for (device, sections, ts) in
                 self.replacement_seeds(person, workspace, &sources.independent, sources.isolated)

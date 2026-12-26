@@ -116,3 +116,47 @@ fn independent_edges_on_the_profile_person_survive_reseeding() {
         }
     });
 }
+
+#[test]
+fn older_flattened_graph_is_checked_against_the_sealed_typed_report() {
+    use tilo_person_services::person_knowledge::DistillationProjection;
+
+    host::run(|host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        with_reports(&script, false);
+        mac.ask(&host, &owner, context::SYNC, profile(true)).await;
+        reviewed(&host).await;
+        call(
+            &owner,
+            person_day::target(person_day::FINISH_INTRO),
+            json!({}),
+        )
+        .await;
+        // Recreate just the old graph writer's input. The sealed report
+        // and its attribution come from the real seven-call review above.
+        let mut report = json!({"updatedAtMs":1,"orgMembers":[]});
+        add_goals_and_members(&mut report);
+        // The audit normalized bracketed references before ingestion.
+        // Use the two canonical mixed rows with opposite first citations.
+        report["companyGoals"].as_array_mut().unwrap().truncate(3);
+        report["orgMembers"].as_array_mut().unwrap().truncate(2);
+        let company = serde_json::from_value(report).unwrap();
+        let services = PersonServices::of(host.daemon().workspaces());
+        services
+            .project_distillation_into_knowledge(
+                &services.device_person(),
+                Some(host.workspace()),
+                &DistillationProjection {
+                    company_blueprint: Some(&company),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        drop(services);
+        let views = Box::pin(both(&host, &mac, owner, &script)).await;
+        absent(&views, &[COMPANY, JOB]);
+        for view in views {
+            assert!(view.graph.contains("Calibrate Loom") && view.graph.contains(INDEPENDENT));
+        }
+    });
+}

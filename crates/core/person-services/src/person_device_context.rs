@@ -1152,7 +1152,10 @@ impl PersonServices {
 
     /// An absent ledger is new. A damaged or unreadable one must survive untouched
     /// until it can be recovered, even when a background analysis finishes meanwhile.
-    fn load_device_open_loops(&self, person: &[u8; 32]) -> Result<OpenLoopsBook, String> {
+    pub(crate) fn load_device_open_loops(
+        &self,
+        person: &[u8; 32],
+    ) -> Result<OpenLoopsBook, String> {
         let key = self.device_context_key(person);
         let sealed = accounts::sealed_blob::read(
             &self.device_context_blob_dir(person),
@@ -1346,15 +1349,11 @@ impl PersonServices {
         if let Err(error) = self.project_distillation_into_knowledge(
             person,
             workspace,
-            &crate::person_knowledge::DistillationProjection {
-                sorted_universe: reports.sorted_universe.as_ref(),
-                company_blueprint: reports.company_blueprint.as_ref(),
-                executive_dossier: reports.executive_dossier.as_ref(),
-                ..crate::person_knowledge::DistillationProjection::default()
-            },
+            &crate::person_knowledge::DistillationProjection::reports(&reports),
         ) {
             tracing::warn!(%error, "could not project executive intel into assistant.knowledge");
         }
+        drop(write);
         Ok(())
     }
 

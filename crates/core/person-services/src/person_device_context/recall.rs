@@ -65,7 +65,7 @@ impl ProfileDecisions {
     /// Intermediate classifiers can mention employment that the final
     /// review never approved. A section citation is not a second source.
     /// Keep independently cited rows, including others in the same report.
-    pub(super) fn project_reports(&self, book: &mut super::OpenLoopsBook) {
+    pub(crate) fn project_reports(&self, book: &mut super::OpenLoopsBook) {
         use tilo_actions::remote::person_device_context::{
             CompanyProfileRecord, DistilledRelationItem,
         };
@@ -349,15 +349,16 @@ impl PersonServices {
                 p.organization.clear();
                 p.job_title.clear();
             }
-            let start = summary.len() - inventory.len();
+            let start = summary.len().saturating_sub(inventory.len());
             let rendered = identity.fallback_summary();
             if !original.is_empty() && inventory.starts_with(&original) {
                 view.life_summary
-                    .replace_range(start..start + original.len(), &rendered);
+                    .replace_range(start..start.saturating_add(original.len()), &rendered);
             } else {
                 // A stale merged identity has no verified attribution.
                 let end = inventory.find('\n').unwrap_or(inventory.len());
-                view.life_summary.replace_range(start..start + end, "");
+                view.life_summary
+                    .replace_range(start..start.saturating_add(end), "");
             }
             return view;
         }
