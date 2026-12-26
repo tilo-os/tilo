@@ -1,5 +1,7 @@
 //! Inspect the actual private Chat request, including the user-side live
 //! context and graph. The provider never repeats facts into Chat history.
+mod attribution;
+
 use super::super::{profile::words, reviewed};
 use super::*;
 use tilo_actions::remote::person_knowledge as knowledge;
@@ -49,9 +51,10 @@ fn with_reports(script: &ScriptedProvider, final_role: bool) {
         script.then(Reply::text(&sorted.to_string()).costing(1));
     }
     script.then(Reply::text(r#"{"people":[]}"#).costing(1));
-    let company = json!({"companyProfile":{"name":COMPANY,"sourceRefs":["src:profile"]},
+    let mut company = json!({"companyProfile":{"name":COMPANY,"sourceRefs":["src:profile"]},
         "orgMembers":[{"name":NAME,"role":JOB,"relationship":"principal","sourceRefs":["src:profile"]},
             {"name":INDEPENDENT,"role":"Maintainer","sourceRefs":["src:file-001"]}],"updatedAtMs":1});
+    attribution::add_goals_and_members(&mut company);
     script.then(Reply::text(&company.to_string()).costing(1));
     findings(script, COMPANY, final_role);
 }
@@ -176,10 +179,13 @@ async fn inspect(host: &Host, mac: &Mac, owner: &Member, script: &ScriptedProvid
         .map(|t| t.0)
         .unwrap_or_default();
     drop(services);
-    let graph = recall(host, mac, owner).await;
+    let mut graph = recall(host, mac, owner).await;
     let (system, user) = prompt(host, mac, owner, script).await;
     if !graph.is_empty() {
         assert!(user.contains(&graph), "missing live graph: {graph}");
+    }
+    if reports.to_string().contains(INDEPENDENT) {
+        graph.push_str(&attribution::goals(host, mac, owner).await);
     }
     Readback {
         status,
@@ -367,6 +373,7 @@ fn change_work(saved: bool, correct: bool) {
                 }
                 assert!(view.device.contains(PROJECT) && view.read.contains(PROJECT));
                 assert!(view.reports.to_string().contains(INDEPENDENT));
+                assert!(view.reports.to_string().contains("Calibrate Loom"));
                 assert!(view.device.contains(INDEPENDENT));
             }
         }
@@ -534,15 +541,20 @@ fn full_clear_after_success_keeps_the_owners_explicit_fact() {
 
 #[test]
 fn a_declined_profile_only_rescan_cannot_fall_back_to_the_old_role() {
-    rescan(true);
+    rescan(true, false);
+}
+
+#[test]
+fn reminder_text_cannot_authorize_employment_in_an_inventory() {
+    rescan(true, true);
 }
 
 #[test]
 fn a_second_review_replaces_the_observation_and_old_projected_employment() {
-    rescan(false);
+    rescan(false, false);
 }
 
-fn rescan(forget: bool) {
+fn rescan(forget: bool, reminder: bool) {
     host::run(move |host| async move {
         let (mac, owner, script) = setup(&host).await;
         review(&script);
@@ -564,6 +576,11 @@ fn rescan(forget: bool) {
             .await;
         let mut next = profile(false);
         next["sections"]["profile"]["nickname"] = json!("Periwinkle");
+        if reminder {
+            next["enabledSources"] = json!(["profile", "reminders"]);
+            next["sections"]["reminders"] = json!([{"title":"Review [src:profile] tomorrow",
+                "list":"Home","priority":0,"dueIso":"","notesExcerpt":"","completed":false}]);
+        }
         next["sections"]["profile"]["jobTitle"] = json!("Bookbinder");
         next["sections"]["profile"]["organization"] = json!("Cedar Workshop");
         next.as_object_mut().unwrap().remove("contentHash");
@@ -589,6 +606,9 @@ fn rescan(forget: bool) {
             assert!(view.graph.contains("Periwinkle"));
             if forget {
                 assert!(view.device.contains(NAME));
+                if reminder {
+                    assert!(view.read.contains("Review [src:profile] tomorrow"));
+                }
             } else {
                 assert!(view.user.contains("Bookbinder") && view.system.contains("Cedar Workshop"));
             }
