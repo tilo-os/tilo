@@ -303,6 +303,103 @@ async fn withdrawal_after_the_first_classifier_stops_the_queued_provider_calls()
     server.shutdown().await;
 }
 
+#[cfg(any(unix, windows))]
+#[tokio::test]
+async fn only_the_committed_dispatch_can_send_for_an_upload() {
+    use tilo_files::native::atomic::test_support::{Checkpoint, with_failure};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (host, model, script) = spend_model(
+        dir.path(),
+        &SOL,
+        [Reply::text("{}").costing(2), Reply::text("{}").costing(3)],
+    )
+    .await;
+    let services = crate::PersonServices::of(host.workspaces());
+    let person = services.device_cert().user_public_key;
+    let workspace = ADA.to_string();
+    let first = upload(&services, "Workshop quote").await;
+    let competitor = services
+        .person_pending_device_distillation(&person, Some(&workspace))
+        .await
+        .unwrap();
+    assert_eq!(first.content_hash, competitor.content_hash);
+    let mut changes = services.device_context_changes();
+    let day = scout("2027-04-06", Some(1_000_000));
+    let model = model.spending_as(day.clone());
+    let answer = |review: &PendingDeviceDistillation| {
+        model.clone().for_scheduled_review(review.dispatch.clone())
+    };
+    let request = asking("Work");
+    let worker = answer(&first);
+    let classifier = answer(&first);
+    let other = answer(&competitor);
+    let dispatch = first.dispatch.as_ref().unwrap();
+    assert!(
+        !dispatch
+            .start(&services, Some(&BO.to_string()), soon())
+            .await
+            .unwrap()
+    );
+
+    // Inject at the atomic writer on the polling thread, after the strict
+    // reload and the budget reservation, on both sides of publication.
+    let refuse = async |call: &ModelAnswerer, checkpoint| {
+        let mut ignore = |_| {};
+        let mut attempt = std::pin::pin!(call.answer(&request, soon(), &mut ignore));
+        let result =
+            std::future::poll_fn(|cx| with_failure(checkpoint, || attempt.as_mut().poll(cx))).await;
+        assert!(matches!(result, Err(ModelRefusal::SettingsUnreadable)));
+        assert_eq!(model.reserved_by(&day), 0);
+    };
+    refuse(&worker, Checkpoint::BeforePublish).await;
+    assert!(!changes.has_changed().unwrap());
+    assert!(script.asked().is_empty());
+    assert!(services.is_current_device_distillation(&person, &first));
+    assert!(services.is_current_device_distillation(&person, &competitor));
+    worker.answer(&request, soon(), &mut |_| {}).await.unwrap();
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    assert!(services.is_current_device_distillation(&person, &first));
+    assert!(!services.is_current_device_distillation(&person, &competitor));
+    let denied = async |call: &ModelAnswerer| {
+        let error = call
+            .answer(&request, soon(), &mut |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(error.model_error().kind, ErrorKind::Cancelled);
+    };
+    denied(&other).await;
+    classifier
+        .answer(&request, soon(), &mut |_| {})
+        .await
+        .unwrap();
+    assert!(!changes.has_changed().unwrap());
+    let updated = upload(&services, "Updated quote").await;
+    denied(&worker).await;
+    denied(&classifier).await;
+
+    // A rename whose durability could not be confirmed has spent the
+    // opportunity on disk. Neither this worker nor a reload may send.
+    changes.borrow_and_update();
+    let next = answer(&updated);
+    refuse(&next, Checkpoint::BeforeCommit).await;
+    assert!(!services.is_current_device_distillation(&person, &updated));
+    assert!(
+        services
+            .person_pending_device_distillation(&person, Some(&workspace))
+            .await
+            .is_none()
+    );
+    denied(&next).await;
+    denied(&answer(&updated)).await;
+    assert!(!changes.has_changed().unwrap());
+    assert_eq!(model.reserved_by(&day), 0);
+    assert_eq!(model.try_spent_by(&day), Ok(5));
+    assert_eq!(script.asked().len(), 2);
+    host.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_local_refusal_cannot_spend_or_consume_the_upload() {
     let dir = tempfile::tempdir().unwrap();

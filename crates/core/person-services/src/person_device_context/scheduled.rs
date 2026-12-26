@@ -1,8 +1,11 @@
 //! An upload or timed review gets one dispatch for this source and obligation. A
 //! provider accepting the request says nothing about completing the work.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "test-support")]
+mod interleaving;
+
+use std::sync::{Arc, Mutex};
+use tilo_lock::MutexRecover as _;
 
 use super::initial::{Attempt, State};
 use serde_json::json;
@@ -116,7 +119,9 @@ struct Dispatch {
     claim: Claim,
     profile: Option<bool>,
     first_profile: Option<[u8; 32]>,
-    started: AtomicBool,
+    started: Mutex<bool>,
+    #[cfg(feature = "test-support")]
+    interleave: std::sync::OnceLock<interleaving::Interleaving>,
 }
 
 pub(super) enum Claim {
@@ -148,7 +153,9 @@ impl ReviewDispatch {
             claim,
             profile,
             first_profile,
-            started: AtomicBool::new(false),
+            started: Mutex::new(false),
+            #[cfg(feature = "test-support")]
+            interleave: std::sync::OnceLock::new(),
         }))
     }
 
@@ -185,7 +192,7 @@ impl ReviewDispatch {
         let Some(proof) = dispatch.first_profile else {
             return Ok(());
         };
-        if !dispatch.started.load(Ordering::Relaxed)
+        if !self.started()
             || dispatch.profile != Some(true)
             || !matches!(&dispatch.claim, Claim::Upload(a) if a.state == State::Fresh)
         {
@@ -228,10 +235,18 @@ impl ReviewDispatch {
         matches!(self.0.claim, Claim::Scheduled(_))
     }
 
+    fn started(&self) -> bool {
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = self.0.interleave.get() {
+            gate.reading(&self.0.started);
+        }
+        *self.0.started.lock_recover()
+    }
+
     pub(super) fn owns(&self, attempt: &Attempt) -> bool {
         matches!(&self.0.claim, Claim::Upload(a)
             if a.id == attempt.id && a.workspace == attempt.workspace
-                && (a.state == attempt.state || self.0.started.load(Ordering::Relaxed)))
+                && (a.state == attempt.state || self.started()))
     }
 
     /// Recheck the retry's original scope both before provider handoff
@@ -304,7 +319,7 @@ impl ReviewDispatch {
         }
         // Serialize all stages with sync and withdrawal. Only the claim is
         // shared. Permission to use an earlier source is never cached.
-        if dispatch.started.load(Ordering::Relaxed) {
+        if self.started() {
             if self.update_only() {
                 return Ok(false);
             }
@@ -324,7 +339,16 @@ impl ReviewDispatch {
                     }
                 });
         }
-        let (first, _, _) = services.inner.device_context.mutate_strict(
+        #[cfg(feature = "test-support")]
+        let watch = dispatch
+            .interleave
+            .get()
+            .map(|_| services.device_context_changes());
+        // A classifier can read Sent straight from disk without taking the
+        // person lock. Make its ownership check wait for this write's result.
+        // Another worker, even for the same attempt, has a different lock.
+        let mut started = dispatch.started.lock_recover();
+        let (first, _, changed) = services.inner.device_context.mutate_strict_quiet(
             person,
             &services.device_context_meta_path(person),
             MAX_META_STORE_BYTES,
@@ -372,7 +396,15 @@ impl ReviewDispatch {
                 Ok((true, true))
             },
         )?;
-        dispatch.started.store(first, Ordering::Relaxed);
+        #[cfg(feature = "test-support")]
+        if let (Some(gate), Some(watch)) = (dispatch.interleave.get(), watch) {
+            gate.committed(matches!(watch.has_changed(), Ok(false)));
+        }
+        *started = first;
+        drop(started);
+        if changed {
+            services.inner.device_context.notify();
+        }
         drop(guard);
         Ok(first)
     }

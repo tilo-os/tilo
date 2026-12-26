@@ -1546,8 +1546,20 @@ impl DistillRunner<'_> {
         input: impl Into<handoff::Input>,
         max_output_tokens: u32,
     ) -> Option<String> {
+        #[cfg(feature = "test-support")]
+        if let (Prompt::Profile(_, ordinal @ 1..=3, _), Some(dispatch)) =
+            (&prompt, &self.pending.dispatch)
+        {
+            dispatch
+                .before_classifier(&PersonServices::of(&self.host.workspaces), *ordinal)
+                .await;
+        }
         if !self.is_current().await {
             return None;
+        }
+        #[cfg(feature = "test-support")]
+        if let (Prompt::Profile(_, 1 | 2, _), Some(dispatch)) = (&prompt, &self.pending.dispatch) {
+            dispatch.after_classifier_check().await;
         }
         let (sys_owned, json_object, profile_stage, mut upcoming) = match prompt {
             Prompt::Json(text) => (text.to_owned(), true, None, Vec::new()),

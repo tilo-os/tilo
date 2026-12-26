@@ -385,6 +385,8 @@ pub trait ReviewConsent: Send + Sync {
 
 #[derive(Default)]
 pub(crate) struct DeviceContextRuntime {
+    #[cfg(feature = "test-support")]
+    interleave: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
     people: Mutex<HashMap<[u8; 32], PersonDeviceRuntime>>,
     review_consent: Mutex<Option<std::sync::Weak<dyn ReviewConsent>>>,
 }

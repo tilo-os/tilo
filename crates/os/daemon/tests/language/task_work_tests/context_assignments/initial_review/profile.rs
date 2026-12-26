@@ -322,7 +322,16 @@ fn a_paused_assistant_keeps_membership_and_receives_the_latest_mac_fact_after_re
 
 #[test]
 fn replacing_an_offer_keeps_the_profile_but_changing_the_note_does_not() {
-    host::run(|host| async move {
+    check_replaced_offer(false);
+}
+
+#[test]
+fn a_parallel_classifier_observing_sent_belongs_to_the_same_retry() {
+    check_replaced_offer(true);
+}
+
+fn check_replaced_offer(interleave: bool) {
+    host::run(move |host| async move {
         let (owner, model, hash) = first_upload(&host, true).await;
         failed_review(&host).await;
         let old = offer(&owner).await;
@@ -333,6 +342,9 @@ fn replacing_an_offer_keeps_the_profile_but_changing_the_note_does_not() {
         assert_ne!(old, renewed);
         reject(&owner, old, "superseded").await;
         profile(&model.script, true);
+        let publication = interleave.then(|| {
+            super::PersonServices::of(host.daemon().workspaces()).interleave_profile_claim()
+        });
         call(&owner, context::target(context::DISTILL), renewed.clone()).await;
         failed_review(&host).await;
         let failed = offer(&owner).await;
@@ -340,6 +352,23 @@ fn replacing_an_offer_keeps_the_profile_but_changing_the_note_does_not() {
         assert!(facts(&owner).await.facts.is_empty());
         assert_eq!(model.script.asked().len(), 12);
         assert_eq!(balance(&host), (12, 0));
+        if let Some(mut publication) = publication {
+            assert!(
+                publication.try_recv().unwrap(),
+                "claim exposed before ownership"
+            );
+            let calls = model.script.asked();
+            for stage in ["Stage 2A", "Stage 2B", "Stage 2C"] {
+                assert_eq!(
+                    calls[6..9]
+                        .iter()
+                        .filter(|call| words(&call.request, Role::System).contains(stage))
+                        .count(),
+                    1,
+                    "expected one {stage} classifier before graph synthesis"
+                );
+            }
+        }
 
         let quick = Reply::text(r#"{"callsToAction":[]}"#).costing(1);
         model.script.then(quick.clone());
