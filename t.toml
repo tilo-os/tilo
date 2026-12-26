@@ -4910,6 +4910,22 @@ egress = { to = ["code.tilo.so:443"], pinned = true }
 needs = ["font-seed", "test-assets"]
 default = false
 
+# The ticket and workspace tests run the device service in process. The
+# first-app test starts its own test binary as the client. None needs the
+# launcher or tilolang host that the full runtime suite builds.
+[[cargo]]
+name = "device-login"
+tool = "nextest"
+on = ["dispatch"]
+requires = ["arch=x86_64"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+wrapper = ["bash", "tools/ci/nextest.sh"]
+unify = "workspace-unify"
+packages = ["tilo-runtime"]
+args = ["--locked", "--profile", "ci", "--lib", "-E", "test(device::ticket_tests::) or test(device::app_listing_tests::)"]
+isolation = { nested = ["tilo-runtime"] }
+needs = ["font-seed", "test-assets"]
+
 # Walk first login in the session. The device runs in process, while the
 # desktop opens the installed apps with the same launcher and host as CI.
 [[cargo]]

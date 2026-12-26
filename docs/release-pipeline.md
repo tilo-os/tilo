@@ -99,12 +99,14 @@ For first-login changes, pick the smallest check that exercises the change.
 | --- | --- |
 | How the installer reads setup files from media | `t test suite-os --test os/tests/setup_handoff_transport.sh` |
 | Sign-in, one-time codes or resuming setup after a restart | `t test setup-startup` |
+| Adding another computer with a ticket and opening its workspaces | `t test device-login/tilo-runtime` |
 | Opening apps from the desktop during setup | `t test setup-walk/tilo-session` |
 
 The startup check runs the session and onboarding library tests with temporary
-identities. The walk also builds the launcher and app host. Neither proves a
-device boots from a particular disk. For that, use the hardware profile and
-record the result on the device.
+identities. The device login check runs the device service in process and
+uses the test binary as the client for first app launch. The desktop walk
+builds the launcher and app host. To verify boot from a particular disk,
+use the hardware profile and record the result on the device.
 
 Pull requests use the cheapest job that proves the affected boundary:
 
