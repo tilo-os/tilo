@@ -144,23 +144,14 @@ pub(super) fn browser_items(items: Vec<Item>) -> impl Iterator<Item = Item> {
 
 /// The folders of `review`: those it lists by their paths.
 fn folders(review: &Review) -> Review {
-    let selected: BTreeMap<_, _> = review
+    let mut items = Vec::new();
+    for folder in review
         .items
         .iter()
-        .filter(|item| item.chosen && item.kind == "folder" && item.key.starts_with('/'))
-        .map(|item| (Path::new(&item.key), item))
-        .collect();
-    let mut items = Vec::new();
-    for (&path, &item) in &selected {
-        // A person may also choose the enclosing folder. Copy its contents once.
-        if path
-            .ancestors()
-            .skip(1)
-            .any(|parent| selected.contains_key(parent))
-        {
-            continue;
-        }
-        let mut item = item.clone();
+        .filter(|item| item.kind == "folder" && item.key.starts_with('/'))
+    {
+        let path = Path::new(&folder.key);
+        let mut item = folder.clone();
         if let Ok(relative) = path.strip_prefix(&review.handle)
             && relative.components().count() > 1
         {
@@ -175,48 +166,70 @@ fn folders(review: &Review) -> Review {
     }
 }
 
-/// What the home `old` kept, as one review.
-#[must_use]
-pub fn review_of(old: &OldHome, source: &str) -> Review {
-    let mut review = Review {
-        source: source.to_owned(),
-        title: format!("What {} kept", old.label()),
-        handle: old.home.display().to_string(),
-        items: Vec::new(),
-        unreadable: Vec::new(),
-        live: Vec::new(),
+/// Count a folder only up to the next independently selectable folder.
+fn reviewed_folders(old: &OldHome, transfer: bool) -> Vec<Item> {
+    let windows = if old.os == old_system::Os::Windows && !transfer {
+        super::windows::on_disk(&old.home)
+    } else {
+        Vec::new()
     };
-    let items = &mut review.items;
-    for (path, familiar) in old.folders() {
+    let folders = old.folders();
+    let tree = files::DiskFolders {
+        local: Local {
+            home: old.home.clone(),
+        },
+        roots: folders
+            .iter()
+            .map(|(path, _)| path.clone())
+            .chain(windows.iter().map(|item| PathBuf::from(&item.key)))
+            .collect(),
+    };
+    let mut items = Vec::with_capacity(folders.len());
+    for (path, familiar) in folders {
         let title = path
             .strip_prefix(&old.home)
             .unwrap_or(&path)
             .to_string_lossy();
-        items.push(files::item(
-            &old.home,
+        items.push(files::folder_item(
+            &tree,
             &path.to_string_lossy(),
             &title,
             familiar,
         ));
     }
-    // Imager copies folders by name. A selected folder that happens to
-    // resemble an app profile does not authorize discovery of its accounts.
-    if old_system::is_transfer_home(&old.home) {
-        return review;
-    }
-    let unreadable = &mut review.unreadable;
-    if old.os == old_system::Os::Windows {
-        // A folder Windows keeps is listed once, as what Windows keeps it as.
-        for item in super::windows::on_disk(&old.home) {
-            match items.iter_mut().find(|known| known.key == item.key) {
-                Some(known) => {
-                    known.title = item.title;
-                    known.note = item.note;
-                }
-                None => items.push(item),
+
+    // A folder Windows keeps is listed once, as what Windows keeps it as.
+    for item in windows {
+        match items.iter_mut().find(|known| known.key == item.key) {
+            Some(known) => {
+                known.title = item.title;
+                known.note = item.note;
             }
+            None => items.push(item),
         }
     }
+    items
+}
+
+/// What the home `old` kept, as one review.
+#[must_use]
+pub fn review_of(old: &OldHome, source: &str) -> Review {
+    let transfer = old_system::is_transfer_home(&old.home);
+    let mut review = Review {
+        source: source.to_owned(),
+        title: format!("{} on {}", old.person, old.os.label()),
+        handle: old.home.display().to_string(),
+        items: reviewed_folders(old, transfer),
+        unreadable: Vec::new(),
+        live: Vec::new(),
+    };
+    // A folder in an Imager transfer that resembles an app profile
+    // does not authorize discovery of its accounts.
+    if transfer {
+        return review;
+    }
+    let items = &mut review.items;
+    let unreadable = &mut review.unreadable;
     let browsers = super::browsers::review(&old.home, &old.home.join(".config"));
     unreadable.extend(browsers.unreadable);
     review.live = browsers.live;
@@ -449,8 +462,15 @@ impl Source for Disk {
         if !folders.chosen().is_empty() {
             let sink = sink.ok_or_else(|| anyhow!("files have nowhere to go"))?;
             files::land(
-                &Local {
-                    home: old.home.clone(),
+                &files::DiskFolders {
+                    local: Local {
+                        home: old.home.clone(),
+                    },
+                    roots: folders
+                        .items
+                        .iter()
+                        .map(|item| old.home.join(&item.key))
+                        .collect(),
                 },
                 &folders,
                 sink,
