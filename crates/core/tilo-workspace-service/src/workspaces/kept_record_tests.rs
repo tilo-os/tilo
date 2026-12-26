@@ -49,3 +49,25 @@ async fn a_record_is_read_whole_once_however_often_it_is_written() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_reader_checks_again_when_its_write_fell_out_of_the_queue() {
+    use super::{ResourceWrite, Woken, arrival};
+
+    let (writes, mut reader) = tokio::sync::broadcast::channel(1);
+    for record in ["devices", "another"] {
+        writes
+            .send(ResourceWrite {
+                workspace: "own".into(),
+                app: "tilo.devices".into(),
+                record: record.into(),
+                together: std::sync::Arc::default(),
+            })
+            .unwrap();
+    }
+    drop(writes);
+    assert!(matches!(
+        arrival(None, &mut reader, ("own", "tilo.devices", "devices")).await,
+        Woken::Wrote
+    ));
+}
