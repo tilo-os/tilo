@@ -332,6 +332,8 @@ tilo_test_env::scenario! {
             ("armsom,sige7", "rk3588", "ArmSoM Sige7"),
             ("pine64,quartz64-a", "rk3566", "PINE64 Quartz64 Model A"),
             ("pine64,quartz64-b", "rk3566", "PINE64 Quartz64 Model B"),
+            ("pine64,soquartz-cm4io", "rk3566", "PINE64 SOQuartz on CM4 IO"),
+            ("radxa,cm3-io", "rk3566", "Radxa CM3 on CM3 IO"),
             ("radxa,rock-3c", "rk3566", "Radxa ROCK 3C"),
             ("radxa,zero-3e", "rk3566", "Radxa ZERO 3E"),
             ("radxa,zero-3w", "rk3566", "Radxa ZERO 3W"),

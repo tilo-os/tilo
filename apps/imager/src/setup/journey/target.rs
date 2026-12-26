@@ -114,41 +114,7 @@ fn select_profile(
     // The architecture can still default to the host that writes the drive.
     // A known board must not fall through to that host's generic image.
     let board_id = board.trim().to_ascii_lowercase();
-    if [
-        "Raspberry Pi",
-        "Raspberry Pi Foundation",
-        "Raspberry Pi Ltd",
-        "Raspberry Pi Trading Ltd",
-        "Orange Pi",
-        "Xunlong",
-        "FriendlyELEC",
-        "FriendlyARM",
-        "ArmSoM",
-        "Cool Pi",
-        "CoolPi",
-        "Indiedroid",
-    ]
-    .iter()
-    .any(|s| vendor.eq_ignore_ascii_case(s))
-        || board_id.starts_with("raspberrypi,")
-        || board_id.starts_with("xunlong,orangepi-")
-        || board_id.starts_with("friendlyarm,")
-        || board_id.starts_with("coolpi,")
-        || board_id.starts_with("indiedroid,")
-        || board_id.starts_with("armsom,")
-        || board_id.starts_with("hardkernel,odroid-")
-        || (vendor.eq_ignore_ascii_case("Hardkernel")
-            && model.to_ascii_lowercase().starts_with("odroid-"))
-        || board_id.starts_with("pine64,quartz64-")
-        || (vendor.eq_ignore_ascii_case("PINE64")
-            && model.to_ascii_lowercase().starts_with("quartz64"))
-        || board_id.starts_with("radxa,rock-")
-        || board_id.starts_with("radxa,zero-")
-        || (vendor.eq_ignore_ascii_case("Radxa")
-            && ["rock", "zero"]
-                .iter()
-                .any(|prefix| model.to_ascii_lowercase().starts_with(prefix)))
-    {
+    if hardware_report::requires_board_media(vendor, model, &board_id) {
         return Err("installer-preview-target-sd-board");
     }
     if hardware_report::is_apple_silicon(architecture, vendor, model, variant)

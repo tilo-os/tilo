@@ -129,6 +129,55 @@ impl DestinationIdentity {
     }
 }
 
+/// A partial board identity can rule out generic media even when it cannot
+/// identify a carrier or revision precisely enough to recommend a disk.
+#[must_use]
+pub fn requires_board_media(vendor: &str, model: &str, board: &str) -> bool {
+    let board = board.trim().to_ascii_lowercase();
+    if sd_board(&board).is_some() {
+        return true;
+    }
+    let vendor = vendor.trim().to_ascii_lowercase();
+    let model = model.trim().to_ascii_lowercase();
+    let family = match vendor.as_str() {
+        "raspberry pi"
+        | "raspberry pi foundation"
+        | "raspberry pi ltd"
+        | "raspberry pi trading ltd"
+        | "orange pi"
+        | "xunlong"
+        | "friendlyelec"
+        | "friendlyarm"
+        | "armsom"
+        | "cool pi"
+        | "coolpi"
+        | "indiedroid" => true,
+        "hardkernel" => model.starts_with("odroid-"),
+        "pine64" => model.starts_with("quartz64") || model.starts_with("soquartz"),
+        "radxa" => ["rock", "zero", "cm3", "compute module 3"]
+            .iter()
+            .any(|prefix| model.starts_with(prefix)),
+        _ => false,
+    };
+    family
+        || [
+            "raspberrypi,",
+            "xunlong,orangepi-",
+            "friendlyarm,",
+            "coolpi,",
+            "indiedroid,",
+            "armsom,",
+            "hardkernel,odroid-",
+            "pine64,quartz64-",
+            "pine64,soquartz",
+            "radxa,rock-",
+            "radxa,zero-",
+            "radxa,cm3",
+        ]
+        .iter()
+        .any(|prefix| board.starts_with(prefix))
+}
+
 // A compute module cannot identify its carrier, and a generic Pi 5
 // compatible does not identify the silicon revision.
 pub(super) fn sd_board(board: &str) -> Option<(&'static str, &'static str, Option<&'static str>)> {
@@ -159,6 +208,8 @@ pub(super) fn sd_board(board: &str) -> Option<(&'static str, &'static str, Optio
         "armsom,sige7" => ("ArmSoM", "Sige7", Some("armsom-sige7")),
         "pine64,quartz64-a" => ("PINE64", "Quartz64 Model A", Some("quartz64-a")),
         "pine64,quartz64-b" => ("PINE64", "Quartz64 Model B", Some("quartz64-b")),
+        "pine64,soquartz-cm4io" => ("PINE64", "SOQuartz on CM4 IO", Some("soquartz-cm4")),
+        "radxa,cm3-io" => ("Radxa", "CM3 on CM3 IO", Some("radxa-cm3-io")),
         "radxa,rock-3c" => ("Radxa", "ROCK 3C", Some("rock-3c")),
         "radxa,zero-3e" => ("Radxa", "ZERO 3E", Some("radxa-zero-3e")),
         "radxa,zero-3w" => ("Radxa", "ZERO 3W", Some("radxa-zero-3w")),
