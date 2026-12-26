@@ -201,18 +201,28 @@ pub(in crate::agents) async fn briefing_model(
 
 impl BriefingModel {
     /// Only release the pinned answerer with the matching one-call claim.
+    /// Keep the spending day and prior that were bound to this answerer.
     pub(in crate::agents) async fn update_answerer(
         self,
         services: &PersonServices,
         update: &ReviewDispatch,
-    ) -> Option<ModelAnswerer> {
+    ) -> Option<(ModelAnswerer, Spender, u64)> {
         update
             .matches_update_route(services, &self.options.route)
             .await
             .then(|| {
-                self.selected
-                    .model
-                    .for_scheduled_review(Some(update.clone()))
+                let Selected {
+                    model,
+                    agent,
+                    spender,
+                    ..
+                } = self.selected;
+                let prior = agent.spent_on(&spender.day);
+                (
+                    model.for_scheduled_review(Some(update.clone())),
+                    spender,
+                    prior,
+                )
             })
     }
 

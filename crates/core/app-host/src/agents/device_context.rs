@@ -1465,13 +1465,14 @@ impl DistillRunner<'_> {
         + Send
         + 'static,
     ) -> Option<Result<T, ModelRefusal>> {
-        let (spender, prior) = super::spending_day(self.workspace, self.assistant, self.day);
         let (workspaces, workspace_id, keeper) =
             (self.host.workspaces.clone(), self.workspace_id, self.keeper);
         let dispatch = self.pending.dispatch.clone();
         // An explicitly reviewed update cannot use the fast-model search or
         // fall back to another provider. Resolve the same pinned Task answerer.
-        let reviewed = if let Some(update) = dispatch.as_ref().filter(|d| d.update_only()) {
+        let (reviewed, spender, prior) = if let Some(update) =
+            dispatch.as_ref().filter(|d| d.update_only())
+        {
             let selected = super::assistant::briefing_model(
                 &workspaces,
                 self.workspace,
@@ -1481,13 +1482,13 @@ impl DistillRunner<'_> {
             )
             .await
             .ok()?;
-            Some(
-                selected
-                    .update_answerer(&PersonServices::of(&workspaces), update)
-                    .await?,
-            )
+            let (answerer, spender, prior) = selected
+                .update_answerer(&PersonServices::of(&workspaces), update)
+                .await?;
+            (Some(answerer), spender, prior)
         } else {
-            None
+            let (spender, prior) = super::spending_day(self.workspace, self.assistant, self.day);
+            (None, spender, prior)
         };
         let joined = tokio::task::spawn_blocking(move || {
             let services = PersonServices::of(&workspaces);
@@ -1593,23 +1594,30 @@ impl DistillRunner<'_> {
                         }
                         output = output.min(upcoming.first()?.output);
                     }
-                    Some(theirs.json_object(json_object).say_blocking(
-                        (&sys_owned, &input),
-                        output,
-                        later(DISTILL_TIME),
-                        &|| false,
-                    ))
+                    // The pinned Task model can be resolved after midnight.
+                    // Reconcile on its reservation day even if the answer is late.
+                    Some(
+                        theirs
+                            .json_object(json_object)
+                            .say_blocking(
+                                (&sys_owned, &input),
+                                output,
+                                later(DISTILL_TIME),
+                                &|| false,
+                            )
+                            .map(|answer| (answer, payer.day.clone())),
+                    )
                 },
             )
             .await?;
         match reply {
-            Ok(answer) => {
+            Ok((answer, day)) => {
                 if answer.response.cost_micros > 0 {
                     self.host
                         .charge(
                             self.workspace,
                             self.assistant,
-                            self.day,
+                            &day,
                             answer.response.cost_micros,
                         )
                         .await;
@@ -3422,7 +3430,10 @@ mod tests {
             Arc::new(TestProvider::new()),
             Arc::new(FixedKeys),
         );
-        let day = today();
+        // An ordinary review keeps its original payer even if midnight passes
+        // before settlement. Never read a fresh day when recording the answer.
+        let current = tilo_local_time::today();
+        let day = current.yesterday().unwrap().to_string();
         let runner = DistillRunner {
             host: &agents,
             workspace: &workspace,
@@ -3450,6 +3461,11 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(after.spent_on(&day), 1_800);
+        assert_eq!(after.spent_on(&current.to_string()), 0);
+        let model = services.workspace_model(runner.workspace_id, Interaction::Task);
+        let (payer, _) = super::super::spending_day(&workspace, &assistant, &day);
+        assert_eq!(model.try_spent_by(&payer).unwrap(), after.spent_on(&day));
+        assert_eq!(model.reserved_by(&payer), 0);
     }
 
     #[test]
