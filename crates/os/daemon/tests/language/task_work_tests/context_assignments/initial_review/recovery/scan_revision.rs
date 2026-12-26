@@ -1,5 +1,6 @@
 //! The Mac can lose a reply and redeliver the very same signed invocation.
 //! A cold host must enforce a later withdrawal even without its replay cache.
+mod lifetimes;
 use super::*;
 
 async fn accepted(owner: &Member, request: &InvokeRequest) -> Value {

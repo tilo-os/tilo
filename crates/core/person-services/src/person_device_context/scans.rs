@@ -11,6 +11,9 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod tests;
+
 /// Only live slots carry proof of continuity. Never retain a device id, a
 /// signer or an evidence digest as a tombstone after forgetting the slot.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
