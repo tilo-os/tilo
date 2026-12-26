@@ -38,6 +38,11 @@ struct MacContextScope: Equatable {
     }
 
     @MainActor
+    func beginScan(using engine: TiloEngine) async throws -> TiloEngine.MacScan {
+        try await engine.beginMacScan(person: person, workspace: workspace, deviceId: deviceID)
+    }
+
+    @MainActor
     func hold(_ held: Bool, using engine: TiloEngine) async throws -> DeviceContextStatusDTO {
         try await engine.setDeviceOnboardingHold(held, person: person, workspace: workspace)
     }
@@ -493,8 +498,14 @@ public final class MacContextCoordinator {
     // MARK: Scraping & Syncing
 
     public func scanAndSyncNow() async throws {
+        try await scanAndSyncNow(collect: localStarted ? collectScan : nil)
+    }
+
+    typealias CollectScan = @MainActor (MacContextScope, Set<MacContextSource>, Bool) async throws -> SyncDeviceContextPayload
+
+    func scanAndSyncNow(collect: CollectScan?) async throws {
         guard let scope = current else { return }
-        try await scan(in: scope)
+        if let collect { try await scan(in: scope, collect: collect) }
         // The first saved upload can be waiting for approval without a worker
         // or a retry grant. Read the offer just as we do on a later visit.
         if current == scope, !state.hasCompletedOnboardingStep, state.distillationPending,
@@ -503,14 +514,14 @@ public final class MacContextCoordinator {
         }
     }
 
-    private func scan(in scope: MacContextScope) async throws {
-        guard current == scope, localStarted, state.allowsLocalContext, !state.isScanning,
+    private func scan(in scope: MacContextScope, collect: @escaping CollectScan) async throws {
+        guard current == scope, state.allowsLocalContext, !state.isScanning,
               !readingStatus, !continuing, !state.enabledSources.isEmpty else { return }
         let id = UUID()
         scanID = id
         publish { $0.isScanning = true; $0.lastError = nil }
         let task = Task { @MainActor in
-            try await self.performScan(in: scope)
+            try await self.performScan(in: scope, collect: collect)
         }
         scanTask = task
         defer {
@@ -522,13 +533,13 @@ public final class MacContextCoordinator {
         try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
-    private func performScan(in scope: MacContextScope) async throws {
-        guard let latest = try? await scope.status(using: engine), current == scope,
+    private func performScan(in scope: MacContextScope, collect: CollectScan) async throws {
+        guard let scan = try? await scope.beginScan(using: engine), current == scope,
               await verifyPrimary(), current == scope else {
             if current == scope { unavailable() }
             return
         }
-        applyRemoteStatus(latest)
+        applyRemoteStatus(scan.status)
         guard state.allowsLocalContext else { return }
         // Check before holding the introduction or starting any collector.
         // A failed check must never silently select an unmarked Notes scan.
@@ -546,18 +557,39 @@ public final class MacContextCoordinator {
                 applyRemoteStatus(held); return
             }
             introHeld = true
-            if support != nil, !(await verifyPrimary()) { throw TiloEngine.Problem.noAnswer }
+            guard await verifyPrimary() else { throw TiloEngine.Problem.noAnswer }
         }
         try Task.checkCancellation()
         guard current == scope, state.allowsLocalContext, state.enabledSources == enabled,
               scope.attempt(in: defaults) == nil else { return }
+        let payload = try await collect(scope, enabled, support != nil)
+        do {
+            func stillCurrent() async -> Bool {
+                guard current == scope, await verifyPrimary() else { return false }
+                return current == scope && state.allowsLocalContext && state.enabledSources == enabled && scope.attempt(in: defaults) == nil
+            }
+            try Task.checkCancellation()
+            guard current == scope, payload.enabledSources == enabled.map(\.rawValue).sorted() else { throw TiloEngine.Problem.noAnswer }
+            let status = try await engine.syncDeviceContext(payload, noteOriginSupport: support, scan: scan, verifyPrimary: stillCurrent)
+            guard current == scope else { return }
+            guard !status.hasContext || scope.acknowledgesSnapshot(status) else { unavailable(); return }
+            applyRemoteStatus(status)
+            if state.isAnalyzing { pollDistillationCompletion() }
+        } catch {
+            guard current == scope else { throw CancellationError() }
+            publish { $0.lastError = error.localizedDescription }; throw error
+        }
+    }
+
+    private func collectScan(in scope: MacContextScope, enabled: Set<MacContextSource>,
+                             includeDirectNoteOrigin: Bool) async throws -> SyncDeviceContextPayload {
         let devId = deviceId, grants = confirmedGrants
         var result = await Task.detached(priority: .utility) {
             var environment = MacContextScraper.Environment()
-            environment.includeDirectNoteOrigin = support != nil
+            environment.includeDirectNoteOrigin = includeDirectNoteOrigin
             return await MacContextScraper.scrape(deviceId: devId, enabledSources: enabled, environment: environment, confirmedGrants: grants)
         }.value
-        guard current == scope else { return }
+        guard current == scope else { throw CancellationError() }
 
         lastContactsLookup.removeAll()
         if let contacts = result.payload.sections.contacts {
@@ -569,7 +601,7 @@ public final class MacContextCoordinator {
             lastContactsLookup = lookup
         }
         await refreshDiscoveredBackups()
-        guard current == scope else { return }
+        guard current == scope else { throw CancellationError() }
         if !extractedBackups.isEmpty {
             result.itemCounts = MacContextScraper.mergeBackupExtractions(Array(extractedBackups.values), enabledSources: enabled, into: &result.payload)
         }
@@ -631,7 +663,7 @@ public final class MacContextCoordinator {
                     aiChats, projects
                 )
             }.value
-            guard current == scope else { return }
+            guard current == scope else { throw CancellationError() }
             if includeFiles { rememberProjects(extra.3) }
             if enabled.contains(.profile) {
                 result.payload.sections.profile?.longitudinalReport = extra.0
@@ -645,19 +677,7 @@ public final class MacContextCoordinator {
         result.payload.contentHash = MacContextScraper.computeContentHash(sections: result.payload.sections, enabledSources: result.payload.enabledSources)
 
         publish { $0.permissions = result.permissions; $0.itemCounts = result.itemCounts }
-        do {
-            if support != nil, !(await verifyPrimary()) { throw TiloEngine.Problem.noAnswer }
-            try Task.checkCancellation()
-            guard current == scope, state.enabledSources == enabled else { return }
-            let status = try await engine.syncDeviceContext(result.payload, noteOriginSupport: support)
-            guard current == scope else { return }
-            guard !status.hasContext || scope.acknowledgesSnapshot(status) else { unavailable(); return }
-            applyRemoteStatus(status)
-            if state.isAnalyzing { pollDistillationCompletion() }
-        } catch {
-            guard current == scope else { throw CancellationError() }
-            publish { $0.lastError = error.localizedDescription }; throw error
-        }
+        return result.payload
     }
 
     // MARK: Discovery requested by “Find on this Mac”

@@ -1,0 +1,276 @@
+#if os(macOS)
+import AssistantCore
+@testable import AssistantMacContext
+import ShellCore
+@testable import TiloLive
+import WebKit
+import XCTest
+
+/// The real coordinator, document-start script, native entry and page peer.
+/// Only the collector and the peer's in-memory session are fixtures.
+@MainActor
+final class MacScanRevisionTests: XCTestCase {
+    private let suite = "tilo.scan." + UUID().uuidString
+    private let owner = String(repeating: "7d", count: 32)
+    private let revision = String(repeating: "0bc9", count: 16)
+    private var engine: TiloEngine!
+    private var coordinator: MacContextCoordinator!
+    private var primary = true
+
+    override func tearDown() async throws {
+        coordinator?.suspend()
+        engine?.leave()
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+    }
+
+    private func open(_ sources: [String] = ["reminders"], version: Int = 3) async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set("studio", forKey: "TiloMacContextDeviceId")
+        defaults.set(sources, forKey: "TiloMacContextEnabledSources")
+        let site = "https://tilo.test"
+        engine = TiloEngine(settings: try ShellSettings(site: site), store: .keepsNothing)
+        engine.loads = { _ in }
+        coordinator = MacContextCoordinator(engine: engine, defaults: defaults) { XCTAssertFalse($0.localStarted) }
+        engine.view.loadHTMLString("""
+            <!doctype html><html>
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:">
+            <script type="importmap">\(try MacAnalysisPeer.imports.get())</script>
+            <span id="status"></span><div id="semantics"></div>
+            <script type="module">
+            window.tiloMount = {semantics:document.getElementById('semantics')};
+            const person = '\(owner)', workspace = 'press';
+            const unknown = () => { throw Error('unanswered'); };
+            window.records = {full:\(version), sent:[]};
+            if (records.full === 3) records.revision = 'a'.repeat(64);
+            const empty = {devices:[],hasContext:false,lifeSummary:'',distillationPending:false,briefingReady:false,introHeld:false};
+            const done = value => ({output:{value}});
+            const device = {async invoke({provider,address:{resource,action}}, args) {
+              if (provider !== 'so.tilo.assistant' || resource !== 'assistant.context') return unknown();
+              if (action === 'status' && args === null) return done({...empty, scanRevision:records.revision});
+              if (action === 'distill' && args.holdIntro === true && Object.keys(args).length === 1)
+                return done({...empty,introHeld:true,scanRevision:'c'.repeat(64)});
+              if (action === 'analysis-offer' && args.checkNoteOrigin === 'appleNotes' && !records.denyOrigin)
+                return done({state:'noteOriginSupported',version:3,noteOrigin:'appleNotes'});
+              if (action !== 'sync') return unknown();
+              records.sent.push(args);
+              if (records.lost) return unknown();
+              if (records.change) records.revision = 'd'.repeat(64);
+              if (records.retire) records.retired = true;
+              return done({...empty,scanRevision:records.badReply ? null : 'e'.repeat(64)});
+            }};
+            \(MacAnalysisPeer.start)
+            location.hash = '#/w/press/so.tilo.chat';
+            Object.assign(document.documentElement.dataset,{arrival:'done',entry:'open'});
+            </script></html>
+            """, baseURL: URL(string: site + "/app/"))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while ContinuousClock.now < deadline {
+            if case .open = engine.state { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard case .open = engine.state else { throw TiloEngine.Problem.notOpen }
+        coordinator.handleSignedIn(personID: owner, workspaceID: "press") { [weak self] in self?.primary == true }
+        while coordinator.currentState.contextCheck == .checking, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(coordinator.currentState.allowsLocalContext)
+        try await run("records.revision = '\(revision)'")
+    }
+
+    @discardableResult
+    private func run(_ script: String) async throws -> String {
+        try await engine.view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? String ?? ""
+    }
+
+    private func sent() async throws -> [JSON] {
+        let body = try await run("return JSON.stringify(records.sent)")
+        return try XCTUnwrap(JSON(text: body)?.array)
+    }
+
+    private func payload(notes: Bool = false, large: Bool = false) -> SyncDeviceContextPayload {
+        var sections = DeviceContextSectionsPayload()
+        let text = large ? String(repeating: "a", count: 300_000) : "Proof by Friday"
+        sections.reminders = [.init(title: "Print proofs", list: "Studio", notesExcerpt: text)]
+        let enabled = notes ? ["notes", "reminders"] : ["reminders"]
+        if notes {
+            var note = DeviceNotePayload(title: "Workshop", folder: "Studio", modifiedIso: "", excerpt: text)
+            note.origin = .appleNotes
+            sections.notes = [note]
+        }
+        return .init(deviceId: "studio", deviceName: "Studio", platform: "macos", osVersion: "",
+            contentHash: MacContextScraper.computeContentHash(sections: sections, enabledSources: enabled),
+            enabledSources: enabled, clearDisabled: true, sections: sections)
+    }
+
+    func testOnlyManualScanUsesItsFirstReadAndGenericUploadsCannotInheritIt() async throws {
+        try await open()
+        await coordinator.refreshRemoteStatus()
+        try await run("records.revision = 'f'.repeat(64)")
+        let original = payload()
+        try await coordinator.scanAndSyncNow { _, sources, marked in
+            XCTAssertEqual(sources, [.reminders])
+            XCTAssertFalse(marked)
+            return original
+        }
+        var expected = try XCTUnwrap(JSON.encode(original).object)
+        expected["scanRevision"] = .string(String(repeating: "f", count: 64))
+        let actual = try await sent()
+        XCTAssertEqual(actual, [.object(expected)])
+        let calls = try await run("return wire.join(',')")
+        XCTAssertEqual(calls, "status,observe:status,status,observe:status,status,observe:status,distill,status,observe:status,sync")
+        var phone = original
+        phone.platform = "ios"
+        phone.clearDisabled = false
+        _ = try await engine.syncDeviceContext(phone)
+        var delta = original
+        delta.clearDisabled = false
+        delta.baseHash = "server-hash"
+        _ = try await engine.syncDeviceContext(delta)
+        let all = try await sent()
+        XCTAssertEqual(Array(all.dropFirst()), [try JSON.encode(phone), try JSON.encode(delta)])
+        let defaults = UserDefaults.standard.persistentDomain(forName: suite)
+        XCTAssertFalse(String(describing: defaults).contains(String(repeating: "f", count: 64)))
+    }
+
+    func testEveryPartUsesTheFirstObservationAndStillProvesNotes() async throws {
+        try await open(["reminders", "notes"])
+        let original = payload(notes: true, large: true)
+        try await coordinator.scanAndSyncNow { _, _, marked in
+            XCTAssertTrue(marked)
+            return original
+        }
+        let parts = try await sent()
+        XCTAssertEqual(parts.count, 2)
+        for (index, part) in parts.enumerated() {
+            XCTAssertEqual(part["scanRevision"], .string(revision))
+            XCTAssertEqual(part["transfer"]?["index"], .number(Double(index)))
+            XCTAssertEqual(part["transfer"]?["id"], parts.first?["transfer"]?["id"])
+            XCTAssertEqual(part["contentHash"], .string(index == 0 ? "uploading" : original.contentHash))
+            XCTAssertNil(part["sections"]?["scanRevision"])
+        }
+        XCTAssertEqual(parts.last?["sections"]?["notes"]?[0]?["origin"], "appleNotes")
+        let writes = try await run("return wire.filter(a=>a !== 'status' && a !== 'observe:status').join(',')")
+        XCTAssertEqual(writes, "analysis-offer,distill,sync,sync")
+    }
+
+    func testLostReplyCannotRepeatOrStripAndNextPressReadsAgain() async throws {
+        try await open()
+        try await run("records.lost = true")
+        let original = payload()
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in original }
+            XCTFail("Lost reply accepted")
+        } catch {}
+        try await run("records.lost = false; records.revision = 'b'.repeat(64)")
+        await coordinator.refreshRemoteStatus()
+        let beforePress = try await sent()
+        XCTAssertEqual(beforePress.map { $0["scanRevision"] }, [.string(revision)])
+        try await coordinator.scanAndSyncNow { _, _, _ in original }
+        let after = try await sent()
+        XCTAssertEqual(after.map { $0["scanRevision"] }, [.string(revision), .string(String(repeating: "b", count: 64))])
+    }
+
+    func testChangedRevisionOrSessionStopsBeforeFinalPart() async throws {
+        try await open(["reminders", "notes"])
+        let original = payload(notes: true, large: true)
+        for cause in ["change", "badReply", "retire"] {
+            try await run("records.sent = []; records.revision = '\(revision)'; records.\(cause) = true")
+            do {
+                try await coordinator.scanAndSyncNow { _, _, _ in original }
+                XCTFail(cause)
+            } catch {}
+            let attempted = try await sent()
+            XCTAssertEqual(attempted.map { $0["contentHash"] }, ["uploading"], cause)
+            XCTAssertEqual(attempted.first?["scanRevision"], .string(revision))
+            try await run("records.\(cause) = false")
+        }
+    }
+
+    func testMalformedOrForeignStatusCannotStartCollection() async throws {
+        try await open()
+        for value in ["null", "false", "42", "''", "'A'.repeat(64)", "'1'.repeat(63)", "'0'.repeat(65)", "'g'.repeat(64)", "[]", "{}"] {
+            try await run("records.revision = \(value)")
+            try await coordinator.scanAndSyncNow { _, _, _ in XCTFail(value); throw CancellationError() }
+            XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable, value)
+            try await run("records.revision = '\(revision)'")
+            await coordinator.refreshRemoteStatus()
+            XCTAssertTrue(coordinator.currentState.allowsLocalContext)
+        }
+        try await run("records.attempt = true; records.foreign = true")
+        try await coordinator.scanAndSyncNow { _, _, _ in XCTFail("Uncorrelated read"); throw CancellationError() }
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        let writes = try await sent()
+        XCTAssertTrue(writes.isEmpty)
+    }
+
+    func testOldPageCanOnlySendTheOldShapeBeforeWithdrawal() async throws {
+        try await open(version: 2)
+        let original = payload()
+        try await coordinator.scanAndSyncNow { _, _, _ in XCTFail("Old entry started a scan"); return original }
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        let calls = try await run("return wire.join(',')")
+        XCTAssertEqual(calls, "status,observe:status,status,observe:status")
+        try await run("delete records.revision")
+        await coordinator.refreshRemoteStatus()
+        try await coordinator.scanAndSyncNow { _, _, _ in original }
+        let writes = try await sent()
+        XCTAssertEqual(writes, [try JSON.encode(original)])
+    }
+
+    func testScanCannotBecomeADeltaOrFollowADifferentDeviceOrOwner() async throws {
+        try await open()
+        let original = payload()
+        var delta = original, other = original, partial = original
+        delta.baseHash = "an-earlier-snapshot"
+        partial.clearDisabled = false
+        other.deviceId = "second-mac"
+        for invalid in [delta, other, partial] {
+            do {
+                try await coordinator.scanAndSyncNow { _, _, _ in invalid }
+                XCTFail("Accepted an unrelated upload")
+            } catch {}
+        }
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in
+                try await self.run("records.move = true")
+                return original
+            }
+            XCTFail("Owner changed after collection")
+        } catch {}
+        let writes = try await sent()
+        XCTAssertTrue(writes.isEmpty)
+    }
+
+    func testAnInterruptedScanDoesNotResumeFromAnUnchangedRoute() async throws {
+        try await open()
+        let original = payload()
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in
+                self.coordinator.suspend()
+                self.coordinator.handleSignedIn(personID: self.owner, workspaceID: "press") { true }
+                return original
+            }
+            XCTFail("Reused an observation after reconnect")
+        } catch is CancellationError {}
+        let writes = try await sent()
+        XCTAssertTrue(writes.isEmpty)
+    }
+
+    func testRevisionCannotReplaceNotesProofOrSurvivePrimaryChange() async throws {
+        try await open(["reminders", "notes"])
+        try await run("records.denyOrigin = true")
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in XCTFail("Missing origin proof"); throw CancellationError() }
+            XCTFail("Unverified Notes")
+        } catch {}
+        try await run("records.denyOrigin = false")
+        let original = payload(notes: true)
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in self.primary = false; return original }
+            XCTFail("Retired primary")
+        } catch {}
+        let writes = try await sent()
+        XCTAssertTrue(writes.isEmpty)
+    }
+}
+#endif

@@ -58,9 +58,32 @@ public struct DeviceContextStatusDTO: Sendable, Equatable, Decodable {
 
     private enum CodingKeys: String, CodingKey {
         case devices, hasContext, lifeSummary, distillationPending, distillationStage, distillationDetail, retryId, briefingReady, introHeld
+        case scanRevision
     }
+
+    // Validate the wire field even on passive reads, but never carry it into
+    // the status that goes to the coordinator, the phone or other callers.
+    fileprivate struct Observation: Decodable {
+        let status: DeviceContextStatusDTO
+        let scanRevision: String?
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            status = try DeviceContextStatusDTO(c)
+            guard c.contains(.scanRevision) else { scanRevision = nil; return }
+            let revision = try c.decode(String.self, forKey: .scanRevision)
+            guard revision.utf8.count == 64, revision.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw DecodingError.dataCorruptedError(forKey: .scanRevision, in: c, debugDescription: "Invalid scan revision")
+            }
+            scanRevision = revision
+        }
+    }
+
     public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Observation(from: decoder).status
+    }
+
+    private init(_ c: KeyedDecodingContainer<CodingKeys>) throws {
         devices = try c.value(.devices, or: []); hasContext = try c.value(.hasContext, or: false)
         lifeSummary = try c.value(.lifeSummary, or: ""); distillationPending = try c.value(.distillationPending, or: false)
         distillationStage = try c.decodeIfPresent(String.self, forKey: .distillationStage)
@@ -226,6 +249,8 @@ public struct SyncDeviceContextPayload: Sendable, Equatable, Encodable {
     }
 
     private var transfer: Transfer?
+    // Set on the outgoing full scan only, before measuring and splitting it.
+    fileprivate var scanRevision: String?
     /// The server digest of the exact snapshot this update extends. It is
     /// independent of the local scan's contentHash and travels on every batch.
     public var baseHash: String?
@@ -321,7 +346,25 @@ extension TiloEngine {
         fileprivate let person, workspace: String
     }
 
+    /// Only the first owner read of a deliberate Mac scan can supply its
+    /// observation. A background status or a receipt cannot be used instead.
+    package struct MacScan: ~Copyable {
+        package var status: DeviceContextStatusDTO { observation.status }
+        fileprivate let observation: DeviceContextStatusDTO.Observation
+        fileprivate let request: UUID
+        fileprivate let person, workspace, deviceId: String
+    }
+
     #if os(macOS)
+    package func beginMacScan(person: String, workspace: String, deviceId: String) async throws -> MacScan {
+        let request = fullAnalysis.request
+        try Task.checkCancellation()
+        let observation = try await ownerContext(person: person, workspace: workspace)
+        try Task.checkCancellation()
+        guard request == fullAnalysis.request else { throw Problem.noAnswer }
+        return MacScan(observation: observation, request: request, person: person, workspace: workspace, deviceId: deviceId)
+    }
+
     /// Older v3 hosts can return the same holds while dropping the marker.
     /// Check the receiver without reading or changing the owner's review.
     package func noteOriginSupport(person: String, workspace: String) async -> NoteOriginSupport? {
@@ -342,9 +385,13 @@ extension TiloEngine {
         try await syncDeviceContext(payload, noteOriginSupport: nil)
     }
 
-    package func syncDeviceContext(_ payload: SyncDeviceContextPayload, noteOriginSupport support: NoteOriginSupport?) async throws -> DeviceContextStatusDTO {
+    package func syncDeviceContext(_ payload: SyncDeviceContextPayload, noteOriginSupport support: NoteOriginSupport?,
+                                   scan: consuming MacScan? = nil,
+                                   verifyPrimary: @MainActor () async -> Bool = { false }) async throws -> DeviceContextStatusDTO {
         let source = state
         guard case .open = source else { throw Problem.notOpen }
+        var payload = payload
+        var owner = support.map { (person: $0.person, workspace: $0.workspace) }
         let tagged = payload.sections.notes?.contains { $0.origin != nil } == true
         guard !tagged || (support != nil && payload.baseHash == nil && payload.enabledSources.contains("notes")) else {
             throw Problem.noAnswer
@@ -353,28 +400,54 @@ extension TiloEngine {
         // Consume before suspending. A scan can outlast its admitted entry,
         // and a refused or interrupted transfer must not reuse this proof.
         let request = fullAnalysis.request
+        let explicit = scan != nil
+        if let scan = consume scan {
+            guard scan.request == request, scan.status.isSettledForScan,
+                  payload.deviceId == scan.deviceId, payload.platform == "macos",
+                  payload.clearDisabled, payload.baseHash == nil,
+                  !payload.enabledSources.contains("notes") || support != nil,
+                  support == nil || (support?.person == scan.person && support?.workspace == scan.workspace)
+            else { throw Problem.noAnswer }
+            if let revision = scan.observation.scanRevision {
+                payload.scanRevision = revision
+                owner = (scan.person, scan.workspace)
+            }
+        }
         if let support {
             guard support.request == fullAnalysis.noteOriginCheck, fullAnalysis.offer == nil else { throw Problem.noAnswer }
             fullAnalysis.noteOriginCheck = nil
         }
+        func checkScan() async throws {
+            try Task.checkCancellation()
+            guard request == fullAnalysis.request, await verifyPrimary(), request == fullAnalysis.request else { throw Problem.noAnswer }
+            try Task.checkCancellation()
+        }
         #endif
-        return try await payload.upload { arguments in
+        let result = try await payload.upload { arguments in
             guard state == source else { throw Problem.notOpen }
             #if os(macOS)
-            if let support {
+            if explicit { try await checkScan() }
+            if let owner {
                 guard request == fullAnalysis.request else { throw Problem.noAnswer }
-                if tagged {
-                    let status = try await deviceContextStatus(person: support.person, workspace: support.workspace)
-                    guard status.isSettledForScan, request == fullAnalysis.request else { throw Problem.noAnswer }
+                if tagged || payload.scanRevision != nil {
+                    // This last strict owner read can veto a batch, never
+                    // replace the observation taken before collection.
+                    let current = try await ownerContext(person: owner.person, workspace: owner.workspace)
+                    guard current.status.isSettledForScan, current.scanRevision == payload.scanRevision,
+                          request == fullAnalysis.request else { throw Problem.noAnswer }
                     try Task.checkCancellation()
                 }
             }
             #endif
             let status = try await ask(.assistant, "sync", of: "assistant.context", arguments,
-                reviewOwner: support.map { ($0.person, $0.workspace) }, as: DeviceContextStatusDTO.self)
+                reviewOwner: owner, as: DeviceContextStatusDTO.self)
             guard state == source else { throw Problem.notOpen }
             return status
         }
+        #if os(macOS)
+        if explicit { try await checkScan() }
+        #endif
+        return result
     }
 
     public func clearDeviceContext(deviceId: String? = nil, source: String? = nil) async throws -> DeviceContextStatusDTO {
@@ -395,8 +468,12 @@ extension TiloEngine {
     }
 
     package func deviceContextStatus(person: String, workspace: String) async throws -> DeviceContextStatusDTO {
+        try await ownerContext(person: person, workspace: workspace).status
+    }
+
+    private func ownerContext(person: String, workspace: String) async throws -> DeviceContextStatusDTO.Observation {
         try await ask(.assistant, "status", of: "assistant.context",
-                      reviewOwner: (person, workspace), as: DeviceContextStatusDTO.self)
+                      reviewOwner: (person, workspace), as: DeviceContextStatusDTO.Observation.self)
     }
 
     @discardableResult

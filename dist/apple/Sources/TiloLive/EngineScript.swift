@@ -626,6 +626,11 @@ public enum EngineScript {
               const current = reply => device === sender && sender.person === person && sender.workspace === workspace && reply?.invocation === id;
               answer = await settled(answer, current);
               if (!current(answer)) return JSON.stringify({error: {code: 'unanswered'}});
+              // Only the correlated v3 status above can establish a revision
+              // for a scan. An older page may still read a legacy status.
+              if (review && owner && action === 'status' && Object.hasOwn(answer?.output?.value ?? {}, 'scanRevision')) {
+                return JSON.stringify({error: {code: 'unanswered'}});
+              }
             }
             if (snapshot && !sameSession(scope)) return JSON.stringify({error: {code: 'session_changed'}});
             if (snapshot && (controller.signal.aborted || answer?.state === 'cancelled')) {
