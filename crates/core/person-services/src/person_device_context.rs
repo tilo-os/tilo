@@ -6,6 +6,7 @@
 pub mod analysis;
 mod initial;
 pub mod open_loops;
+mod scans;
 mod scheduled;
 mod selection;
 pub use scheduled::{ReviewDispatch, ScheduledQuestion};
@@ -62,10 +63,14 @@ pub(crate) struct DeviceContextStore {
     /// interrupted rewrite of the sealed ledger cannot revive withdrawn evidence.
     #[serde(default)]
     withdrawn_at: BTreeMap<ContextSource, u64>,
+    /// Staged or repeated clears must invalidate observations without
+    /// retiring unrelated knowledge or renewing a paid review.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    scan_withdrawals: BTreeMap<ContextSource, u64>,
     /// Prepare the next sealed version in the inactive slot, then atomically switch it
     /// with the metadata. A missing entry is a legacy blob without a server digest.
     #[serde(default)]
-    slots: BTreeMap<String, bool>,
+    slots: BTreeMap<String, scans::Slot>,
     #[serde(default)]
     receipts: BTreeMap<String, uploads::Receipt>,
     /// Opaque dispatch identities for this source generation. Successful
@@ -164,7 +169,9 @@ impl DeviceContextStore {
     }
 
     fn alternate(&self, device_id: &str) -> bool {
-        self.slots.get(device_id).copied().unwrap_or_default()
+        self.slots
+            .get(device_id)
+            .is_some_and(scans::Slot::alternate)
     }
 
     fn input_version(&self, dev: &DeviceSummary) -> String {
@@ -253,13 +260,13 @@ impl DeviceContextStore {
                 device.life_summary.clear();
             }
         }
-        Self::summarize(devices)
+        self.summarize(devices)
     }
 
     // Owner status needs the hold. A conversation may use only the same
     // devices as scoped reads, including when other devices remain available.
     fn turn_status(&self) -> DeviceContextStatus {
-        Self::summarize(
+        self.summarize(
             self.devices
                 .values()
                 .filter(|device| !self.isolated(device))
@@ -268,7 +275,10 @@ impl DeviceContextStore {
         )
     }
 
-    fn summarize(mut devices: Vec<DeviceSummary>) -> DeviceContextStatus {
+    fn summarize(&self, mut devices: Vec<DeviceSummary>) -> DeviceContextStatus {
+        for device in &mut devices {
+            self.expose_base(device);
+        }
         devices.sort_by(|l, r| {
             r.updated_at_ms
                 .cmp(&l.updated_at_ms)
@@ -891,7 +901,10 @@ impl PersonServices {
             &bytes,
             MAX_DEVICE_SECTIONS_BYTES,
         )?;
-        next.slots.insert(device_id.to_owned(), alternate);
+        next.slots
+            .entry(device_id.to_owned())
+            .or_insert(scans::Slot::Legacy(alternate))
+            .switch(alternate);
         Ok(Some(DeviceSummary {
             device_id: device_id.to_owned(),
             device_name: String::new(),
@@ -1971,10 +1984,9 @@ impl PersonServices {
                         .committed_sections(person, state, id)?
                         .filtered(Some(src)),
                 };
-                Ok(DeviceContextView {
-                    summary: summary.clone(),
-                    sections,
-                })
+                let mut summary = summary.clone();
+                state.expose_base(&mut summary);
+                Ok(DeviceContextView { summary, sections })
             })
             .collect::<Result<_, String>>()?;
         views.sort_by(|l, r| {
@@ -2153,6 +2165,11 @@ impl PersonServices {
                 .checked_add(1)
                 .ok_or(ERR_META_UNAVAILABLE)?;
             next.review_attempts.clear();
+            for (id, slot) in &mut next.slots {
+                if current.devices.get(id) != next.devices.get(id) {
+                    slot.publish(next.publication.generation);
+                }
+            }
             for (id, old) in &current.devices {
                 let withdrawn = match next.devices.get(id) {
                     Some(new) => withdrawn_sources(old, &new.present_sources, &new.enabled_sources),
@@ -2242,18 +2259,30 @@ impl PersonServices {
         state: &DeviceContextStore,
         verified: Option<&(&tilo_user_identity::DeviceCert, String)>,
     ) -> Option<String> {
-        if state.withdrawn_at.is_empty() {
+        if !state.has_withdrawals() {
             return None;
         }
         let (owner, workspace) = verified?;
+        let writer = scans::Writer::new(workspace, &owner.device_public_key);
+        // Publishing on a different device doesn't supersede this scan.
+        let published = state
+            .slots
+            .values()
+            .filter_map(|s| s.publication(writer))
+            .max();
         let key = Zeroizing::new(self.host_key().to_bytes());
-        let mut hash = blake3::Hasher::new_derive_key("tilo device context scan revision v1");
+        let mut hash = blake3::Hasher::new_derive_key("tilo device context scan revision v2");
         hash.update(key.as_slice());
         hash.update(&owner.user_public_key);
         hash.update(&owner.device_public_key);
         hash.update(
-            &serde_json::to_vec(&(workspace, state.publication.generation, &state.withdrawn_at))
-                .ok()?,
+            &serde_json::to_vec(&(
+                workspace,
+                published,
+                &state.withdrawn_at,
+                &state.scan_withdrawals,
+            ))
+            .ok()?,
         );
         Some(hash.finalize().to_hex().to_string())
     }
@@ -2345,6 +2374,7 @@ impl PersonServices {
         }
         let mut next = current.clone();
         if let Some(mut summary) = self.prepare_sections(person, &mut next, id, &merged)? {
+            next.prepare_scan(&args, &summary.present_sources, scan.writer)?;
             if !next.devices.contains_key(id) && next.devices.len() >= MAX_DEVICES {
                 let oldest = next
                     .devices
@@ -2442,12 +2472,8 @@ impl PersonServices {
         let guard = lock.lock().await;
         let current = self.load_device_context_store(person)?;
         let mut next = current.clone();
-        // A late final batch must not bring a withdrawn source back.
-        if let Some(id) = &args.device_id {
-            accounts::sealed_blob::remove(&self.uploads_dir(person), &blob_name(id))?;
-        } else {
-            accounts::sealed_blob::remove_all(&self.uploads_dir(person))?;
-        }
+        let mut cancelled = std::collections::BTreeSet::new();
+        let uploads = self.withdrawn_uploads(person, &args, &mut cancelled)?;
         for (id, dev) in &current.devices {
             if args
                 .device_id
@@ -2456,13 +2482,17 @@ impl PersonServices {
             {
                 continue;
             }
-            next.receipts.remove(id);
             if let Some(src) = args.source {
                 let mut sections = self.committed_sections(person, &current, id)?;
-                clear_section_field(&mut sections, src);
                 if dev.present_sources.contains(&src) || dev.enabled_sources.contains(&src) {
                     retire_mixed_reports(&mut sections);
+                } else if uploads::supplied(&sections, src) {
+                    cancelled.insert(src);
+                } else {
+                    continue;
                 }
+                next.receipts.remove(id);
+                clear_section_field(&mut sections, src);
                 if let Some(mut updated) =
                     self.prepare_sections(person, &mut next, id, &sections)?
                 {
@@ -2478,21 +2508,20 @@ impl PersonServices {
                 next.forget(id);
             }
         }
-        // A second clear also cancels a scan begun while the source was
-        // absent. There is no evidence left to compare with that scan.
-        if current
-            .withdrawn_at
-            .keys()
-            .any(|source| args.source.as_ref().is_none_or(|s| s == source))
-            && !Self::review_input_changed(&current, &next)
-        {
-            next.publication.generation = current
-                .publication
-                .generation
-                .checked_add(1)
-                .ok_or(ERR_META_UNAVAILABLE)?;
+        // A second clear cancels a scan begun while the source was
+        // absent. Only committed changes advance the paid input version.
+        for source in ContextSource::ALL {
+            if args.source.is_none_or(|s| s == source)
+                && (current.protected(source) || cancelled.contains(&source))
+            {
+                let at = next.scan_withdrawals.entry(source).or_default();
+                *at = at.checked_add(1).ok_or(ERR_META_UNAVAILABLE)?;
+            }
         }
         self.publish_context(person, &current, next, workspace, None, None, None)?;
+        for name in uploads {
+            accounts::sealed_blob::remove(&self.uploads_dir(person), &name)?;
+        }
         if args.source.is_none() {
             for slot in [false, true] {
                 if let Some(id) = &args.device_id {
@@ -2596,7 +2625,7 @@ impl PersonServices {
         } else {
             self.context_status(person, &state, retry_owner.map(|w| (w, revision.as_ref())))
         };
-        if !state.withdrawn_at.is_empty()
+        if state.has_withdrawals()
             && retry_owner.is_some()
             && let Some((call, request)) = invocation
         {

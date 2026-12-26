@@ -116,7 +116,11 @@ fn a_lost_single_reply_cannot_restore_an_erased_scan_but_the_owner_can() {
         let owner = mac.connect(&host).await;
         assert_ne!(revision(&host, &mac, &owner).await, current);
         let ack = accepted(&owner, &renewal).await;
-        assert_eq!(ack["devices"][0]["contentHash"], original);
+        assert_ne!(ack["devices"][0]["contentHash"], original);
+        assert_eq!(
+            ack["devices"][0]["contentHash"],
+            reply["devices"][0]["contentHash"]
+        );
         assert_eq!(ack["briefingReady"], true);
         let learned = facts(&owner).await;
         for text in [FIRST, SECOND] {

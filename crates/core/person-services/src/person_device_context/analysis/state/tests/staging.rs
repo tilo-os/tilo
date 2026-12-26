@@ -232,14 +232,14 @@ async fn a_second_upload_blocks_the_first_call_and_clearing_it_preserves_the_cla
         .claim_analysis_once(who, &ws, &decision, None, &owner.device_public_key)
         .await
         .unwrap();
-    let claimed = s.load_device_context_store(who).unwrap();
+    let mut claimed = s.load_device_context_store(who).unwrap();
     let first = json!({
         "deviceId":"second","deviceName":"Studio","osVersion":"","platform":"macos",
         "enabledSources":["contacts","notes"],"clearDisabled":true,
         "sections":{"contacts":[]},"contentHash":PARTIAL_UPLOAD_HASH,
         "transfer":{"id":"other","index":0,"count":2}
     });
-    ask(context::SYNC, first).await.unwrap();
+    ask(context::SYNC, first.clone()).await.unwrap();
     assert_eq!(
         s.begin_learning_stage(&input, 1).await,
         Err(AnalysisHold::Incomplete)
@@ -257,5 +257,16 @@ async fn a_second_upload_blocks_the_first_call_and_clearing_it_preserves_the_cla
         ask(context::ANALYZE_ONCE, json!(decision)).await.unwrap()["reason"],
         "alreadyAttempted"
     );
+    assert!(matches!(
+        ask(context::SYNC, first).await,
+        Err(ActionCallError::Refused { .. })
+    ));
+    // Only the staged selection's delivery boundary changes. Check the
+    // complete prior claim, sealed slot and receipt byte for byte.
+    claimed.scan_withdrawals = [
+        (context::ContextSource::Contacts, 1),
+        (context::ContextSource::Notes, 1),
+    ]
+    .into();
     assert_eq!(s.load_device_context_store(who).unwrap(), claimed);
 }

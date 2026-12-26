@@ -613,7 +613,7 @@ impl PersonServices {
         {
             return Err(refused());
         }
-        let mut status = DeviceContextStore::summarize(state.devices.values().cloned().collect());
+        let mut status = state.summarize(state.devices.values().cloned().collect());
         self.inner
             .device_context_runtime
             .overlay(&guard.person, &mut status);

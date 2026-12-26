@@ -190,9 +190,11 @@ fn clearing_only_the_staged_scan_does_not_move_its_choice_to_another_upload() {
             .await,
             Err(ActionCallError::Refused { .. })
         ));
+        let mut fresh = scan(false).remove(0);
+        let status = mac.ask(&host, &owner, context::STATUS, json!({})).await;
+        fresh["scanRevision"] = status["scanRevision"].clone();
         quick(&script);
-        mac.ask(&host, &owner, context::SYNC, scan(false).remove(0))
-            .await;
+        mac.ask(&host, &owner, context::SYNC, fresh).await;
         reviewed(&host).await;
         assert_eq!(balance(&host), (1, 0));
         assert_eq!(script.asked().len(), 1);

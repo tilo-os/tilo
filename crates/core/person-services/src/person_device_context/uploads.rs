@@ -9,6 +9,7 @@ use tilo_actions::remote::person_device_context::{
     MAX_TRANSFER_BATCHES, PARTIAL_UPLOAD_HASH, SyncDeviceContext, is_valid_device_id,
 };
 
+use super::scans::Writer;
 use super::selection::Selection;
 use super::{DeviceContextStore, MAX_DEVICE_SECTIONS_BYTES, PersonServices, merge_sections};
 
@@ -237,12 +238,17 @@ struct Upload {
     receipt: Receipt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selection: Option<Selection>,
+    // Non-profile transfers have no Selection. Bind their first part to
+    // the same verified device without making a profile choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sender: Option<[u8; 32]>,
 }
 
 pub(super) struct Completed {
     pub args: SyncDeviceContext,
     pub receipt: Option<Receipt>,
     pub selection: Option<Selection>,
+    pub writer: Option<Writer>,
 }
 
 fn check_sender(
@@ -255,8 +261,8 @@ fn check_sender(
     // A claimed device or transfer id cannot hand off another owner's
     // staged or committed selection, even with byte-identical input.
     if upload.is_some_and(|u| {
-        u.selection
-            .is_some_and(|s| Some(s.signer) != signer || u.workspace.as_deref() != workspace)
+        u.signer()
+            .is_some_and(|s| Some(s) != signer || u.workspace.as_deref() != workspace)
     }) || current
         .devices
         .get(device_id)
@@ -272,6 +278,14 @@ fn check_sender(
 }
 
 impl Upload {
+    fn signer(&self) -> Option<[u8; 32]> {
+        self.selection.map(|s| s.signer).or(self.sender)
+    }
+
+    fn writer(&self) -> Option<Writer> {
+        Some(Writer::new(self.workspace.as_deref()?, &self.signer()?))
+    }
+
     // Publication precedes removal of the penultimate batch. A crash in that
     // window can leave an authenticated prefix of the *committed* transfer.
     // Reconstruct its exact parts, including the first envelope. A shorter
@@ -303,21 +317,21 @@ fn digest(workspace: Option<&str>, part: &SyncDeviceContext) -> Result<String, S
     Ok(blake3::hash(&bytes).to_hex().to_string())
 }
 
-/// The content digest covers the sections, not the enabled sources. A source
-/// withdrawal can restore the same bytes as an older snapshot. A delta cannot
-/// use that coincidence to turn the withdrawn source back on.
+/// Require both the live base and the selection. A narrower snapshot
+/// can have identical section bytes without authorizing the old scope.
 fn delta_base(
     current: &DeviceContextStore,
     args: &SyncDeviceContext,
 ) -> Result<Option<String>, String> {
     let previous = current.devices.get(&args.device_id);
+    let base = previous.map(|d| current.base(d));
     if let Some(expected) = &args.base_hash {
         let Some(device) = previous else {
             return Err(STALE_BASE.to_owned());
         };
         if expected.trim().is_empty()
             || expected.len() > MAX_HASH_BYTES
-            || expected != &device.content_hash
+            || base.as_ref() != Some(expected)
             || ContextSource::ALL.into_iter().any(|source| {
                 let enabled = device.enabled_sources.contains(&source);
                 enabled != args.enabled_sources.contains(&source)
@@ -327,32 +341,57 @@ fn delta_base(
             return Err(STALE_BASE.to_owned());
         }
     }
-    Ok(previous.map(|d| d.content_hash.clone()))
+    Ok(base)
 }
 
-// A conditional delta already requires an existing device, matching base
-// and unchanged selection. For full scans, cover both the requested scope
-// and every supplied section, even from a differently named device.
+fn includes(args: &SyncDeviceContext, source: ContextSource) -> bool {
+    args.enabled_sources.contains(&source) || supplied(&args.sections, source)
+}
+
 fn check_scan(
     current: &DeviceContextStore,
     args: &SyncDeviceContext,
     observed: Option<&str>,
+    writer: Option<Writer>,
 ) -> Result<(), String> {
     if let Some(revision) = args.scan_revision.as_deref() {
-        if args.base_hash.is_some() || Some(revision) != observed {
-            return Err(STALE_SCAN.to_owned());
-        }
-    } else if args.base_hash.is_none()
-        && current.withdrawn_at.keys().any(|&source| {
-            args.enabled_sources.contains(&source) || supplied(&args.sections, source)
-        })
-    {
-        return Err(STALE_SCAN.to_owned());
+        return if args.base_hash.is_none() && Some(revision) == observed {
+            Ok(())
+        } else {
+            Err(STALE_SCAN.to_owned())
+        };
     }
-    Ok(())
+    let scope = || {
+        ContextSource::ALL
+            .into_iter()
+            .filter(|&s| includes(args, s))
+    };
+    if !scope().any(|s| current.protected(s)) {
+        return Ok(());
+    }
+    let id = &args.device_id;
+    if args.base_hash.is_some() {
+        // delta_base also requires the exact live base and unchanged selection.
+        if current
+            .slots
+            .get(id)
+            .is_some_and(|slot| slot.written_by(writer))
+        {
+            return Ok(());
+        }
+        return Err(STALE_BASE.to_owned());
+    }
+    // A surviving device may continue its own uninterrupted selection.
+    // Once restored, a source still needs an observation on every full
+    // scan. An old unversioned delivery must never become valid again.
+    if scope().all(|s| args.enabled_sources.contains(&s) && current.continued(id, writer, s)) {
+        Ok(())
+    } else {
+        Err(STALE_SCAN.to_owned())
+    }
 }
 
-fn supplied(sections: &DeviceContextSections, source: ContextSource) -> bool {
+pub(super) fn supplied(sections: &DeviceContextSections, source: ContextSource) -> bool {
     match source {
         ContextSource::Profile => sections.profile.is_some(),
         ContextSource::Contacts => sections.contacts.is_some(),
@@ -529,6 +568,52 @@ impl PersonServices {
         .transpose()
     }
 
+    /// Inspect sealed staging under the publication lock. An early part
+    /// declares the whole selection, including sections yet to arrive.
+    /// The caller commits the boundary before unlinking these files.
+    pub(super) fn withdrawn_uploads(
+        &self,
+        person: &[u8; 32],
+        clear: &super::ClearDeviceContext,
+        sources: &mut std::collections::BTreeSet<ContextSource>,
+    ) -> Result<Vec<String>, String> {
+        let mut names = Vec::new();
+        let entries = match std::fs::read_dir(self.uploads_dir(person)) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(names),
+            Err(e) => return Err(e.to_string()),
+        };
+        let target = clear.device_id.as_deref().map(super::blob_name);
+        for entry in entries {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.extension().is_none_or(|s| s != "enc") {
+                continue;
+            }
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or(OUT_OF_SEQUENCE)?;
+            if target.as_deref().is_some_and(|id| id != name) {
+                continue;
+            }
+            let upload = self.read_upload(person, name)?.ok_or(OUT_OF_SEQUENCE)?;
+            let scan = &upload.first;
+            if !is_valid_device_id(&scan.device_id) || super::blob_name(&scan.device_id) != name {
+                return Err(OUT_OF_SEQUENCE.to_owned());
+            }
+            if clear.source.is_some_and(|s| !includes(scan, s)) {
+                continue;
+            }
+            sources.extend(
+                ContextSource::ALL
+                    .into_iter()
+                    .filter(|&s| clear.source.is_none_or(|only| only == s) && includes(scan, s)),
+            );
+            names.push(name.to_owned());
+        }
+        Ok(names)
+    }
+
     /// Under the section lock, allow only a leftover of the sole receipt
     /// that analysis independently verifies against the committed slot.
     /// Never finish, delete or use a staged upload as evidence here.
@@ -626,6 +711,7 @@ impl PersonServices {
             .map(|(key, scope)| self.scan_selection(person, scope, key));
         Upload {
             selection,
+            sender: signer.filter(|_| selection.is_none()),
             workspace: workspace.map(str::to_owned),
             base,
             receipt: Receipt {
@@ -669,8 +755,11 @@ impl PersonServices {
         if already_committed(current, &args, partial, &hash)? {
             return Ok(None);
         }
-        check_scan(current, &args, observed)?;
+        let writer = workspace
+            .zip(signer)
+            .map(|(scope, key)| Writer::new(scope, &key));
         let base = delta_base(current, &args)?;
+        check_scan(current, &args, observed, writer)?;
         let mut upload = self.read_upload(person, &name)?;
         check_sender(current, upload.as_ref(), &args.device_id, workspace, signer)?;
         if let Some(part) = tagged {
@@ -721,7 +810,7 @@ impl PersonServices {
             if u.first.scan_revision != args.scan_revision {
                 return Err(OUT_OF_SEQUENCE.to_owned());
             }
-            check_scan(current, &u.first, observed)?;
+            check_scan(current, &u.first, observed, u.writer())?;
             merge_sections(&mut u.first.sections, &args.sections, &[], false);
             u.first.content_hash = args.content_hash;
             u
@@ -741,11 +830,13 @@ impl PersonServices {
             }
             return Ok(None);
         }
+        let writer = update.writer();
         let receipt = (update.receipt.whole
             || update.first.transfer.is_some()
             || update.first.base_hash.is_some())
         .then_some(update.receipt);
         Ok(Some(Completed {
+            writer,
             args: update.first,
             receipt,
             selection: update.selection,
