@@ -530,12 +530,68 @@ fn parent_of(g: Migration, x: Item) -> Option<Item> {
 
 /// Every migration of the workspace, each opening beside the list.
 view migrations(m: Migrations) {
-    std.browse(
-        m,
-        m.migrations,
-        empty: "Nothing is being brought in. Choose Bring something in to see what this computer can bring.",
-    ) { g ->
-        migration_row(g)
+    if m.migrations.is_empty() {
+        std.document(m) {
+            stack(gap: .related) {
+                text("Bring your things over", role: .title)
+                text(
+                    "Find files, browsers and accounts on this computer or a connected drive. You choose what to copy.",
+                    secondary: true,
+                )
+            }
+            review_audience()
+            ui.Button("Find sources", icon: .search, role: .primary) {
+                on press: find_sources(m)
+            }
+            stack(gap: .none) {
+                ui.ListRow(
+                    "Open a drive in Files",
+                    icon: .hard_drive,
+                    secondary: "Open it before looking for files",
+                    secondary_lines: 3,
+                    mark: .arrow_up_right,
+                    wrap_title: true,
+                ) {
+                    on activate: session.open_app(app: "so.tilo.file-explorer")
+                }
+                ui.ListRow(
+                    "Connect an account",
+                    icon: .cloud,
+                    secondary: "Keep using mail, calendars or storage",
+                    secondary_lines: 3,
+                    mark: .arrow_up_right,
+                    wrap_title: true,
+                ) {
+                    on activate: session.open_settings(link: "settings://accounts")
+                }
+            }
+        }
+    } else {
+        std.browse(m, m.migrations) { g ->
+            migration_row(g)
+        }
+    }
+}
+
+// The profile list is local. Opening a profile puts its review in the workspace.
+view review_audience() {
+    let access = workspace.access
+    let destination = if access.known {
+        if let gov = access.governance { gov.name.trim() } else { "" }
+    } else { "" }
+    let alone = if let gov = access.governance { gov.sole_member } else { false }
+    stack(gap: .tight) {
+        text(
+            if destination == "" {
+                "People in this workspace can see the review."
+            } else if alone {
+                "You’re the only member of {destination}."
+            } else {
+                "People in {destination} can see the review."
+            },
+            secondary: true,
+        )
+        ui.Link("settings://workspace", label: "People and access")
     }
 }
 
@@ -612,15 +668,21 @@ view migration_page(g: Migration) {
             and g.asks_url == "" {
             mail_start(g, editing)
         } else if g.source == "disk" and (g.state == .offered or switching) {
-            let destination = if let gov = workspace.access.governance { gov.name } else { "" }
-            if drives.device == g.device and not drives.homes.is_empty() {
+            let has_profiles = drives.device == g.device and not drives.homes.is_empty()
+            if has_profiles {
                 stack(gap: .related) {
                     text("Choose a profile", role: .title)
-                    text("Review files and accounts before copying anything.", secondary: true)
+                    review_audience()
                 }
                 stack(gap: .tight) {
                     for home in drives.homes {
-                        ui.ListRow(home.person, secondary: home.location, mark: .chevron_right) {
+                        ui.ListRow(
+                            home.person,
+                            secondary: home.location,
+                            wrap_title: true,
+                            secondary_lines: 3,
+                            mark: .chevron_right,
+                        ) {
                             leading: {
                                 ui.Avatar(name: home.person)
                             }
@@ -628,22 +690,21 @@ view migration_page(g: Migration) {
                         }
                     }
                 }
-                stack(gap: .tight) {
+            } else {
+                stack(gap: .related) {
+                    text("Connect your drive", role: .title)
                     text(
-                        if destination == "" {
-                            "People in this workspace can see the review."
-                        } else {
-                            "People in {destination} can see the review."
-                        },
+                        "Open the drive in Files, then come back and scan for profiles.",
                         secondary: true,
                     )
-                    ui.Link("settings://workspace", label: "People and access")
                 }
-            } else {
-                text("Connect your drive", role: .title)
-                text("Open the drive in Files, then scan for profiles.", secondary: true)
             }
             row(gap: .related, wrap: true) {
+                if not has_profiles {
+                    ui.Button("Open Files", icon: .folder, role: .primary) {
+                        on press: session.open_app(app: "so.tilo.file-explorer")
+                    }
+                }
                 ui.Button("Scan drives", icon: .refresh, role: .plain) {
                     on press: find_sources(root Migrations)
                 }

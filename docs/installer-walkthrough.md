@@ -557,14 +557,18 @@ documents, copy them from the drive in **Files**. If you can’t find
 **Migrations** in an existing workspace, ask its owner to check whether
 the app is available there.
 
-Open the drive in **Files**, then choose **Bring something in** in
-**Migrations**. Open **Import from a drive** and check **People and access**
-before selecting a profile. People in the destination workspace can see the
-review, including folder and account names, even before you copy anything.
+In **Migrations**, choose **Open a drive in Files** and open the drive.
+Return to **Migrations** and choose **Find sources**. If you already see a
+list of sources, open **Import from a drive** directly. If the drive is
+missing, choose **Open Files** there, open the drive and return to **Scan drives**.
+
+Check **People and access** before choosing a profile. The list of profiles
+stays on this device. Choosing one makes its review visible in the workspace,
+including folder and account names, even before you copy anything.
 
 Match the name, operating system and drive to the profile you want. Use
-**Scan drives** if you connected a drive after opening Migrations. Review
-the selected folders and choose any Thunderbird accounts, address books
+**Scan drives** if you connect another drive. Review the selected folders
+and choose any Thunderbird accounts, address books
 or calendars separately. **Bring in** starts the import.
 
 On a Linux drive, Tilo checks the profile’s folder settings for names like
@@ -590,8 +594,9 @@ items left out before erasing the old drive.
 
 ### Connect a mailbox
 
-In **Migrations**, choose **Bring something in → Mail**. Check **Who has
-access?** before you add personal mail to a workspace.
+In **Migrations**, choose **Find sources** if this is your first import.
+Open **Mail** in the list and check **Who has access?** before you add
+personal mail to a workspace.
 
 - For Gmail or Google Workspace, choose **Google**. For Outlook or Microsoft
   365, choose **Microsoft**. Enter the mailbox address and sign in on the
