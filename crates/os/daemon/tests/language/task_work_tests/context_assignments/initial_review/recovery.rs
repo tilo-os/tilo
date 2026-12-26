@@ -3,6 +3,7 @@ mod before_dispatch;
 mod continuation;
 mod graph;
 mod limits;
+mod scan_revision;
 
 use super::{
     Host, Member, PersonServices, Reply, ScriptedProvider, balance, call, close, context,
@@ -14,8 +15,8 @@ use std::sync::Arc;
 use tilo_actions::{
     ActionAddress, InvocationUpdate,
     remote::{
-        ActionCallError, RemoteActionTarget, WORKSPACE_AGENT_CREATE, WORKSPACE_AGENT_UPDATE,
-        person_day,
+        ActionCallError, InvokeRequest, RemoteActionTarget, WORKSPACE_AGENT_CREATE,
+        WORKSPACE_AGENT_UPDATE, person_day,
     },
 };
 use tilo_person_services::{
@@ -50,15 +51,9 @@ impl Mac {
             .await
     }
 
-    async fn send(
-        &self,
-        workspace: &str,
-        owner: &Member,
-        verb: &str,
-        args: Value,
-    ) -> Result<InvocationUpdate, ActionCallError> {
+    fn signed(&self, workspace: &str, verb: &str, args: &Value) -> InvokeRequest {
         let target = context::target(verb);
-        let mut request = host::call(&target.provider, target.address, &args);
+        let mut request = host::call(&target.provider, target.address, args);
         request.signed = Some(Box::new(
             tilo_server_protocol::invocation::sign_invocation_now(
                 workspace,
@@ -69,7 +64,17 @@ impl Mac {
             )
             .unwrap(),
         ));
-        owner.send(request).await
+        request
+    }
+
+    async fn send(
+        &self,
+        workspace: &str,
+        owner: &Member,
+        verb: &str,
+        args: Value,
+    ) -> Result<InvocationUpdate, ActionCallError> {
+        owner.send(self.signed(workspace, verb, &args)).await
     }
 
     async fn ask(&self, host: &Host, owner: &Member, verb: &str, args: Value) -> Value {
