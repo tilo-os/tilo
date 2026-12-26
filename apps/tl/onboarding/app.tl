@@ -237,7 +237,7 @@ view setup(s: session.Setup) screen "Setup" {
                             if s.step == "tour" {
                                 tour_page(s)
                             } else if s.step == "intro" {
-                                intro_page(s)
+                                intro_page(s, short)
                             } else if s.step == "existing" {
                                 existing_page(s)
                             } else if s.step == "nearby" {
@@ -356,19 +356,22 @@ view back_button(s: session.Setup) {
 
 // ---------------------------------------------------------------- the pages
 /// What an identity is and what it enables.
-view intro_page(s: session.Setup) {
+view intro_page(s: session.Setup, short: Bool) {
+    let title = "Welcome to Tilo"
+    let explanation = if s.host_desktop {
+        "You are already signed in to this computer. Setting up Tilo does not replace your Linux login or create an online account. App edits are not all cryptographically signed yet."
+    } else {
+        "Your workspaces keep files, apps and conversations together. Use one identity across devices and at tilo.sh."
+    }
     stack(gap: .section) {
-        if space.height >= 30.0 {
-            ui.Icon(.tilo, size: .large, accent: true)
+        if short {
+            page_title(title)
+            paragraph(explanation)
+        } else {
+            workspace_devices()
+            ui.Text(title, role: .large_title, align: .center)
+            ui.Text(explanation, secondary: true, align: .center)
         }
-        page_title("Set up your Tilo identity")
-        paragraph(
-            if s.host_desktop {
-                "You are already signed in to this computer. Setting up Tilo does not replace your Linux login or create an online account. App edits are not all cryptographically signed yet."
-            } else {
-                "One identity opens your workspaces on every device and signs you in at tilo.sh."
-            },
-        )
     }
 }
 
@@ -872,114 +875,118 @@ fn returning(s: session.Setup) -> Bool {
     s.joined or s.restored
 }
 
+view workspace_devices() {
+    // The same workspace on two screens. Keep the artwork out of the
+    // way when text or a landscape keyboard needs the available height.
+    if space.width >= 14.0 {
+        let artwork = (space.height * space.rem - 544.0).max(0.0).min(240.0)
+        row(height: (80.0 + artwork * 0.5) * 1dp, align: .center, distribute: .center) {
+            ui.Drawing(
+                [
+                    ui.Shape.rect(
+                        x: 0.1,
+                        y: 0.06,
+                        w: 0.7,
+                        h: 0.78,
+                        round: 0.08,
+                        fill: .some(.muted),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.12,
+                        y: 0.1,
+                        w: 0.66,
+                        h: 0.71,
+                        round: 0.05,
+                        fill: .some(.base),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.05,
+                        y: 0.86,
+                        w: 0.8,
+                        h: 0.06,
+                        round: 0.03,
+                        fill: .some(.muted),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.18,
+                        y: 0.21,
+                        w: 0.22,
+                        h: 0.47,
+                        round: 0.05,
+                        fill: .some(.accent),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.43,
+                        y: 0.21,
+                        w: 0.28,
+                        h: 0.2,
+                        round: 0.04,
+                        fill: .some(.success),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.43,
+                        y: 0.46,
+                        w: 0.28,
+                        h: 0.22,
+                        round: 0.04,
+                        fill: .some(.track),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.69,
+                        y: 0.3,
+                        w: 0.26,
+                        h: 0.7,
+                        round: 0.08,
+                        fill: .some(.base),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.71,
+                        y: 0.33,
+                        w: 0.22,
+                        h: 0.63,
+                        round: 0.07,
+                        fill: .some(.muted),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.725,
+                        y: 0.36,
+                        w: 0.19,
+                        h: 0.56,
+                        round: 0.05,
+                        fill: .some(.base),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.75,
+                        y: 0.43,
+                        w: 0.14,
+                        h: 0.2,
+                        round: 0.03,
+                        fill: .some(.accent),
+                    ),
+                    ui.Shape.rect(
+                        x: 0.75,
+                        y: 0.67,
+                        w: 0.14,
+                        h: 0.12,
+                        round: 0.03,
+                        fill: .some(.success),
+                    ),
+                ],
+                meaning: .decoration,
+                width: .some(152.0 + artwork * 0.25),
+                height: .some(80.0 + artwork * 0.13),
+            )
+        }
+    }
+}
+
 view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
     let title = if returning(s) { "Welcome back" } else { "Make Tilo yours" }
     stack(gap: if full_screen and space.height < 38.0 { .related } else { .section }) {
         progress_notice(s)
         stack(gap: .related) {
             if not short {
-                // The same workspace on two screens. Keep the artwork out of the
-                // way when text or a landscape keyboard needs the available height.
-                if space.width >= 14.0 {
-                    let artwork = (space.height * space.rem - 544.0).max(0.0).min(240.0)
-                    row(height: (80.0 + artwork * 0.5) * 1dp, align: .center, distribute: .center) {
-                        ui.Drawing(
-                            [
-                                ui.Shape.rect(
-                                    x: 0.1,
-                                    y: 0.06,
-                                    w: 0.7,
-                                    h: 0.78,
-                                    round: 0.08,
-                                    fill: .some(.muted),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.12,
-                                    y: 0.1,
-                                    w: 0.66,
-                                    h: 0.71,
-                                    round: 0.05,
-                                    fill: .some(.base),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.05,
-                                    y: 0.86,
-                                    w: 0.8,
-                                    h: 0.06,
-                                    round: 0.03,
-                                    fill: .some(.muted),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.18,
-                                    y: 0.21,
-                                    w: 0.22,
-                                    h: 0.47,
-                                    round: 0.05,
-                                    fill: .some(.accent),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.43,
-                                    y: 0.21,
-                                    w: 0.28,
-                                    h: 0.2,
-                                    round: 0.04,
-                                    fill: .some(.success),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.43,
-                                    y: 0.46,
-                                    w: 0.28,
-                                    h: 0.22,
-                                    round: 0.04,
-                                    fill: .some(.track),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.69,
-                                    y: 0.3,
-                                    w: 0.26,
-                                    h: 0.7,
-                                    round: 0.08,
-                                    fill: .some(.base),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.71,
-                                    y: 0.33,
-                                    w: 0.22,
-                                    h: 0.63,
-                                    round: 0.07,
-                                    fill: .some(.muted),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.725,
-                                    y: 0.36,
-                                    w: 0.19,
-                                    h: 0.56,
-                                    round: 0.05,
-                                    fill: .some(.base),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.75,
-                                    y: 0.43,
-                                    w: 0.14,
-                                    h: 0.2,
-                                    round: 0.03,
-                                    fill: .some(.accent),
-                                ),
-                                ui.Shape.rect(
-                                    x: 0.75,
-                                    y: 0.67,
-                                    w: 0.14,
-                                    h: 0.12,
-                                    round: 0.03,
-                                    fill: .some(.success),
-                                ),
-                            ],
-                            meaning: .decoration,
-                            width: .some(152.0 + artwork * 0.25),
-                            height: .some(80.0 + artwork * 0.13),
-                        )
-                    }
-                }
+                workspace_devices()
                 ui.Text(title, role: .large_title, align: .center)
             } else {
                 page_title(title)
