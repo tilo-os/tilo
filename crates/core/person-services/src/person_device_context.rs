@@ -2325,7 +2325,27 @@ impl PersonServices {
         let guard = DeviceContextWrite::acquire(person).await;
         let current = self.load_device_context_store(person)?;
         let verified = match invocation {
-            Some((call, request)) => self.signed_context_owner(call, request).await.ok(),
+            Some((call, request)) => {
+                let proof = self.signed_context_owner(call, request).await;
+                // Older callers may have no execution lease. A retired
+                // execution cannot stage or publish even an ordinary sync.
+                if call
+                    .caller
+                    .execution_lease()
+                    .is_some_and(|lease| !lease.is_live())
+                {
+                    return Err(call.caller.execution_ended_words());
+                }
+                match proof {
+                    Ok(owner) => Some(owner),
+                    Err(analysis::OwnerFailure::Unattributed) => None,
+                    Err(analysis::OwnerFailure::Changed) => {
+                        return Err(
+                            "The device that sent this scan could not be verified.".to_owned()
+                        );
+                    }
+                }
+            }
             None => None,
         };
         let observed = if args.scan_revision.is_some() {

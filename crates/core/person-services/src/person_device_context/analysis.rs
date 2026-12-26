@@ -159,6 +159,13 @@ fn decision(request: &InvokeRequest) -> Result<Decision, ActionCallError> {
     Err(ActionCallError::invalid_request(INVALID.to_owned()))
 }
 
+/// Only an ordinary, unattributed call can continue without an owner
+/// selection. A revoked or failed proof cannot downgrade a write.
+pub(super) enum OwnerFailure {
+    Unattributed,
+    Changed,
+}
+
 impl PersonServices {
     fn analysis_host(&self) -> Result<Arc<dyn ReviewConsent>, AnalysisHold> {
         self.inner
@@ -262,35 +269,47 @@ impl PersonServices {
         &self,
         call: WorkspaceCall<'a>,
         request: &InvokeRequest,
-    ) -> Result<(&'a tilo_user_identity::DeviceCert, String), ActionCallError> {
-        let person = Self::direct_person_device(call).ok_or(ActionCallError::UnknownAction)?;
-        let certificate = call.certificate.ok_or(ActionCallError::UnknownAction)?;
-        let id = call.workspace.ok_or(ActionCallError::UnknownAction)?;
+    ) -> Result<(&'a tilo_user_identity::DeviceCert, String), OwnerFailure> {
+        use OwnerFailure::{Changed, Unattributed};
+        let person = Self::direct_person_device(call).ok_or(Unattributed)?;
+        let certificate = call.certificate.ok_or(Unattributed)?;
+        let id = call.workspace.ok_or(Unattributed)?;
         let workspace = id.to_string();
         // A certified connection alone is insufficient. Require a fresh signature
         // over this exact workspace, invocation, action and argument.
-        let current = self.copy_now(id).ok_or(ActionCallError::UnknownAction)?;
+        if request.signed.is_none() {
+            return Err(Unattributed);
+        }
+        let current = self.copy_now(id).ok_or(Changed)?;
         let proof = tilo_server_protocol::invocation::verify_invocation(
             &workspace,
             request,
             &current.peer.governance().revocations(),
             tilo_clock::unix_now_ns(),
         )
-        .map_err(|_| ActionCallError::UnknownAction)?;
-        if proof != *certificate
-            || request.on_behalf_of.is_some()
+        .map_err(|_| Changed)?;
+        if proof != *certificate {
+            return Err(Changed);
+        }
+        if request.on_behalf_of.is_some()
             || request.confirmation.is_some()
             || request.asks
             || call.caller.forwarder().is_some()
             || call.caller.program_image().is_some()
-            || !self.live_context_owner(call, &workspace, certificate)
-            || !self.owns_private_workspace(&person, &workspace).await
-            // Membership can yield. Check current ownership, signer, revocation
-            // and execution lease together after the last suspension.
             || !self.owns_for_person(&person, &workspace)
             || !self.live_context_owner(call, &workspace, certificate)
         {
-            return Err(ActionCallError::UnknownAction);
+            return Err(Unattributed);
+        }
+        let private = self.owns_private_workspace(&person, &workspace).await;
+        // A signer lost during the membership read is never a legacy call.
+        if !self.owns_for_person(&person, &workspace)
+            || !self.live_context_owner(call, &workspace, certificate)
+        {
+            return Err(Changed);
+        }
+        if !private {
+            return Err(Unattributed);
         }
         Ok((certificate, workspace))
     }
@@ -300,7 +319,10 @@ impl PersonServices {
         call: WorkspaceCall<'_>,
         request: &InvokeRequest,
     ) -> Result<Value, ActionCallError> {
-        let (certificate, workspace) = self.signed_context_owner(call, request).await?;
+        let (certificate, workspace) = self
+            .signed_context_owner(call, request)
+            .await
+            .map_err(|_| ActionCallError::UnknownAction)?;
         let person = certificate.user_public_key;
         let signer = &certificate.device_public_key;
         let outcome = match decision(request)? {

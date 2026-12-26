@@ -104,12 +104,38 @@ async fn clearing_an_absent_source_cannot_rearm_a_claimed_promise() {
 
 #[tokio::test]
 async fn closing_the_lease_while_membership_waits_prevents_the_signed_write() {
-    use crate::fixtures::{asking, caller, hosted, hosting_device, test_host};
+    cancel_during_membership(Interruption::AfterWithdrawal).await;
+}
+
+#[tokio::test]
+async fn cancelling_the_first_signed_scan_cannot_publish_an_ordinary_review() {
+    cancel_during_membership(Interruption::FirstScan).await;
+}
+
+#[tokio::test]
+async fn an_expired_signer_cannot_publish_an_unattributed_first_scan() {
+    cancel_during_membership(Interruption::ExpiredSigner).await;
+}
+
+enum Interruption {
+    FirstScan,
+    AfterWithdrawal,
+    ExpiredSigner,
+}
+
+async fn cancel_during_membership(case: Interruption) {
+    use crate::fixtures::{asking, caller, device_cert, hosted, signed_from, test_host};
     use std::task::{Context, Waker};
-    use tilo_actions::remote::ExecutionLease;
+    use tilo_user_identity::{DeviceCapabilities, sign_device_cert};
+    use tilo_workspace_service::workspaces::fixtures::remember_admitted;
 
     let dir = tempfile::tempdir().unwrap();
-    let (key, owner) = hosting_device();
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let (key, mut owner) = device_cert(&root, "Studio", DeviceCapabilities::member());
+    let expires = tilo_clock::unix_now_ms() + 600_000;
+    owner.expires_at_ns = Some(expires * 1_000_000);
+    sign_device_cert(&mut owner, &root).unwrap();
+    remember_admitted(&owner, &key);
     let host = test_host(dir.path(), &key, &owner).await;
     let services = PersonServices::of(host.workspaces());
     let (workspace, id, _) = hosted(host.workspaces()).await;
@@ -118,67 +144,119 @@ async fn closing_the_lease_while_membership_waits_prevents_the_signed_write() {
     let mut args = a_synced_device("mac");
     args.platform = "macos".into();
     args.clear_disabled = true;
-    services
-        .sync_device_context(target, args.clone())
-        .await
-        .unwrap();
-    services
-        .clear_device_context(target, ClearDeviceContext::default())
-        .await
-        .unwrap();
+    let withdrawn = matches!(case, Interruption::AfterWithdrawal);
+    if withdrawn {
+        services
+            .sync_device_context(target, args.clone())
+            .await
+            .unwrap();
+        services
+            .clear_device_context(target, ClearDeviceContext::default())
+            .await
+            .unwrap();
+    }
+    let device = caller(&owner).in_workspace(&workspace).in_new_execution();
+    let auth = CallerAuth::Device(Some(&owner));
     let sign = |verb, body| {
         let mut req = asking("", body);
         req.target = person_device_context::target(verb);
-        req.signed = Some(Box::new(
-            tilo_server_protocol::invocation::sign_invocation_now(
-                &workspace,
-                &req,
-                &owner,
-                &key,
-                tilo_clock::unix_now_ns(),
-            )
-            .unwrap(),
-        ));
-        req
+        signed_from(&req, &workspace, (&owner, &device))
     };
-    let lease = ExecutionLease::mint();
-    let device = caller(&owner)
-        .in_workspace(&workspace)
-        .in_execution(lease.clone());
-    let status = services
-        .device_context_invoke(
-            Some(id),
-            &device,
-            CallerAuth::Device(Some(&owner)),
-            &sign(person_device_context::STATUS, serde_json::json!({})),
-        )
+    let invoke = async |request: &InvokeRequest| {
+        services
+            .device_context_invoke(Some(id), &device, auth, request)
+            .await
+    };
+    let status = invoke(&sign(person_device_context::STATUS, serde_json::json!({})))
         .await
         .unwrap();
-    args.scan_revision = Some(status["scanRevision"].as_str().unwrap().to_owned());
+    args.scan_revision = status["scanRevision"].as_str().map(str::to_owned);
+    assert_eq!(args.scan_revision.is_some(), withdrawn);
+    invoke(&sign(
+        person_device_context::DISTILL,
+        serde_json::json!({"holdIntro":true}),
+    ))
+    .await
+    .unwrap();
+    let selected = || {
+        services
+            .scan_selection(person, &workspace, owner.device_public_key)
+            .selected()
+    };
+    assert!(selected());
+    let before = services.load_device_context_store(person).unwrap();
     let request = sign(
         person_device_context::SYNC,
         serde_json::to_value(&args).unwrap(),
     );
-    let call = WorkspaceCall {
-        workspace: Some(id),
-        caller: &device,
-        certificate: Some(&owner),
-    };
-    assert!(services.signed_context_owner(call, &request).await.is_ok());
-
     // Hold the real membership reader after the synchronous proof check.
     let state = services.workspace(&workspace).await.unwrap();
     let guard = state.lock().await;
-    let mut upload =
-        std::pin::pin!(services.sync_from_device(target, args, Some((call, &request))));
+    let mut upload = std::pin::pin!(invoke(&request));
     assert!(
         upload
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
             .is_pending()
     );
-    lease.close();
-    drop(guard);
-    assert_eq!(upload.await.unwrap_err(), uploads::STALE_SCAN);
-    assert!(!services.device_status(person).unwrap().has_context);
+    let result = if matches!(case, Interruption::ExpiredSigner) {
+        drop(guard);
+        std::future::poll_fn(|cx| {
+            tilo_clock::with_wall_ms(expires + 1, || upload.as_mut().poll(cx))
+        })
+        .await
+    } else {
+        device.retire_execution();
+        drop(guard);
+        upload.await
+    };
+    let pending = services
+        .person_pending_device_distillation(person, Some(&workspace))
+        .await;
+    assert!(
+        pending.is_none(),
+        "cancelled scan became eligible for dispatch"
+    );
+    assert!(matches!(result, Err(ActionCallError::Refused { .. })));
+    assert_eq!(services.load_device_context_store(person).unwrap(), before);
+    assert!(selected());
+}
+
+#[tokio::test]
+async fn an_ordinary_earlier_device_needs_no_lease_but_a_retired_one_cannot_write() {
+    use crate::fixtures::{asking, caller, hosted, hosting_device, test_host};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let host = test_host(dir.path(), &key, &owner).await;
+    let services = PersonServices::of(host.workspaces());
+    let (workspace, id, _) = hosted(host.workspaces()).await;
+    let auth = CallerAuth::Device(Some(&owner));
+    let device = caller(&owner).in_workspace(&workspace);
+    let retired = device.clone().in_new_execution();
+    retired.retire_execution_because("This connection ended.");
+    let mut request = asking(
+        "",
+        serde_json::json!({
+            "deviceId":"old-phone", "deviceName":"Phone", "platform":"ios",
+            "enabledSources":["profile"], "sections":{"profile":{"computerName":"Studio"}}
+        }),
+    );
+    request.target = person_device_context::target(person_device_context::SYNC);
+    assert!(matches!(
+        services.device_context_invoke(Some(id), &retired, auth, &request).await,
+        Err(ActionCallError::Refused { reason }) if reason == retired.execution_ended_words()
+    ));
+    let who = &owner.user_public_key;
+    assert!(!services.device_status(who).unwrap().has_context);
+    assert!(device.execution_lease().is_none());
+    let result = services
+        .device_context_invoke(Some(id), &device, auth, &request)
+        .await
+        .unwrap();
+    assert_eq!(result["hasContext"], true);
+    let state = services.load_device_context_store(who).unwrap();
+    let attempt = state.attempt(&state.devices["old-phone"]).unwrap();
+    assert_eq!(attempt.state, initial::State::Fresh);
+    assert!(!attempt.profile && attempt.profile_sender.is_none());
 }
