@@ -9,6 +9,7 @@ use tilo_actions::remote::person_device_context::{
     MAX_TRANSFER_BATCHES, PARTIAL_UPLOAD_HASH, SyncDeviceContext, is_valid_device_id,
 };
 
+use super::selection::Selection;
 use super::{DeviceContextStore, MAX_DEVICE_SECTIONS_BYTES, PersonServices, merge_sections};
 
 const OUT_OF_SEQUENCE: &str = "The device context upload is incomplete. Restart the upload.";
@@ -234,6 +235,40 @@ struct Upload {
     base: Option<String>,
     first: SyncDeviceContext,
     receipt: Receipt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selection: Option<Selection>,
+}
+
+pub(super) struct Completed {
+    pub args: SyncDeviceContext,
+    pub receipt: Option<Receipt>,
+    pub selection: Option<Selection>,
+}
+
+fn check_sender(
+    current: &DeviceContextStore,
+    upload: Option<&Upload>,
+    device_id: &str,
+    workspace: Option<&str>,
+    signer: Option<[u8; 32]>,
+) -> Result<(), String> {
+    // A claimed device or transfer id cannot hand off another owner's
+    // staged or committed selection, even with byte-identical input.
+    if upload.is_some_and(|u| {
+        u.selection
+            .is_some_and(|s| Some(s.signer) != signer || u.workspace.as_deref() != workspace)
+    }) || current
+        .devices
+        .get(device_id)
+        .and_then(|d| current.attempt(d))
+        .is_some_and(|a| {
+            a.profile_sender.is_some()
+                && (a.profile_sender != signer || a.workspace.as_deref() != workspace)
+        })
+    {
+        return Err(OUT_OF_SEQUENCE.to_owned());
+    }
+    Ok(())
 }
 
 impl Upload {
@@ -571,6 +606,41 @@ impl PersonServices {
         )
     }
 
+    fn begin_upload(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+        signer: Option<[u8; 32]>,
+        base: Option<String>,
+        args: SyncDeviceContext,
+    ) -> Upload {
+        let whole = is_whole_scan(&args);
+        let full = whole
+            || (args.transfer.is_some()
+                && args.clear_disabled
+                && args.base_hash.is_none()
+                && args.platform == "macos");
+        let selection = signer
+            .zip(workspace)
+            .filter(|_| full)
+            .map(|(key, scope)| self.scan_selection(person, scope, key));
+        Upload {
+            selection,
+            workspace: workspace.map(str::to_owned),
+            base,
+            receipt: Receipt {
+                scan_revision: args.scan_revision.clone(),
+                id: args
+                    .transfer
+                    .as_ref()
+                    .map_or_else(String::new, |part| part.id.clone()),
+                batches: Vec::new(),
+                whole,
+            },
+            first: args,
+        }
+    }
+
     /// Return a complete update, or leave the current snapshot alone on a
     /// non-final batch or a retry. The caller holds the person's section lock.
     pub(super) fn receive_context(
@@ -580,7 +650,8 @@ impl PersonServices {
         current: &DeviceContextStore,
         args: SyncDeviceContext,
         observed: Option<&str>,
-    ) -> Result<Option<(SyncDeviceContext, Option<Receipt>)>, String> {
+        signer: Option<[u8; 32]>,
+    ) -> Result<Option<Completed>, String> {
         let name = super::blob_name(&args.device_id);
         let partial = args.content_hash.trim() == PARTIAL_UPLOAD_HASH;
         let tagged = args.transfer.as_ref();
@@ -601,6 +672,7 @@ impl PersonServices {
         check_scan(current, &args, observed)?;
         let base = delta_base(current, &args)?;
         let mut upload = self.read_upload(person, &name)?;
+        check_sender(current, upload.as_ref(), &args.device_id, workspace, signer)?;
         if let Some(part) = tagged {
             if let Some(staged) = &upload
                 && staged.receipt.id == part.id
@@ -654,18 +726,7 @@ impl PersonServices {
             u.first.content_hash = args.content_hash;
             u
         } else {
-            let id = tagged.map_or_else(String::new, |p| p.id.clone());
-            Upload {
-                workspace: workspace.map(str::to_owned),
-                base,
-                receipt: Receipt {
-                    scan_revision: args.scan_revision.clone(),
-                    id,
-                    batches: Vec::new(),
-                    whole,
-                },
-                first: args,
-            }
+            self.begin_upload(person, workspace, signer, base, args)
         };
         if update.receipt.batches.len() >= MAX_TRANSFER_BATCHES as usize {
             return Err(OUT_OF_SEQUENCE.to_owned());
@@ -673,13 +734,22 @@ impl PersonServices {
         update.receipt.batches.push(hash);
         if partial {
             self.stage_upload(person, &name, &update)?;
+            if update.receipt.batches.len() == 1
+                && let Some(selection) = update.selection
+            {
+                self.consume_selection(person, workspace, selection);
+            }
             return Ok(None);
         }
         let receipt = (update.receipt.whole
             || update.first.transfer.is_some()
             || update.first.base_hash.is_some())
         .then_some(update.receipt);
-        Ok(Some((update.first, receipt)))
+        Ok(Some(Completed {
+            args: update.first,
+            receipt,
+            selection: update.selection,
+        }))
     }
 }
 

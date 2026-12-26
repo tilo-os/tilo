@@ -310,6 +310,7 @@ impl ReviewDispatch {
                         }
                         let mut sent = upload.clone();
                         if sent.state == State::Fresh {
+                            sent.profile_sender = None;
                             sent.eligibility.clone_from(&initial_grant);
                             sent.profile = dispatch.profile == Some(true);
                         }

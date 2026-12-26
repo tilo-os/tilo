@@ -7,6 +7,7 @@ pub mod analysis;
 mod initial;
 pub mod open_loops;
 mod scheduled;
+mod selection;
 pub use scheduled::{ReviewDispatch, ScheduledQuestion};
 
 use std::collections::{BTreeMap, HashMap};
@@ -291,9 +292,9 @@ impl DeviceContextStore {
 #[derive(Clone, Debug, Default)]
 struct PersonDeviceRuntime {
     intro_held_until_ms: Option<i64>,
-    // Continue may still be outstanding after the profile request has
-    // been bound to its upload. Only the signed owner can bind it durably.
-    profile_request: Option<ProfileRequest>,
+    // Only while collecting. Once the first batch is accepted, the sealed
+    // transfer, then its committed Fresh attempt, own the selection.
+    profile_requests: BTreeMap<selection::Requester, i64>,
     stage: Option<String>,
     detail: Option<String>,
     briefing_ready: bool,
@@ -303,12 +304,6 @@ struct PersonDeviceRuntime {
     next_reviews: BTreeMap<String, i64>,
     /// Reconsider contention on the next ordinary tick, never immediately.
     retry_on_tick: bool,
-}
-
-#[derive(Clone, Debug)]
-enum ProfileRequest {
-    Live,
-    Workspace(String),
 }
 
 impl PersonDeviceRuntime {
@@ -983,16 +978,8 @@ impl PersonServices {
     }
 
     pub fn set_device_onboarding_hold(&self, person: &[u8; 32], held: bool) {
-        self.set_intro_hold(person, None, held);
-    }
-
-    fn set_intro_hold(&self, person: &[u8; 32], owner: Option<&str>, held: bool) {
         self.inner.device_context_runtime.with(person, |e, now| {
             e.intro_held_until_ms = held.then(|| now.saturating_add(ONBOARDING_HOLD_TTL_MS));
-            e.profile_request = held.then(|| match owner {
-                Some(workspace) => ProfileRequest::Workspace(workspace.to_owned()),
-                None => ProfileRequest::Live,
-            });
         });
         self.inner.device_context.notify();
     }
@@ -1006,38 +993,6 @@ impl PersonServices {
             .lock_recover()
             .get_mut(person)
             .is_some_and(|e| e.check_hold(now))
-    }
-
-    #[must_use]
-    pub fn device_profile_requested(&self, person: &[u8; 32]) -> bool {
-        self.inner.device_context_runtime.with(person, |e, now| {
-            e.profile_request.is_some() && e.check_hold(now)
-        })
-    }
-
-    fn upload_profile_request(
-        &self,
-        person: &[u8; 32],
-        workspace: Option<&str>,
-    ) -> Option<ProfileRequest> {
-        self.inner.device_context_runtime.with(person, |e, now| {
-            if !e.check_hold(now) {
-                return None;
-            }
-            e.profile_request
-                .as_ref()
-                .filter(|request| match request {
-                    ProfileRequest::Workspace(scope) => Some(scope.as_str()) == workspace,
-                    ProfileRequest::Live => true,
-                })
-                .cloned()
-        })
-    }
-
-    fn consume_profile_request(&self, person: &[u8; 32]) {
-        self.inner
-            .device_context_runtime
-            .with(person, |e, _| e.profile_request = None);
     }
 
     pub fn set_device_distillation_progress(
@@ -1485,13 +1440,8 @@ impl PersonServices {
         let revision = state.input_version(chosen);
         let attempt = state.attempt(chosen)?.clone();
         let attempt_id = attempt.id.clone();
-        // An owner can also request onboarding after an upload, while the
-        // assistant is paused. Freeze that choice before selecting evidence.
-        let fresh = attempt.state == initial::State::Fresh;
-        let profile = (!attempt.legacy).then(|| {
-            attempt.profile || (fresh && self.upload_profile_request(person, workspace).is_some())
-        });
-        let first_profile = if fresh && profile == Some(true) {
+        let profile = (!attempt.legacy).then_some(attempt.profile);
+        let first_profile = if attempt.state == initial::State::Fresh && profile == Some(true) {
             self.profile_receipt(person, workspace, &state, chosen)
                 .await
         } else {
@@ -1962,10 +1912,7 @@ impl PersonServices {
         // Publish progress with the validated revision, before a new upload
         // can replace it. Leave the hold for Continue. An optional Chat
         // receipt has no authority over either.
-        if let Some(dispatch) = dispatch {
-            if dispatch.profile_review() == Some(true) {
-                self.consume_profile_request(person);
-            }
+        if dispatch.is_some() {
             if DeviceContextRuntime::has_briefing(&status) {
                 self.set_device_distillation_progress(
                     person,
@@ -2190,6 +2137,7 @@ impl PersonServices {
         workspace: Option<&str>,
         inherited: Option<&str>,
         retagged: Option<&str>,
+        selection: Option<(&str, selection::Selection)>,
     ) -> Result<bool, String> {
         if *current == next {
             return Ok(false);
@@ -2239,17 +2187,8 @@ impl PersonServices {
             }
         }
         current.retire_review(&mut next, changed);
-        let requested = matches!(
-            self.upload_profile_request(person, workspace),
-            Some(ProfileRequest::Workspace(_))
-        );
-        let bound = next.carry_uploads(current, workspace, inherited, retagged, requested);
+        next.carry_uploads(current, workspace, inherited, retagged, selection);
         let published = self.write_context_metadata(person, current, next)?;
-        // Consume the request only after the new input and its purpose are
-        // committed together, under the same lock as the signed hold.
-        if bound {
-            self.consume_profile_request(person);
-        }
         if current.withdrawn_at != published.withdrawn_at {
             // Erase retired evidence eagerly. The metadata check on every read
             // protects the interval after publication and survives failed cleanup.
@@ -2298,16 +2237,15 @@ impl PersonServices {
     // This observation is neither a grant nor a clock. Only a signed owner
     // can obtain it, and every part is checked under the publication lock.
     // Use the existing withdrawal watermarks, never the erased device or data.
-    async fn scan_revision(
+    fn scan_revision(
         &self,
         state: &DeviceContextStore,
-        invocation: Option<(WorkspaceCall<'_>, &InvokeRequest)>,
+        verified: Option<&(&tilo_user_identity::DeviceCert, String)>,
     ) -> Option<String> {
         if state.withdrawn_at.is_empty() {
             return None;
         }
-        let (call, request) = invocation?;
-        let (owner, workspace) = self.signed_context_owner(call, request).await.ok()?;
+        let (owner, workspace) = verified?;
         let key = Zeroizing::new(self.host_key().to_bytes());
         let mut hash = blake3::Hasher::new_derive_key("tilo device context scan revision v1");
         hash.update(key.as_slice());
@@ -2340,22 +2278,38 @@ impl PersonServices {
         validate_incoming_sections(&args.sections)?;
         let guard = DeviceContextWrite::acquire(person).await;
         let current = self.load_device_context_store(person)?;
+        let verified = match invocation {
+            Some((call, request)) => self.signed_context_owner(call, request).await.ok(),
+            None => None,
+        };
         let observed = if args.scan_revision.is_some() {
             Some(
-                self.scan_revision(&current, invocation)
-                    .await
+                self.scan_revision(&current, verified.as_ref())
                     .ok_or(uploads::STALE_SCAN)?,
             )
         } else {
             None
         };
-        let Some((args, receipt)) =
-            self.receive_context(person, workspace, &current, args, observed.as_deref())?
+        let signer = verified.map(|(owner, _)| owner.device_public_key);
+        let Some(scan) = self.receive_context(
+            person,
+            workspace,
+            &current,
+            args,
+            observed.as_deref(),
+            signer,
+        )?
         else {
             return self.device_status(person);
         };
-        self.commit_device_scan(&guard, workspace, current, args, receipt)
+        // Multipart scans consume the request when the first part is sealed.
+        // Even a successfully completed empty scan ends collection.
+        let single = scan.selection.filter(|_| scan.args.transfer.is_none());
+        self.commit_device_scan(&guard, workspace, current, scan)
             .await?;
+        if let Some(selection) = single {
+            self.consume_selection(person, workspace, selection);
+        }
         drop(guard);
         self.device_status(person)
     }
@@ -2365,9 +2319,9 @@ impl PersonServices {
         guard: &DeviceContextWrite,
         workspace: Option<&str>,
         current: DeviceContextStore,
-        args: SyncDeviceContext,
-        receipt: Option<uploads::Receipt>,
+        scan: uploads::Completed,
     ) -> Result<(), String> {
+        let args = scan.args;
         let person = &guard.person;
         let id = &args.device_id;
         // Both a delta and a scan unable to read an enabled source may omit
@@ -2407,7 +2361,7 @@ impl PersonServices {
             summary.os_version = truncate_utf8(args.os_version.trim(), MAX_OS_VERSION_BYTES);
             summary.enabled_sources = args.enabled_sources;
             next.devices.insert(id.clone(), summary);
-            if let Some(receipt) = receipt {
+            if let Some(receipt) = scan.receipt {
                 next.receipts.insert(id.clone(), receipt);
             } else {
                 next.receipts.remove(id);
@@ -2445,8 +2399,15 @@ impl PersonServices {
         if let Some(device) = next.devices.get_mut(id) {
             scope_summary(&mut merged, device);
         }
-        let changed =
-            self.publish_context(person, &current, next, workspace, inherited, retagged)? && !held;
+        let changed = self.publish_context(
+            person,
+            &current,
+            next,
+            workspace,
+            inherited,
+            retagged,
+            scan.selection.map(|s| (id.as_str(), s)),
+        )? && !held;
         accounts::sealed_blob::remove(&self.uploads_dir(person), &blob_name(id))?;
         if changed
             && !merged.present_sources().is_empty()
@@ -2531,7 +2492,7 @@ impl PersonServices {
                 .checked_add(1)
                 .ok_or(ERR_META_UNAVAILABLE)?;
         }
-        self.publish_context(person, &current, next, workspace, None, None)?;
+        self.publish_context(person, &current, next, workspace, None, None, None)?;
         if args.source.is_none() {
             for slot in [false, true] {
                 if let Some(id) = &args.device_id {
@@ -2558,6 +2519,7 @@ impl PersonServices {
     async fn request_device_review(
         &self,
         person: &[u8; 32],
+        call: Option<WorkspaceCall<'_>>,
         retry_owner: Option<&str>,
         request: &InvokeRequest,
     ) -> Result<Value, ActionCallError> {
@@ -2594,7 +2556,13 @@ impl PersonServices {
             return answer(&Ok::<_, String>(status));
         }
         if let Some(held) = args.hold_intro {
-            self.set_intro_hold(person, retry_owner, held);
+            if let Some(call) = call
+                && let Ok((owner, workspace)) = self.signed_context_owner(call, request).await
+            {
+                self.select_profile(person, &state, workspace, owner.device_public_key, held)
+                    .map_err(|reason| ActionCallError::Refused { reason })?;
+            }
+            self.set_device_onboarding_hold(person, held);
         } else {
             self.inner.device_context.notify();
         }
@@ -2628,8 +2596,12 @@ impl PersonServices {
         } else {
             self.context_status(person, &state, retry_owner.map(|w| (w, revision.as_ref())))
         };
-        if retry_owner.is_some() {
-            status.scan_revision = self.scan_revision(&state, invocation).await;
+        if !state.withdrawn_at.is_empty()
+            && retry_owner.is_some()
+            && let Some((call, request)) = invocation
+        {
+            let verified = self.signed_context_owner(call, request).await.ok();
+            status.scan_revision = self.scan_revision(&state, verified.as_ref());
         }
         answer(&Ok::<_, String>(status))
     }
@@ -2703,7 +2675,7 @@ impl PersonServices {
                     .await,
             ),
             person_device_context::DISTILL => {
-                self.request_device_review(person, retry_owner, request)
+                self.request_device_review(person, call, retry_owner, request)
                     .await
             }
             person_device_context::OPEN_LOOPS => {
@@ -2904,7 +2876,7 @@ mod tests {
             .await
             .unwrap();
         let pending = services
-            .person_pending_device_distillation(person, None)
+            .pending_fixture_profile(person, None)
             .await
             .unwrap();
         assert_eq!(pending.device_id, "new");

@@ -3,7 +3,7 @@
 use super::super::reviewed;
 use super::*;
 
-async fn agent(host: &Host, owner: &Member, action: &str) {
+pub(super) async fn agent(host: &Host, owner: &Member, action: &str) {
     call(
         owner,
         RemoteActionTarget::workspace_governance(host.workspace(), WORKSPACE_AGENT_UPDATE),

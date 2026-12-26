@@ -287,26 +287,16 @@ fn matching_an_earlier_title_cannot_authorize_an_import_to_edit_a_property() {
 #[test]
 fn reconnecting_with_the_last_committed_part_cannot_buy_another_profile() {
     host::run(|host| async move {
-        use tilo_user_identity::DeviceCapabilities;
-        let (owner, script) = setup(&host).await;
-        close(owner).await;
-        let (key, cert) = host.certify("Studio Mac", DeviceCapabilities::member());
-        host.daemon()
-            .workspaces()
-            .enter(host.workspace(), (&cert, &key))
-            .await
-            .unwrap();
-        let dial = || host.dial(key.clone(), Some(cert.clone()), host.workspace());
+        let (device, mac, script) = super::super::recovery::setup(&host).await;
         let [first, middle, last] = mac_parts(
             "reconnect",
             &format!("{FIRST} {SECOND}"),
             "c7fcdc658899de2bd4e8a2a84516f69aab1e4ef0494583426851fcafd7d18c66",
         );
         let sync = context::target(context::SYNC);
-        let mac = dial().await;
         call(&mac, sync.clone(), first.clone()).await;
         close(mac).await;
-        let mac = dial().await;
+        let mac = device.connect(&host).await;
         for part in [first, middle] {
             let staged = call(&mac, sync.clone(), part).await;
             assert_eq!(staged["hasContext"], false);
@@ -318,7 +308,7 @@ fn reconnecting_with_the_last_committed_part_cannot_buy_another_profile() {
         // acknowledgement. Discard its answer and reopen the same device.
         drop(call(&mac, sync.clone(), last.clone()).await);
         close(mac).await;
-        let mac = dial().await;
+        let mac = device.connect(&host).await;
         let receipt = call(&mac, sync.clone(), last.clone()).await;
         let version = &receipt["devices"][0]["contentHash"];
         assert!(version.is_string());
@@ -331,7 +321,7 @@ fn reconnecting_with_the_last_committed_part_cannot_buy_another_profile() {
         close(mac).await;
         restart(&host, &script).await;
 
-        let mac = dial().await;
+        let mac = device.connect(&host).await;
         let settled = call(&mac, sync, last).await;
         assert_eq!(settled["devices"][0]["contentHash"], *version);
         assert_eq!(settled["devices"][0]["distilledHash"], *version);

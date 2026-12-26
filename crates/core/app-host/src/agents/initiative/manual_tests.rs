@@ -194,6 +194,10 @@ async fn check_failed_analysis(onboarding: bool, answers: &[&str], expected: &st
         .unwrap();
     if onboarding {
         services.set_device_onboarding_hold(&person, true);
+        services
+            .pending_fixture_profile(&person, Some(&workspace))
+            .await
+            .unwrap();
     }
     let mut changes = services.device_context_changes();
     agents

@@ -3,7 +3,7 @@
 use super::{
     DeviceContextStatus, DeviceContextStore, DeviceContextWrite, DeviceSummary, ERR_META_TOO_LARGE,
     ERR_STALE_ANALYSIS, MAX_META_STORE_BYTES, PendingDeviceDistillation, PersonServices,
-    ReviewEligibility,
+    ReviewEligibility, selection::Selection,
 };
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,10 @@ pub(super) struct Attempt {
     /// It confers no permission and does not hold the intro open.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub profile: bool,
+    /// Only the owner who signed every batch of this full scan may select
+    /// it after publication. This field retires at the first handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_sender: Option<[u8; 32]>,
     /// This input predates dispatch tracking. Keep it out of every other review,
     /// even after proving its scope and while an explicit retry is in flight.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -46,10 +50,37 @@ pub(super) enum State {
 }
 
 impl Attempt {
+    fn replace_receipt(
+        &mut self,
+        workspace: Option<&str>,
+        scan: Option<Selection>,
+        replaced: bool,
+    ) {
+        if self.state == State::Fresh {
+            // Retire the earlier worker even when the evidence hash is
+            // identical. A later hold must match the new signed receipt.
+            self.id = uuid::Uuid::new_v4().to_string();
+            self.profile = false;
+            self.profile_sender = scan
+                .filter(|_| self.workspace.as_deref() == workspace)
+                .map(|s| s.signer);
+        } else if replaced && matches!(self.state, State::FailedProfile(_)) {
+            self.state = State::Sent;
+        }
+    }
+
     // An origin tag alone cannot buy another dispatch. Keep the original
     // review depth, never an old approval or proof for a different receipt.
-    fn carry_pending(&mut self, previous: &Self, retagged: bool) {
-        if retagged {
+    fn carry_pending(&mut self, previous: &Self, retagged: bool, unchanged: bool) {
+        if previous.state == State::Fresh {
+            if unchanged {
+                // Older hosts could attach a different device's hold. Only
+                // carry a selection bound to this signed full transfer.
+                self.profile = previous.profile && previous.profile_sender.is_some();
+                self.profile_sender = previous.profile_sender;
+                self.reviewed.clone_from(&previous.reviewed);
+            }
+        } else if retagged {
             self.profile = previous.profile;
         }
         self.workspace.clone_from(&previous.workspace);
@@ -74,6 +105,7 @@ impl Attempt {
             id: uuid::Uuid::new_v4().to_string(),
             state: State::Sent,
             profile: false,
+            profile_sender: None,
             legacy: false,
             removed_source: false,
             eligibility: None,
@@ -188,18 +220,41 @@ impl DeviceContextStore {
             })
     }
 
+    fn reviewed_input(
+        &self,
+        prior: Option<&DeviceSummary>,
+        device: &DeviceSummary,
+        workspace: Option<&str>,
+    ) -> Option<(String, Vec<super::ContextSource>)> {
+        if let Some(previous) = prior
+            && !previous.distillation_pending
+            && previous.content_hash == previous.distilled_hash
+            && self
+                .attempt(previous)
+                .is_some_and(|a| a.workspace.as_deref() == workspace)
+            && previous
+                .present_sources
+                .iter()
+                .all(|s| device.enabled_sources.contains(s))
+        {
+            return Some((
+                previous.content_hash.clone(),
+                previous.present_sources.clone(),
+            ));
+        }
+        None
+    }
+
     /// A generation change retires all offers. A later receipt, including
     /// one for identical bytes, cannot establish a missing original scope.
-    /// Return whether this publication bound the owner's profile request.
     pub(super) fn carry_uploads(
         &mut self,
         old: &Self,
         workspace: Option<&str>,
         inherited: Option<&str>,
         retagged: Option<&str>,
-        profile_requested: bool,
-    ) -> bool {
-        let mut bound = false;
+        selection: Option<(&str, Selection)>,
+    ) {
         let changed = self.publication.generation != old.publication.generation;
         if changed {
             self.upload_attempts.clear();
@@ -219,6 +274,11 @@ impl DeviceContextStore {
             let prior = old.devices.get(id);
             let same = prior.is_some_and(|d| d.content_hash == device.content_hash);
             let replaced = old.receipts.get(id) != self.receipts.get(id);
+            let unchanged =
+                prior == Some(device) && !replaced && self.slots.get(id) == old.slots.get(id);
+            let scan = selection
+                .filter(|(target, _)| *target == id)
+                .map(|(_, s)| s);
             let mut next = Attempt::new(workspace);
             if let Some(d) = prior.filter(|d| old.isolated(d) && same && !replaced) {
                 // Recheck the complete receipt under current consent before
@@ -238,11 +298,10 @@ impl DeviceContextStore {
                 // reason if another unresolved input could be its source.
                 next.removed_source = old.pending_after_removal();
             } else if !changed {
-                if replaced
+                if !unchanged
                     && let Some(a) = self.upload_attempts.get_mut(&self.input_version(device))
-                    && matches!(a.state, State::FailedProfile(_))
                 {
-                    a.state = State::Sent;
+                    a.replace_receipt(workspace, scan, replaced);
                 }
                 continue;
             } else if let Some(d) = prior.filter(|d| {
@@ -258,7 +317,8 @@ impl DeviceContextStore {
                     .attempt(d)
                     .filter(|a| d.distillation_pending && !a.legacy)
                 {
-                    next.carry_pending(a, retagged == Some(id));
+                    let same_scan = unchanged && self.receipts.contains_key(id);
+                    next.carry_pending(a, retagged == Some(id), same_scan);
                 } else {
                     next.removed_source = self.withdrawn_at != old.withdrawn_at
                         && ((!d.distillation_pending
@@ -280,29 +340,15 @@ impl DeviceContextStore {
                 }
             } else {
                 next.state = State::Fresh;
-                next.profile = profile_requested;
-                bound = profile_requested;
-                if let Some(previous) = prior
-                    && !previous.distillation_pending
-                    && previous.content_hash == previous.distilled_hash
-                    && old
-                        .attempt(previous)
-                        .is_some_and(|a| a.workspace.as_deref() == workspace)
-                    && previous
-                        .present_sources
-                        .iter()
-                        .all(|s| device.enabled_sources.contains(s))
-                {
-                    next.reviewed = Some((
-                        previous.content_hash.clone(),
-                        previous.present_sources.clone(),
-                    ));
+                if let Some(scan) = scan {
+                    next.profile = scan.selected();
+                    next.profile_sender = Some(scan.signer);
                 }
+                next.reviewed = old.reviewed_input(prior, device, workspace);
             }
             self.upload_attempts
                 .insert(self.input_version(device), next);
         }
-        bound
     }
 
     pub(super) fn current(&self, pending: &PendingDeviceDistillation) -> bool {

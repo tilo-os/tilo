@@ -4,6 +4,7 @@ mod continuation;
 mod graph;
 mod limits;
 mod scan_revision;
+mod selection;
 
 use super::{
     Host, Member, PersonServices, Reply, ScriptedProvider, balance, call, close, context,
@@ -33,10 +34,10 @@ use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 const FIRST: &str = "The ceramics studio meets at Birch Lodge.";
 const SECOND: &str = "The kiln keys are in the green cupboard.";
 
-struct Mac(SigningKey, DeviceCert);
+pub(super) struct Mac(SigningKey, DeviceCert);
 
 impl Mac {
-    async fn pair(host: &Host) -> Self {
+    pub(super) async fn pair(host: &Host) -> Self {
         let (key, cert) = host.certify("Studio Mac", DeviceCapabilities::member());
         host.daemon()
             .workspaces()
@@ -46,7 +47,7 @@ impl Mac {
         Self(key, cert)
     }
 
-    async fn connect(&self, host: &Host) -> Member {
+    pub(super) async fn connect(&self, host: &Host) -> Member {
         host.dial(self.0.clone(), Some(self.1.clone()), host.workspace())
             .await
     }
@@ -147,7 +148,7 @@ async fn before_scan(host: &Host) -> (Mac, Member, Arc<ScriptedProvider>) {
     (mac, owner, script)
 }
 
-async fn setup(host: &Host) -> (Mac, Member, Arc<ScriptedProvider>) {
+pub(super) async fn setup(host: &Host) -> (Mac, Member, Arc<ScriptedProvider>) {
     let (mac, owner, script) = before_scan(host).await;
     let hold = mac
         .ask(host, &owner, context::DISTILL, json!({"holdIntro":true}))

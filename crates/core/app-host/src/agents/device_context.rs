@@ -2429,7 +2429,7 @@ impl ServerAgents {
             .dispatch
             .as_ref()
             .and_then(ReviewDispatch::profile_review)
-            .unwrap_or_else(|| services.device_profile_requested(&keeper));
+            .unwrap_or(false);
         let now_ms = tilo_clock::unix_now_ms_i64();
         let runner = DistillRunner {
             host: self,

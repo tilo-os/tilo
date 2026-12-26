@@ -509,8 +509,11 @@ async fn full_profile_limits_follow_the_resolved_route_and_narrower_settings() {
     let (host, model, script) = spend_model(dir.path(), &SOL, []).await;
     let services = crate::PersonServices::of(host.workspaces());
     let person = services.device_cert().user_public_key;
-    services.set_device_onboarding_hold(&person, true);
-    let initial = upload(&services, "Workshop").await;
+    upload(&services, "Workshop").await;
+    let initial = services
+        .pending_fixture_profile(&person, Some(&ADA.to_string()))
+        .await
+        .unwrap();
     let call = model.clone().for_scheduled_review(initial.dispatch);
     let expected = ProfileLimits {
         context: 1_050_000,

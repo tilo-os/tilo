@@ -73,7 +73,7 @@ async fn review_with_intro(replace: bool) {
     let day = || services.person_day_in(&keeper, owner.1).intro;
     let receipt = services.sync_device_context(owner, scan(41)).await.unwrap();
     let review = services
-        .person_pending_device_distillation(&keeper, owner.1)
+        .pending_fixture_profile(&keeper, owner.1)
         .await
         .unwrap();
     let (sent, mut writes) = tokio::sync::mpsc::unbounded_channel();

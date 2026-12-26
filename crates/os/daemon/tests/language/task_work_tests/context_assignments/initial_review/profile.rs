@@ -240,7 +240,8 @@ async fn mac_scan(owner: &Member, id: &str, excerpt: &str, scan_hash: &str) -> V
 #[test]
 fn a_paused_assistant_keeps_membership_and_receives_the_latest_mac_fact_after_restart() {
     host::run(|host| async move {
-        let owner = host.member("Notebook", host.workspace()).await;
+        let notebook = super::recovery::Mac::pair(&host).await;
+        let owner = notebook.connect(&host).await;
         let governance =
             |action| RemoteActionTarget::workspace_governance(host.workspace(), action);
         call(
@@ -279,7 +280,7 @@ fn a_paused_assistant_keeps_membership_and_receives_the_latest_mac_fact_after_re
         close(owner).await;
         restart(&host, &model).await;
 
-        let owner = host.member("Returning owner", host.workspace()).await;
+        let owner = notebook.connect(&host).await;
         assert_scout_member(&host, &owner).await;
         let held = call(
             &owner,
@@ -290,6 +291,9 @@ fn a_paused_assistant_keeps_membership_and_receives_the_latest_mac_fact_after_re
         assert_eq!(held["devices"][0]["contentHash"], latest);
         assert_eq!(held["distillationPending"], true);
         assert!(model.asked().is_empty());
+        close(owner).await;
+        restart(&host, &model).await;
+        let owner = notebook.connect(&host).await;
         profile(&model, false);
         call(
             &owner,
@@ -301,6 +305,8 @@ fn a_paused_assistant_keeps_membership_and_receives_the_latest_mac_fact_after_re
         reviewed(&host).await;
         let status = call(&owner, context::target(context::STATUS), json!({})).await;
         assert_eq!(status["devices"][0]["distilledHash"], latest);
+        assert_eq!(model.asked().len(), 7);
+        assert_eq!(balance(&host), (7, 0));
         close(owner).await;
         restart(&host, &model).await;
 
