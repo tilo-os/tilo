@@ -156,12 +156,10 @@ pub fn add(
 fn sign_in(ticket: &str, json: bool) -> Result<ExitCode> {
     use tilo_device_identity::login::{APPROVE, Direction, PENDING};
 
-    let parsed = Ticket::parse(ticket).map_err(|why| anyhow!("{}: {why}.", shown(ticket)))?;
+    let parsed = Ticket::parse(ticket)?;
     if parsed.direction == Direction::Login {
         bail!(
-            "That ticket logs a computer in: run `tilo login {}` on the computer it was made \
-             for.",
-            parsed.encode()
+            "That ticket adds a computer. Use `tilo login <ticket>` on the computer you want to add."
         );
     }
     // Read without the device key: a process that reads it makes itself undumpable, and the
@@ -265,17 +263,6 @@ fn sign_in(ticket: &str, json: bool) -> Result<ExitCode> {
         );
     }
     Ok(ExitCode::SUCCESS)
-}
-
-/// `text` as a ticket that does not read is named back: its start, enough to tell which it was.
-fn shown(text: &str) -> String {
-    let text = text.trim();
-    let start: String = text.chars().take(24).collect();
-    if start.len() < text.len() {
-        format!("{start}…")
-    } else {
-        start
-    }
 }
 
 /// The workspace this computer's daemon serves, where its `devices` actions are asked: the one
@@ -872,6 +859,20 @@ mod tests {
         assert!(!ready());
         fs::write(&paths.user_pubkey, owner).unwrap();
         assert!(ready());
+    }
+
+    #[test]
+    fn approval_never_echoes_a_device_code() {
+        let code = Ticket::new(tilo_device_identity::login::Reached {
+            endpoint: [7; 32],
+            relay: None,
+            direct: vec![],
+        })
+        .encode();
+        for rejected in ["private-paste", code.as_str()] {
+            let error = sign_in(rejected, false).unwrap_err().to_string();
+            assert!(!error.contains(rejected));
+        }
     }
 
     #[test]
