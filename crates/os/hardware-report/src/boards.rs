@@ -154,6 +154,7 @@ pub(super) fn sd_board(board: &str) -> Option<(&'static str, &'static str, Optio
         "friendlyarm,nanopi-r6s" => ("FriendlyELEC", "NanoPi R6S", Some("nanopi-r6s")),
         "friendlyarm,nanopc-t6" => ("FriendlyELEC", "NanoPC-T6", Some("nanopc-t6")),
         "friendlyarm,nanopc-t6-lts" => ("FriendlyELEC", "NanoPC-T6 LTS", Some("nanopc-t6-lts")),
+        "hardkernel,odroid-m1s" => ("Hardkernel", "ODROID-M1S", Some("odroid-m1s")),
         "hardkernel,odroid-m2" => ("Hardkernel", "ODROID-M2", Some("odroid-m2")),
         "armsom,sige7" => ("ArmSoM", "Sige7", Some("armsom-sige7")),
         "pine64,quartz64-a" => ("PINE64", "Quartz64 Model A", Some("quartz64-a")),

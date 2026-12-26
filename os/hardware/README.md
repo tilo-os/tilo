@@ -1041,10 +1041,11 @@ board, checking that the hardware profile, identity and data survive.
 ## Hardkernel ODROID-M1S
 
 Check the board marking before writing a card. ODROID-M1 and ODROID-M2
-need different boot files. For **ODROID-M1S**, use a spare microSD card
-of at least 32 GB. Power off, insert the card, connect HDMI and a USB
-keyboard, then power on. If your usual system starts, power off and
-check the card and boot source. Leave the built-in eMMC intact.
+need different boot files. Follow the [ODROID-M1S guide](https://tilo.so/docs/install/#disk=odroid-m1s)
+and use a spare microSD card of at least 32 GB. Power off, insert the
+card, connect HDMI and a USB keyboard, then power on. If your usual
+system starts, power off and check the card and boot source. Leave
+the built-in eMMC intact.
 
 The development profile `odroid-m1s` pairs the RK3566 kernel tree
 `rockchip/rk3566-odroid-m1s.dtb` with `odroid-m1s-rk3566_defconfig`.
