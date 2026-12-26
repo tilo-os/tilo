@@ -50,8 +50,14 @@ pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column
         }
         _ => None,
     };
+    let mut hint = "installer-preview-target-guide-hint";
     let url = if let Some(key) = board {
         format!("https://tilo.so/docs/install/#disk={key}")
+    } else if reason == "installer-preview-target-snapdragon"
+        && let Some(profile) = report.firmware_guide()
+    {
+        hint = "installer-preview-target-export-hint";
+        format!("https://tilo.so/docs/install/#firmware={profile}")
     } else if reason == MAC_NO_DISK
         && let Some(model) = report.identity.mac_identifier()
     {
@@ -66,9 +72,7 @@ pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column
     Some(
         layout::stack()
             .with_rhythm(Rhythm::Sibling)
-            .push(Box::new(Text::new(&t(
-                "installer-preview-target-guide-hint",
-            ))))
+            .push(Box::new(Text::new(&t(hint))))
             .push(Box::new(code)),
     )
 }

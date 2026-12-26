@@ -311,9 +311,15 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
         let root = app.harness().root_widget_mut();
         assert!(super::harness::control(root, "installer.target.media-unavailable").is_some());
         assert!(super::harness::control(root, "installer.next").is_none());
-        super::harness::assert_model_guide(root, "?mode=os&family=os-snapdragon");
+        super::harness::assert_model_guide(root, "#firmware=x1e80100-dell-latitude-7455");
         // Replacing the report must replace the link too.
         for (vendor, model, variant, link) in [
+            (
+                "Microsoft",
+                "Surface Pro 11",
+                "Snapdragon X Elite",
+                "?mode=os&family=os-snapdragon",
+            ),
             ("Apple", "Mac16,10", "Apple M4", "#disk=apple-j773g"),
             ("Apple", "Mac16,11", "Apple M4 Pro", "#mac=Mac16,11"),
             (

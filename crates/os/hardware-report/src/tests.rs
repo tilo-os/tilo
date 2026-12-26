@@ -419,6 +419,16 @@ tilo_test_env::scenario! {
         assert_eq!(linux::probe_root(root.path()).identity.label(), "LENOVO 83ED (Snapdragon X)");
     }
 
+    phase surface_pro_needs_the_oled_tree_to_identify_the_firmware_guide;
+    {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "sys/firmware/devicetree/base/compatible", "microsoft,denali-oled\0qcom,x1e80100\0");
+        let mut report = linux::probe_root(root.path());
+        report.architecture = Some("aarch64".into());
+        assert_eq!(report.firmware_guide(), Some("x1e80100-microsoft-denali-oled"));
+        assert!(report.identity.development_guide().is_none());
+    }
+
     phase imported_snapdragon_report_keeps_the_product_and_known_boot_board_separate;
     {
         let root = tempfile::tempdir().unwrap();
@@ -675,6 +685,49 @@ tilo_test_env::scenario! {
         let identity = raw.into_report().identity;
         assert_eq!(identity.variant.as_deref(), Some("Qualcomm X1E-80-100"));
         assert_eq!(identity.board.as_deref(), Some("BOARD"));
+    }
+
+    phase driver_export_guides_require_an_exact_laptop_and_never_offer_a_disk;
+    {
+        let scan = |vendor: &str, product: &str, sku: &str, board: &str| {
+            let observation = serde_json::json!({
+                "manufacturer": vendor, "model": product, "sku": sku, "boardProduct": board,
+                "processor": "Snapdragon(R) X Elite - X1E80100"
+            });
+            let mut raw = windows_json::parse(&observation.to_string()).unwrap();
+            raw.architecture = Some("aarch64".into());
+            SupportReport::import_json(&raw.into_report().to_json().unwrap()).unwrap()
+        };
+        let laptop = "Surface Laptop, 7th Edition";
+        let sku = "Surface_Laptop_7th_Edition_2036";
+        let asus = "ASUSTeK COMPUTER INC.";
+        for (vendor, model, sku, profile) in [
+            (asus, "ASUS Vivobook S 15 S5507QA_S5507QA", "", "asus-vivobook-s15"),
+            (asus, "Zenbook A14 UX3407RA", "", "asus-zenbook-a14"),
+            ("Dell Inc.", "Dell Inspiron 14 Plus 7441", "", "dell-inspiron-14-plus-7441"),
+            ("Dell", "Latitude 7455", "", "dell-latitude-7455"),
+            ("HP", "HP EliteBook Ultra G1q 14 inch Notebook PC", "", "hp-elitebook-ultra-g1q"),
+            ("HP", "HP OmniBook X 14-fe0xxx", "", "hp-omnibook-x14"),
+            ("Medion", "SPRCHRGD 14 S1", "", "medion-sprchrgd-14-s1"),
+            ("Microsoft Corporation", laptop, sku, "microsoft-romulus13"),
+            ("Microsoft", laptop, "Surface_Laptop_7th_Edition_for_Business_2037", "microsoft-romulus15"),
+        ] {
+            let mut report = scan(vendor, model, sku, "SMBIOS product");
+            assert_eq!(report.firmware_guide(), Some(format!("x1e80100-{profile}").as_str()), "{model}");
+            assert!(report.identity.development_guide().is_none());
+            report.architecture = Some("x86_64".into());
+            assert!(report.firmware_guide().is_none());
+        }
+        for report in [
+            scan("Microsoft", laptop, sku, "microsoft,romulus15"),
+            scan("Microsoft", laptop, "", ""),
+            scan("Microsoft", "Surface Pro 11", "Surface_Pro_11th_Edition_2076", ""),
+            scan(asus, "S5507QA UX3407RA", "", ""),
+            scan(asus, "Vivobook S 15", "", ""),
+            scan("Dell", "Latitude 7455", "", "dell,xps13-9345"),
+        ] {
+            assert!(report.firmware_guide().is_none());
+        }
     }
 
     phase windows_observation_parses_actual_model_drivers_and_optional_devices;
