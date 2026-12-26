@@ -56,6 +56,27 @@ public struct DeviceContextStatusDTO: Sendable, Equatable, Decodable {
         return hasMatchingSummary && briefingReady && (distillationStage == nil || distillationStage == "ready")
     }
 
+    #if os(macOS)
+    // Only the receiver can prove the other writer and rule out a claimed
+    // review under the publication lock. A queued status is only a reason
+    // to finish sending the same staged transfer, never to begin a scan.
+    fileprivate func onlyPhoneUpdate(since first: Self, mac: String) -> Bool {
+        guard hasConsistentInventory, distillationPending, distillationStage == "queued",
+              !briefingReady, retryId == nil,
+              devices.count == first.devices.count,
+              let phone = devices.first(where: \.distillationPending),
+              phone.deviceId != mac, phone.platform == "ios",
+              let prior = first.devices.first(where: { $0.deviceId == phone.deviceId }),
+              prior.platform == phone.platform, !prior.presentSources.isEmpty, !prior.enabledSources.isEmpty,
+              prior.enabledSources == phone.enabledSources, prior.presentSources == phone.presentSources,
+              phone.updatedAtMs >= prior.updatedAtMs, prior.updatedAtMs > 0,
+              !phone.contentHash.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              phone.contentHash != "uploading", phone.contentHash != prior.contentHash,
+              phone.distilledHash.isEmpty, phone.distilledAtMs == 0, phone.distilledFactsCount == 0 else { return false }
+        return devices.allSatisfy { $0.deviceId == phone.deviceId || first.devices.contains($0) }
+    }
+    #endif
+
     private enum CodingKeys: String, CodingKey {
         case devices, hasContext, lifeSummary, distillationPending, distillationStage, distillationDetail, retryId, briefingReady, introHeld
         case scanRevision
@@ -401,6 +422,8 @@ extension TiloEngine {
         // and a refused or interrupted transfer must not reuse this proof.
         let request = fullAnalysis.request
         let scanRequest = scan == nil ? nil : request
+        let originalDevice: DeviceContextSummaryDTO?
+        var firstBatch: DeviceContextStatusDTO?
         if let scan = consume scan {
             guard scan.request == request, scan.status.isSettledForScan,
                   payload.deviceId == scan.deviceId, payload.platform == "macos",
@@ -410,6 +433,9 @@ extension TiloEngine {
             else { throw Problem.noAnswer }
             payload.scanRevision = scan.observation.scanRevision
             owner = (scan.person, scan.workspace)
+            originalDevice = scan.status.devices.first { $0.deviceId == scan.deviceId }
+        } else {
+            originalDevice = nil
         }
         if let support {
             guard support.request == fullAnalysis.noteOriginCheck, fullAnalysis.offer == nil else { throw Problem.noAnswer }
@@ -432,8 +458,18 @@ extension TiloEngine {
                     // This last strict owner read can veto a batch, never
                     // replace the observation taken before collection.
                     let current = try await ownerContext(person: owner.person, workspace: owner.workspace, scanRequest: scanRequest)
-                    guard current.status.isSettledForScan, current.scanRevision == payload.scanRevision,
-                          request == fullAnalysis.request else { throw Problem.noAnswer }
+                    let status = current.status
+                    guard current.scanRevision == payload.scanRevision, request == fullAnalysis.request,
+                          firstBatch == nil || status.introHeld == firstBatch?.introHeld,
+                          scanRequest == nil || status.devices.first(where: { $0.deviceId == payload.deviceId }) == originalDevice
+                    else { throw Problem.noAnswer }
+                    if !status.isSettledForScan {
+                        guard let firstBatch, payload.scanRevision != nil,
+                              status.onlyPhoneUpdate(since: firstBatch, mac: payload.deviceId) else { throw Problem.noAnswer }
+                    }
+                    // upload calls this closure again only after the previous
+                    // part's correlated terminal receipt. Never advance the base.
+                    if scanRequest != nil, firstBatch == nil { firstBatch = status }
                     try Task.checkCancellation()
                 }
             }
@@ -444,6 +480,12 @@ extension TiloEngine {
             let status = try await ask(.assistant, "sync", of: "assistant.context", arguments,
                 reviewOwner: owner, scanRequest: scanRequest, as: DeviceContextStatusDTO.self)
             guard state == source else { throw Problem.notOpen }
+            #if os(macOS)
+            if scanRequest != nil, arguments["contentHash"] == "uploading" {
+                guard status.hasConsistentInventory,
+                      status.devices.first(where: { $0.deviceId == payload.deviceId }) == originalDevice else { throw Problem.noAnswer }
+            }
+            #endif
             return status
         }
         #if os(macOS)
