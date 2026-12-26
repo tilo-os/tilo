@@ -92,11 +92,19 @@ pub fn holds_copies(cert: &DeviceCert) -> Result<(), String> {
     Ok(())
 }
 
+/// Replace the link and its readiness together when the serving device changes.
+/// The dialling task keeps a clone of this sender, identifying its own link.
+#[derive(Clone)]
+pub(super) struct MemberLink {
+    direct: DirectSync,
+    up: tokio::sync::watch::Sender<bool>,
+}
+
 /// The member copies a device holds: the links of the workspaces it joined,
 /// by workspace while each is up, and the device they act as.
 pub(super) struct Members {
     /// The link of each member copy, while it is up.
-    links: std::sync::Mutex<std::collections::HashMap<WorkspaceId, DirectSync>>,
+    links: std::sync::Mutex<std::collections::HashMap<WorkspaceId, MemberLink>>,
     /// What syncs each member copy now. A copy held again is synced by its new
     /// enrollment alone.
     syncing: std::sync::Mutex<std::collections::HashMap<WorkspaceId, MemberSyncing>>,
@@ -112,10 +120,6 @@ pub(super) struct Members {
     /// service ([`Workspaces::set_member_device`]): the certificate a login
     /// made for this device replaces the one its part started with.
     device: std::sync::RwLock<Option<Arc<MemberDevice>>>,
-    /// Whether each member copy's link is up, by workspace: what a write
-    /// waits for before it is published, since a write published before the
-    /// serving device listens is in no store of its own.
-    up: std::sync::Mutex<std::collections::HashMap<WorkspaceId, tokio::sync::watch::Sender<bool>>>,
     /// This device's writes made while the serving device was away, by workspace, in the order
     /// they were made: sent the moment a link is up, before anything written after them.
     away: std::sync::Mutex<std::collections::HashMap<WorkspaceId, Vec<NeighbourMsg>>>,
@@ -154,7 +158,6 @@ impl Default for Members {
             holding: tokio::sync::Mutex::default(),
             entering: tokio::sync::Mutex::default(),
             device: std::sync::RwLock::default(),
-            up: std::sync::Mutex::default(),
             away: std::sync::Mutex::default(),
             materials: std::sync::Mutex::default(),
             held: Arc::default(),
@@ -1854,9 +1857,6 @@ impl Workspaces {
             if let Ok(mut links) = self.inner.member.links.lock() {
                 links.remove(&workspace);
             }
-            if let Ok(mut ups) = self.inner.member.up.lock() {
-                ups.remove(&workspace);
-            }
         }
     }
 
@@ -1870,9 +1870,6 @@ impl Workspaces {
         }
         if let Ok(mut links) = self.inner.member.links.lock() {
             links.remove(&workspace);
-        }
-        if let Ok(mut ups) = self.inner.member.up.lock() {
-            ups.remove(&workspace);
         }
         if let Ok(mut materials) = self.inner.member.materials.lock() {
             materials.remove(&workspace);
@@ -2218,23 +2215,14 @@ impl Workspaces {
     /// the caller is told it was not sent, and keeps it for a later pass.
     #[must_use]
     pub fn send_member(&self, workspace: WorkspaceId, message: NeighbourMsg) -> bool {
-        if !self.member_up_now(workspace) {
-            return false;
-        }
-        self.member_link(workspace)
+        self.connected_member_link(workspace)
             .is_some_and(|link| link.send(message).is_ok())
     }
 
-    /// Whether `workspace`'s member copy is linked to the device serving it
-    /// now.
-    fn member_up_now(&self, workspace: WorkspaceId) -> bool {
-        self.inner
-            .member
-            .up
-            .lock()
-            .ok()
-            .and_then(|ups| ups.get(&workspace).map(|up| *up.borrow()))
-            .unwrap_or(false)
+    fn connected_member_link(&self, workspace: WorkspaceId) -> Option<DirectSync> {
+        let link = self.member_connection(workspace)?;
+        let connected = *link.up.borrow();
+        connected.then_some(link.direct)
     }
 
     /// The person the device this member copy acts as acts for in
@@ -2640,18 +2628,18 @@ impl Workspaces {
     /// Send what waited in this process while the link was down. The direct link itself
     /// carries the member's stored workspace changes and unacknowledged record writes
     /// before it takes live traffic.
-    fn member_link_reached(&self, workspace: WorkspaceId) {
-        let Some(link) = self.member_link(workspace) else {
-            return;
-        };
+    fn member_link_reached(&self, workspace: WorkspaceId, up: &tokio::sync::watch::Sender<bool>) {
         let Ok(mut away) = self.inner.member.away.lock() else {
             return;
         };
-        if let Ok(ups) = self.inner.member.up.lock()
-            && let Some(up) = ups.get(&workspace)
-        {
-            up.send_replace(true);
-        }
+        // Cancelling the previous dial does not stop a completion already in flight.
+        let Some(link) = self
+            .member_connection(workspace)
+            .filter(|link| link.up.same_channel(up))
+        else {
+            return;
+        };
+        up.send_replace(true);
         // Its host admits this device again.
         let named = workspace.to_string();
         self.inner.member.standing.send_if_modified(|standing| {
@@ -2660,7 +2648,7 @@ impl Workspaces {
                 .is_some_and(|was| was == super::sync::Status::NotAdmitted)
         });
         for message in away.remove(&workspace).unwrap_or_default() {
-            if let Err(error) = link.send(message) {
+            if let Err(error) = link.direct.send(message) {
                 tracing::debug!(%workspace, %error, "a write made while the serving device was away did not go");
             }
         }
@@ -2670,30 +2658,31 @@ impl Workspaces {
     /// reached, and up again when `up`: what a test makes a write wait out.
     #[cfg(test)]
     pub(super) fn set_member_link(&self, workspace: WorkspaceId, up: bool) {
+        let link = self
+            .member_connection(workspace)
+            .expect("the member copy has a link");
         if up {
-            self.member_link_reached(workspace);
-        } else if let Ok(ups) = self.inner.member.up.lock()
-            && let Some(link) = ups.get(&workspace)
-        {
-            link.send_replace(false);
+            self.member_link_reached(workspace, &link.up);
+        } else {
+            link.up.send_replace(false);
         }
     }
 
     /// Take this copy's link to the device serving `workspace` out, as a copy whose link is not
     /// made yet holds none.
     #[cfg(test)]
-    pub(super) fn take_member_link(&self, workspace: WorkspaceId) -> Option<DirectSync> {
+    pub(super) fn take_member_link(&self, workspace: WorkspaceId) -> Option<MemberLink> {
         self.inner.member.links.lock().ok()?.remove(&workspace)
     }
 
     /// Give `workspace`'s copy the link `take_member_link` took out, as a copy makes it: what it
     /// wrote meanwhile goes first.
     #[cfg(test)]
-    pub(super) fn give_member_link(&self, workspace: WorkspaceId, link: DirectSync) {
+    pub(super) fn give_member_link(&self, workspace: WorkspaceId, link: MemberLink) {
         if let Ok(mut links) = self.inner.member.links.lock() {
             links.insert(workspace, link);
         }
-        self.member_link_reached(workspace);
+        self.set_member_link(workspace, true);
     }
 
     /// Waits until the member copy's link is up, as the tests of the link itself do.
@@ -2731,21 +2720,18 @@ impl Workspaces {
     /// Send `message` to the device serving `workspace_id`, a member copy: now when the link to it
     /// is up, else once it is, after what was waiting before it.
     pub(super) fn send_to_serving(&self, workspace_id: WorkspaceId, message: NeighbourMsg) {
-        let link = self.member_link(workspace_id);
         // Under the queue's lock, as the link drains it when it comes up: no write slips between.
         let Ok(mut away) = self.inner.member.away.lock() else {
             return;
         };
         // A write made before this copy's link is made is kept as one made while the device
         // serving it is away: it goes, in the order it was written, once the link reaches it.
-        if link.is_none() || !self.member_up_now(workspace_id) {
+        let Some(link) = self.connected_member_link(workspace_id) else {
             away.entry(workspace_id).or_default().push(message);
             return;
-        }
+        };
         drop(away);
-        if let Some(link) = link
-            && let Err(error) = link.send(message)
-        {
+        if let Err(error) = link.send(message) {
             tracing::warn!(%workspace_id, %error, "a member write did not reach the serving device");
         }
     }
@@ -3129,13 +3115,8 @@ impl Workspaces {
         &self,
         workspace: WorkspaceId,
     ) -> Result<tokio::sync::watch::Receiver<bool>, String> {
-        self.inner
-            .member
-            .up
-            .lock()
-            .map_err(|_| "the member copies closed".to_owned())?
-            .get(&workspace)
-            .map(tokio::sync::watch::Sender::subscribe)
+        self.member_connection(workspace)
+            .map(|link| link.up.subscribe())
             .ok_or_else(|| "the workspace is not held here as a member copy".to_owned())
     }
 
@@ -3143,6 +3124,28 @@ impl Workspaces {
     /// reads and writes the workspace through instead of dialling a link of its own.
     #[must_use]
     pub fn member_link(&self, workspace: WorkspaceId) -> Option<DirectSync> {
+        self.member_connection(workspace).map(|link| link.direct)
+    }
+
+    /// Finish any drain to the previous host before switching the queue to this link.
+    fn install_member_link(
+        &self,
+        workspace_id: WorkspaceId,
+        link: &DirectSync,
+    ) -> tokio::sync::watch::Sender<bool> {
+        let _away = self.inner.member.away.lock_recover();
+        let up = tokio::sync::watch::channel(false).0;
+        self.inner.member.links.lock_recover().insert(
+            workspace_id,
+            MemberLink {
+                direct: link.clone(),
+                up: up.clone(),
+            },
+        );
+        up
+    }
+
+    fn member_connection(&self, workspace: WorkspaceId) -> Option<MemberLink> {
         self.inner
             .member
             .links
@@ -3157,7 +3160,7 @@ impl Workspaces {
             .member
             .links
             .lock()
-            .map(|links| links.values().cloned().collect())
+            .map(|links| links.values().map(|link| link.direct.clone()).collect())
             .unwrap_or_default()
     }
 
@@ -3404,18 +3407,10 @@ impl Workspaces {
             .with_certificate(device.cert.clone());
         self.recall_member_resources(&mut hosted, Some(&link))
             .await?;
+        let up = self.install_member_link(workspace_id, &link);
         drop(hosted);
-        self.inner
-            .member
-            .links
-            .lock_recover()
-            .insert(workspace_id, link.clone());
         let following = self.follow_member(&name, &link);
         self.keep_member_state(&name, &link);
-        let up = tokio::sync::watch::channel(false).0;
-        if let Ok(mut ups) = self.inner.member.up.lock() {
-            ups.insert(workspace_id, up.clone());
-        }
         let answering = self.answer_member_writes(workspace_id, &link);
         let dialing = tokio::spawn(
             MemberDial {
@@ -4306,7 +4301,7 @@ impl MemberDial {
                     let Some(reached) = workspaces.upgrade() else {
                         return;
                     };
-                    reached.member_link_reached(workspace_id);
+                    reached.member_link_reached(workspace_id, &up);
                     drop(reached);
                     if retry != 0 {
                         tracing::info!(%workspace_id, retry, "the workspace host accepted a new connection");
