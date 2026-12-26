@@ -1,0 +1,363 @@
+//! An ordinary Profile has one editable employment property. The same
+//! observation must support Learned, the briefing and the graph. The raw
+//! upload stays intact for authorized reads and the next review.
+use super::{
+    AnalysisRecord, ContextSource, DeviceContextStore, DeviceContextWrite, DeviceSummary,
+    PendingDeviceDistillation, PersonServices, analysis,
+};
+use crate::person_learned::{ObservedFact, review_fingerprint};
+use std::collections::BTreeMap;
+use tilo_actions::remote::person_device_context::{ProfileData, shareable_profile_field};
+use tilo_workspace_agent::learned::{Fact, Learned, Observation};
+
+const SOURCE: &str = "[src:profile]";
+
+fn observation(workspace: &str, device: &str, observed_ms: i64) -> Option<Observation> {
+    let bytes = serde_json::to_vec(&["tilo:learned:v1", workspace, device, "profile.role"]).ok()?;
+    Some(Observation {
+        key: blake3::hash(&bytes).to_hex().to_string(),
+        observed_ms,
+    })
+}
+
+fn suggestion(fact: &Fact) -> bool {
+    fact.source == SOURCE && fact.by.is_some() && !fact.is_confirmed()
+}
+
+struct Role {
+    observation: Observation,
+    full_name: String,
+    organization: String,
+    job_title: String,
+}
+
+impl Role {
+    fn statement(&self) -> String {
+        analysis::profile_work(&self.organization, &self.job_title)
+    }
+
+    fn supports(&self, fact: &Fact) -> bool {
+        fact.observation.as_ref() == Some(&self.observation) && self.statement() == fact.text
+    }
+}
+
+/// Only the device which supplied a verified observation can use it.
+/// In particular, identical words on a second Mac are not a renewal.
+#[derive(Default)]
+pub(crate) struct ProfileDecisions {
+    roles: BTreeMap<String, Role>,
+    saved: Vec<String>,
+}
+
+impl ProfileDecisions {
+    fn current(&self, device: &str, time: i64) -> Option<&Role> {
+        self.roles
+            .get(device)
+            .filter(|r| r.observation.observed_ms == time)
+    }
+
+    pub(crate) fn allows_work(&self, device: &str, time: i64, profile: &ProfileData) -> bool {
+        self.current(device, time).is_some_and(|r| {
+            r.full_name == profile.full_name
+                && r.organization == profile.organization
+                && r.job_title == profile.job_title
+        })
+    }
+
+    /// Intermediate classifiers can mention employment that the final
+    /// review never approved. A section citation is not a second source.
+    /// Keep independently cited rows, including others in the same report.
+    pub(super) fn project_reports(&self, book: &mut super::OpenLoopsBook) {
+        use tilo_actions::remote::person_device_context::{
+            CompanyProfileRecord, DistilledRelationItem,
+        };
+        let independent = |refs: &[String]| !refs.iter().any(|id| id == "src:profile");
+        let company = |name: &str| self.roles.values().any(|r| r.organization == name);
+        let member = |name: &str, role: &str, org: &str| {
+            self.roles.values().any(|r| {
+                r.full_name == name
+                    && r.job_title == role
+                    && (org.is_empty() || r.organization == org)
+            })
+        };
+        let relation = |edge: &DistilledRelationItem| {
+            independent(&edge.source_refs)
+                || self.roles.values().any(|r| {
+                    edge.subject == r.full_name
+                        && match edge.predicate.as_str() {
+                            "works_at" => {
+                                edge.object_entity == r.organization
+                                    && edge.object_literal.is_empty()
+                            }
+                            "role_is" => {
+                                edge.object_literal == r.job_title && edge.object_entity.is_empty()
+                            }
+                            _ => false,
+                        }
+                })
+        };
+        if let Some(sort) = &mut book.sorted_universe {
+            sort.entities
+                .retain(|e| independent(&e.source_refs) || company(&e.name));
+            sort.sorted_people.retain(|p| {
+                independent(&p.source_refs) || member(&p.name, &p.verified_role, &p.entity)
+            });
+        }
+        if let Some(co) = &mut book.company_blueprint {
+            let profile = &mut co.company_profile;
+            co.org_members
+                .retain(|p| independent(&p.source_refs) || member(&p.name, &p.role, &profile.name));
+            if !independent(&profile.source_refs) && !company(&profile.name) {
+                *profile = CompanyProfileRecord::default();
+            }
+            co.relations.retain(relation);
+        }
+        if let Some(ex) = &mut book.executive_dossier {
+            ex.relations.retain(relation);
+            ex.stakeholders
+                .retain(|p| independent(&p.source_refs) || member(&p.name, &p.role_or_org, ""));
+        }
+    }
+}
+
+impl PersonServices {
+    fn profile_evidence(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        state: &DeviceContextStore,
+        device: &DeviceSummary,
+    ) -> Option<Role> {
+        if !device.present_sources.contains(&ContextSource::Profile)
+            || !device.enabled_sources.contains(&ContextSource::Profile)
+            || !state.attributable(device, Some(workspace))
+        {
+            return None;
+        }
+        let profile = self.review_sections(person, state, device)?.profile?;
+        if !shareable_profile_field(&profile.full_name)
+            || !shareable_profile_field(&profile.organization)
+        {
+            return None;
+        }
+        Some(Role {
+            observation: observation(workspace, &device.device_id, device.updated_at_ms)?,
+            full_name: profile.full_name,
+            organization: profile.organization,
+            job_title: if shareable_profile_field(&profile.job_title) {
+                profile.job_title
+            } else {
+                String::new()
+            },
+        })
+    }
+
+    /// Check the original committed device, never the merged review input.
+    /// The caller holds this revision through the Learned operation.
+    pub fn profile_role_observation(
+        &self,
+        write: &DeviceContextWrite,
+        workspace: &str,
+        pending: &PendingDeviceDistillation,
+        text: &str,
+    ) -> Option<ObservedFact> {
+        let person = &write.person;
+        let state = self.load_device_context_store(person).ok()?;
+        if !state.current(pending) {
+            return None;
+        }
+        let device = state.devices.get(&pending.device_id)?;
+        let role = self.profile_evidence(person, workspace, &state, device)?;
+        (role.statement() == text).then(|| ObservedFact {
+            observation: role.observation,
+            text: Some(text.to_owned()),
+            source: SOURCE.to_owned(),
+        })
+    }
+
+    fn reviewed_roles(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        state: &DeviceContextStore,
+    ) -> BTreeMap<String, Role> {
+        state
+            .devices
+            .values()
+            .filter(|d| {
+                state.independent_review(d)
+                    || (!d.distillation_pending && d.distilled_hash == d.content_hash)
+            })
+            .filter_map(|d| {
+                self.profile_evidence(person, workspace, state, d)
+                    .map(|r| (d.device_id.clone(), r))
+            })
+            .collect()
+    }
+
+    fn profile_support(&self, owner: &str, workspace: &str) -> Option<ProfileDecisions> {
+        let mut person = [0; 32];
+        hex::decode_to_slice(owner, &mut person).ok()?;
+        let state = self.load_device_context_store(&person).ok()?;
+        let roles = self.reviewed_roles(&person, workspace, &state);
+        // Saved review has its own exact receipt and briefing checks.
+        let saved = match state.publication.analysis_once {
+            Some(AnalysisRecord::Published {
+                workspace: ws,
+                facts,
+                ..
+            }) if ws == workspace => facts,
+            _ => Vec::new(),
+        };
+        Some(ProfileDecisions { roles, saved })
+    }
+
+    /// Filter a read, never the CRDT. Neither a section citation alone nor
+    /// an equally worded current upload proves the origin of a legacy row.
+    pub(crate) fn project_profile_facts(
+        &self,
+        workspace: &str,
+        learned: &mut Learned,
+        revision: &mut String,
+    ) {
+        let mut support = BTreeMap::new();
+        let mut visible = blake3::Hasher::new();
+        visible.update(revision.as_bytes());
+        let before = learned.facts.len();
+        learned.facts.retain(|id, f| {
+            if !suggestion(f) {
+                return true;
+            }
+            if let Some(owner) = f.about.as_deref() {
+                let current = support
+                    .entry(owner.to_owned())
+                    .or_insert_with(|| self.profile_support(owner, workspace).unwrap_or_default());
+                if current.roles.values().any(|r| r.supports(f))
+                    || (!current.saved.is_empty()
+                        && review_fingerprint(id, f)
+                            .is_ok_and(|hash| current.saved.contains(&hash)))
+                {
+                    return true;
+                }
+            }
+            visible.update(id.as_str().as_bytes());
+            false
+        });
+        if before != learned.facts.len() {
+            *revision = visible.finalize().to_hex().to_string();
+            revision.truncate(16);
+        }
+    }
+
+    pub(super) fn profile_decisions(
+        &self,
+        person: &[u8; 32],
+        state: &DeviceContextStore,
+        workspace: Option<&str>,
+    ) -> Option<ProfileDecisions> {
+        if !state
+            .devices
+            .values()
+            .any(|d| d.present_sources.contains(&ContextSource::Profile))
+        {
+            return None;
+        }
+        let mut result = ProfileDecisions::default();
+        let Some(ws) = workspace else {
+            return Some(result);
+        };
+        // An initial inventory (including a small, unselected upload) is
+        // evidence for the reviewer, never proof of current employment.
+        let Ok(Some((learned, _))) = self.read_learned(ws) else {
+            return Some(result);
+        };
+        let owner = hex::encode(person);
+        result.roles = self.reviewed_roles(person, ws, state);
+        result.roles.retain(|_, role| {
+            learned
+                .facts
+                .iter()
+                .any(|(_, f)| f.is_about(&owner) && suggestion(f) && role.supports(f))
+        });
+        Some(result)
+    }
+
+    pub(super) fn visible_summary(
+        &self,
+        person: &[u8; 32],
+        state: &DeviceContextStore,
+        device: &DeviceSummary,
+        decisions: Option<&ProfileDecisions>,
+    ) -> DeviceSummary {
+        let mut view = device.clone();
+        if state.isolated(device) {
+            view.life_summary.clear();
+            return view;
+        }
+        if view.life_summary.is_empty() {
+            return view;
+        }
+        if view.life_summary.contains(SOURCE) {
+            // The grounded briefing contains canonical statements. Drop
+            // only unsupported findings and any heading they leave empty.
+            let approved = decisions
+                .and_then(|p| p.current(&device.device_id, device.updated_at_ms))
+                .map(|r| format!("- {} {SOURCE}", r.statement()));
+            view.life_summary = view
+                .life_summary
+                .split("\n\n")
+                .filter_map(|block| {
+                    let lines: Vec<_> = block
+                        .lines()
+                        .filter(|line| {
+                            !line.ends_with(SOURCE) || approved.as_deref() == Some(*line)
+                        })
+                        .collect();
+                    match lines.as_slice() {
+                        [] => None,
+                        [heading] if heading.starts_with("## ") => None,
+                        _ => Some(lines.join("\n")),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+        } else if let Some(decisions) = decisions
+            && view.life_summary.contains("Identity & locale: ")
+        {
+            // A rejected finding can yield the inventory instead. Render
+            // only its existing identity line, never introduce other data.
+            let evidence = if device.distillation_pending {
+                self.review_sections(person, state, device)
+            } else {
+                self.merged_sections_for_distillation(person, state, &device.device_id)
+            };
+            let identity = evidence
+                .and_then(|s| s.profile)
+                .map(|mut p| {
+                    if !decisions.allows_work(&device.device_id, device.updated_at_ms, &p) {
+                        p.organization.clear();
+                        p.job_title.clear();
+                    }
+                    super::DeviceContextSections {
+                        profile: Some(p),
+                        ..Default::default()
+                    }
+                    .fallback_summary()
+                })
+                .unwrap_or_default();
+            view.life_summary = view
+                .life_summary
+                .lines()
+                .map(|line| {
+                    if line.starts_with("Identity & locale: ") {
+                        identity.as_str()
+                    } else {
+                        line
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        view
+    }
+}

@@ -260,7 +260,15 @@ impl DeviceContextStore {
         })
     }
 
-    fn independent_review(&self, device: &DeviceSummary) -> bool {
+    pub(super) fn attributable(&self, device: &DeviceSummary, workspace: Option<&str>) -> bool {
+        (!self.isolated(device) || (workspace.is_some() && self.independent_review(device)))
+            && self.slots.contains_key(&device.device_id)
+            && self
+                .attempt(device)
+                .is_some_and(|a| a.workspace.as_deref() == workspace)
+    }
+
+    pub(super) fn independent_review(&self, device: &DeviceSummary) -> bool {
         !self.single_review()
             && !self.reviewed_version(device)
             && self.attempt(device).is_some_and(|a| {
@@ -540,10 +548,12 @@ impl PersonServices {
         &self,
         person: &[u8; 32],
         state: &DeviceContextStore,
+        workspace: Option<&str>,
         viewer: Option<(&str, Option<&ReviewEligibility>)>,
     ) -> DeviceContextStatus {
         let owner = viewer.map(|(workspace, _)| workspace);
-        let mut status = state.status();
+        let decisions = self.profile_decisions(person, state, workspace);
+        let mut status = state.status(self, person, decisions.as_ref(), false);
         self.inner
             .device_context_runtime
             .overlay(person, &mut status);
@@ -663,12 +673,9 @@ impl PersonServices {
         &self,
         guard: &DeviceContextWrite,
         state: &DeviceContextStore,
-        workspace: Option<&str>,
+        workspace: &str,
     ) -> (DeviceContextStatus, Option<(ReviewEligibility, State)>) {
         let person = &guard.person;
-        let Some(workspace) = workspace else {
-            return (self.context_status(person, state, None), None);
-        };
         let historical = state.pending_historical_review(workspace);
         let tracked = state
             .pending_upload(Some(workspace))
@@ -680,7 +687,12 @@ impl PersonServices {
         } else {
             None
         };
-        let mut status = self.context_status(person, state, Some((workspace, grant.as_ref())));
+        let mut status = self.context_status(
+            person,
+            state,
+            Some(workspace),
+            Some((workspace, grant.as_ref())),
+        );
         let mut requested = State::Requested;
         // The pre-tracking publisher reported queued before a worker
         // claimed anything. Only an attempt can actually be queued here.
@@ -862,9 +874,7 @@ impl PersonServices {
     ) -> Result<DeviceContextStatus, String> {
         let guard = DeviceContextWrite::acquire(person).await;
         let current = self.review_queue(&guard, Some(workspace)).await?;
-        let (status, eligibility) = self
-            .owner_review_status(&guard, &current, Some(workspace))
-            .await;
+        let (status, eligibility) = self.owner_review_status(&guard, &current, workspace).await;
         if status.retry_id.as_deref() != Some(id) {
             return Err("That analysis is no longer waiting for a retry.".into());
         }
@@ -911,7 +921,7 @@ impl PersonServices {
             Some("Preparing to retry analysis…"),
             false,
         );
-        let status = self.context_status(person, &state, None);
+        let status = self.context_status(person, &state, Some(workspace), None);
         drop(guard);
         Ok(status)
     }
@@ -1032,7 +1042,7 @@ mod tests {
                 .is_some()
         );
         let legacy: DeviceContextStore = serde_json::from_value(old).unwrap();
-        let old_status = services.context_status(person, &legacy, None);
+        let old_status = services.context_status(person, &legacy, None, None);
         assert_eq!(old_status.distillation_stage.as_deref(), Some("failed"));
         assert!(old_status.distillation_pending && old_status.retry_id.is_none());
         assert!(!legacy.pending_after_removal());

@@ -70,6 +70,16 @@ pub enum AnalysisCheck<'a> {
     },
 }
 
+/// The same statement identifies an employment relation in Learned and
+/// in the ordinary projections made from the source fields.
+pub(crate) fn profile_work(organization: &str, job_title: &str) -> String {
+    if job_title.trim().is_empty() {
+        format!("You work at {organization}.")
+    } else {
+        format!("You work at {organization} as {job_title}.")
+    }
+}
+
 /// Ground the ordinary dossier's typed edges in fields whose meaning is
 /// established by the source. Never derive an edge by parsing model prose.
 /// The same mapping reconstitutes a view from surviving learned facts.
@@ -81,13 +91,8 @@ pub fn supported_relations(
         && !p.full_name.trim().is_empty()
         && !p.organization.trim().is_empty()
     {
-        let role = if p.job_title.trim().is_empty() {
-            String::new()
-        } else {
-            format!(" as {}", p.job_title)
-        };
         edges.push((
-            format!("You work at {}{role}.", p.organization),
+            profile_work(&p.organization, &p.job_title),
             person_device_context::DistilledRelationItem {
                 subject: p.full_name.clone(),
                 subject_kind: "person".into(),

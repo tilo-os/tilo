@@ -3225,9 +3225,23 @@ impl ServerAgents {
         if general.is_empty() && observed.is_empty() {
             return Ok((0, 0));
         }
-        let write = PersonServices::of(&self.workspaces)
+        let services = PersonServices::of(&self.workspaces);
+        let write = services
             .device_distillation_write(&keeper, runner.pending)
             .await?;
+        // A merged Profile may describe another device. Only the exact
+        // originating property can become a dated observation.
+        general.retain(|(text, source)| {
+            if source != "[src:profile]" {
+                return true;
+            }
+            if let Some(update) =
+                services.profile_role_observation(&write, runner.workspace, runner.pending, text)
+            {
+                observed.push(update);
+            }
+            false
+        });
         let (workspaces, workspace, agent_id, day) = (
             self.workspaces.clone(),
             runner.workspace.to_owned(),

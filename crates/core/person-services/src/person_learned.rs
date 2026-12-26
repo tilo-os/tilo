@@ -281,29 +281,32 @@ impl crate::PersonServices {
             .join(format!("{workspace}.automerge")))
     }
 
-    /// The resource this server keeps in `workspace` and what it stands at; none where nothing
-    /// was learned yet, and none where it does not read.
-    fn learned_kept(&self, workspace: &str) -> Option<(Learned, String)> {
-        let bytes = match self.learned_at(workspace).and_then(|path| read(&path)) {
-            Ok(bytes) => bytes?,
-            Err(error) => {
-                tracing::warn!(%workspace, %error, "what was learned in a workspace is not read");
-                return None;
-            }
+    /// Distinguish a new workspace from an unreadable decision when
+    /// projecting a second representation of a learned fact.
+    pub(crate) fn read_learned(
+        &self,
+        workspace: &str,
+    ) -> Result<Option<(Learned, String)>, String> {
+        let Some(bytes) = read(&self.learned_at(workspace)?)? else {
+            return Ok(None);
         };
         let revision = blake3::hash(&bytes)
             .to_hex()
             .get(..16)
             .unwrap_or_default()
             .to_owned();
-        let read = opened(workspace, Some(bytes))
-            .and_then(|resource| state(&resource))
-            .ok();
-        if read.is_none() {
+        let learned = state(&opened(workspace, Some(bytes))?)?;
+        Ok(Some((learned, revision)))
+    }
+
+    fn learned_kept(&self, workspace: &str) -> Option<(Learned, String)> {
+        let (mut learned, mut revision) = self.read_learned(workspace).unwrap_or_else(|_| {
             // Why is left unsaid: a resource's own error may quote what it holds.
             tracing::warn!(%workspace, "what was learned in a workspace does not read as its resource");
-        }
-        read.map(|learned| (learned, revision))
+            None
+        })?;
+        self.project_profile_facts(workspace, &mut learned, &mut revision);
+        Some((learned, revision))
     }
 
     /// What this server's agents learned in `workspace`: none where nothing was learned yet. For

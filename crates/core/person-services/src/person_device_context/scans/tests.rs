@@ -248,7 +248,12 @@ async fn an_ordinary_earlier_device_needs_no_lease_but_a_retired_one_cannot_writ
         Err(ActionCallError::Refused { reason }) if reason == retired.execution_ended_words()
     ));
     let who = &owner.user_public_key;
-    assert!(!services.device_status(who).unwrap().has_context);
+    assert!(
+        !services
+            .device_status(who, Some(&workspace))
+            .unwrap()
+            .has_context
+    );
     assert!(device.execution_lease().is_none());
     let result = services
         .device_context_invoke(Some(id), &device, auth, &request)

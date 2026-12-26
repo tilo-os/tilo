@@ -6,6 +6,8 @@
 pub mod analysis;
 mod initial;
 pub mod open_loops;
+mod recall;
+pub(crate) use recall::ProfileDecisions;
 mod scans;
 mod scheduled;
 mod selection;
@@ -258,27 +260,20 @@ impl DeviceContextStore {
             Some(AnalysisRecord::Isolated {device, hash}) if device == &d.device_id && hash == &d.content_hash)
     }
 
-    fn status(&self) -> DeviceContextStatus {
-        let mut devices: Vec<DeviceSummary> = self.devices.values().cloned().collect();
-        // Keep the version and pending metadata needed to show a hold.
-        // A fallback summary may contain names and private excerpts even
-        // when the original analysis never completed.
-        for device in &mut devices {
-            if self.isolated(device) {
-                device.life_summary.clear();
-            }
-        }
-        self.summarize(devices)
-    }
-
     // Owner status needs the hold. A conversation may use only the same
     // devices as scoped reads, including when other devices remain available.
-    fn turn_status(&self) -> DeviceContextStatus {
+    fn status(
+        &self,
+        services: &PersonServices,
+        person: &[u8; 32],
+        decisions: Option<&ProfileDecisions>,
+        for_turn: bool,
+    ) -> DeviceContextStatus {
         self.summarize(
             self.devices
                 .values()
-                .filter(|device| !self.isolated(device))
-                .cloned()
+                .filter(|device| !for_turn || !self.isolated(device))
+                .map(|device| services.visible_summary(person, self, device, decisions))
                 .collect(),
         )
     }
@@ -1037,27 +1032,37 @@ impl PersonServices {
         self.inner.device_context.notify();
     }
 
-    fn device_status(&self, person: &[u8; 32]) -> Result<DeviceContextStatus, String> {
-        Ok(self.context_status(person, &self.load_device_context_store(person)?, None))
+    fn device_status(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+    ) -> Result<DeviceContextStatus, String> {
+        Ok(self.context_status(
+            person,
+            &self.load_device_context_store(person)?,
+            workspace,
+            None,
+        ))
     }
 
     #[must_use]
     pub fn person_device_context_status(
         &self,
         person: &[u8; 32],
-        _workspace: Option<&str>,
+        workspace: Option<&str>,
     ) -> DeviceContextStatus {
-        self.device_status(person).unwrap_or_else(|error| {
-            tracing::warn!(%error, "device context unavailable for enrichment");
-            DeviceContextStatus::default()
-        })
+        self.device_status(person, workspace)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "device context unavailable for enrichment");
+                DeviceContextStatus::default()
+            })
     }
 
     #[must_use]
     pub fn person_device_context_for_turn(
         &self,
         person: &[u8; 32],
-        _workspace: Option<&str>,
+        workspace: Option<&str>,
     ) -> Option<(String, Vec<ContextSource>)> {
         let state = self
             .load_device_context_store(person)
@@ -1070,7 +1075,8 @@ impl PersonServices {
         if state.single_review() {
             return None;
         }
-        let status = state.turn_status();
+        let decisions = self.profile_decisions(person, &state, workspace);
+        let status = state.status(self, person, decisions.as_ref(), true);
         if !status.has_context {
             return None;
         }
@@ -1085,7 +1091,7 @@ impl PersonServices {
         }
         let (now_ms, book, mut parts) = (
             DeviceContextRuntime::now_ms(),
-            self.read_device_open_loops(person),
+            self.open_loops_for_context(person, decisions.as_ref()),
             Vec::new(),
         );
         if newest_updated_ms > 0 {
@@ -1118,10 +1124,30 @@ impl PersonServices {
 
     #[must_use]
     pub fn read_device_open_loops(&self, person: &[u8; 32]) -> OpenLoopsBook {
-        self.load_device_open_loops(person).unwrap_or_else(|error| {
-            tracing::warn!(%error, "open loops unavailable for context enrichment");
-            OpenLoopsBook::default()
-        })
+        self.open_loops_for_context(person, None)
+    }
+
+    fn open_loops_for_context(
+        &self,
+        person: &[u8; 32],
+        decisions: Option<&ProfileDecisions>,
+    ) -> OpenLoopsBook {
+        self.visible_open_loops(person, decisions)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "open loops unavailable for context enrichment");
+                OpenLoopsBook::default()
+            })
+    }
+
+    fn visible_open_loops(
+        &self,
+        person: &[u8; 32],
+        decisions: Option<&ProfileDecisions>,
+    ) -> Result<OpenLoopsBook, String> {
+        let mut book = self.load_device_open_loops(person)?;
+        let unverified = ProfileDecisions::default();
+        decisions.unwrap_or(&unverified).project_reports(&mut book);
+        Ok(book)
     }
 
     /// An absent ledger is new. A damaged or unreadable one must survive untouched
@@ -1931,7 +1957,12 @@ impl PersonServices {
                 Ok(((), true))
             },
         )?;
-        let mut status = store.status();
+        let workspace = store
+            .upload_attempts
+            .get(record_hash)
+            .and_then(|a| a.workspace.as_deref());
+        let decisions = self.profile_decisions(person, &store, workspace);
+        let mut status = store.status(self, person, decisions.as_ref(), false);
         // Publish progress with the validated revision, before a new upload
         // can replace it. Leave the hold for Continue. An optional Chat
         // receipt has no authority over either.
@@ -1958,8 +1989,10 @@ impl PersonServices {
         &self,
         person: &[u8; 32],
         state: &DeviceContextStore,
+        workspace: Option<&str>,
         req: &ReadDeviceContext,
     ) -> Result<DeviceContextRead, String> {
+        let decisions = self.profile_decisions(person, state, workspace);
         let mode = req
             .section
             .as_deref()
@@ -1994,7 +2027,7 @@ impl PersonServices {
                         .committed_sections(person, state, id)?
                         .filtered(Some(src)),
                 };
-                let mut summary = summary.clone();
+                let mut summary = self.visible_summary(person, state, summary, decisions.as_ref());
                 state.expose_base(&mut summary);
                 Ok(DeviceContextView { summary, sections })
             })
@@ -2367,12 +2400,12 @@ impl PersonServices {
         let Some(scan) =
             self.receive_context(person, workspace, &current, args, observed.as_ref(), signer)?
         else {
-            return self.device_status(person);
+            return self.device_status(person, workspace);
         };
         self.commit_device_scan(&guard, workspace, current, scan)
             .await?;
         drop(guard);
-        self.device_status(person)
+        self.device_status(person, workspace)
     }
 
     async fn commit_device_scan(
@@ -2575,7 +2608,7 @@ impl PersonServices {
             }
         }
         drop(guard);
-        self.device_status(person)
+        self.device_status(person, workspace)
     }
 
     async fn request_device_review(
@@ -2628,7 +2661,7 @@ impl PersonServices {
         } else {
             self.inner.device_context.notify();
         }
-        let status = self.context_status(person, &state, None);
+        let status = self.context_status(person, &state, retry_owner, None);
         drop(guard);
         answer(&Ok::<_, String>(status))
     }
@@ -2652,13 +2685,14 @@ impl PersonServices {
             self.verified_briefing(&guard, &state, retry_owner).await?
         } else if !asking.is_person() && state.devices.values().any(|d| state.isolated(d)) {
             // A mixed store cannot attribute person-wide progress to a visible device.
-            let mut status = state.turn_status();
+            let decisions = self.profile_decisions(person, &state, Some(asking.workspace()));
+            let mut status = state.status(self, person, decisions.as_ref(), true);
             DeviceContextRuntime::finish_status(&mut status);
             return answer(&Ok::<_, String>(status));
+        } else if let Some(workspace) = retry_owner {
+            self.owner_review_status(&guard, &state, workspace).await.0
         } else {
-            self.owner_review_status(&guard, &state, retry_owner)
-                .await
-                .0
+            self.context_status(person, &state, Some(asking.workspace()), None)
         };
         if state.has_withdrawals()
             && retry_owner.is_some()
@@ -2695,9 +2729,9 @@ impl PersonServices {
                 let lock = person_sections_lock(person);
                 let _guard = lock.lock().await;
                 answer(
-                    &self
-                        .load_device_context_store(person)
-                        .and_then(|state| self.read_sections_view(person, &state, &args)),
+                    &self.load_device_context_store(person).and_then(|state| {
+                        self.read_sections_view(person, &state, workspace, &args)
+                    }),
                 )
             }
             person_device_context::SEARCH => {
@@ -2745,14 +2779,22 @@ impl PersonServices {
             person_device_context::OPEN_LOOPS => {
                 let args: OpenLoopsQuery =
                     argument_or_default(request, "optional includeClosed filter")?;
-                answer(&self.load_device_open_loops(person).map(|mut book| {
-                    for item in &mut book.items {
-                        open_loops::scope_link(item, workspace);
-                        item.material_digest = None;
-                        item.passage_digests.clear();
-                    }
-                    book.view(args.include_closed, DeviceContextRuntime::now_ms())
-                }))
+                let state = self
+                    .load_device_context_store(person)
+                    .map_err(|reason| ActionCallError::Refused { reason })?;
+                let decisions = self.profile_decisions(person, &state, workspace);
+                answer(
+                    &self
+                        .visible_open_loops(person, decisions.as_ref())
+                        .map(|mut book| {
+                            for item in &mut book.items {
+                                open_loops::scope_link(item, workspace);
+                                item.material_digest = None;
+                                item.passage_digests.clear();
+                            }
+                            book.view(args.include_closed, DeviceContextRuntime::now_ms())
+                        }),
+                )
             }
             person_device_context::RESOLVE_LOOP => answer(
                 &self
@@ -2845,7 +2887,12 @@ impl PersonServices {
             .inspect_err(|error| {
                 tracing::warn!(%error, "device context unavailable for discovery");
             })
-            .is_ok_and(|state| state.turn_status().has_context)
+            .is_ok_and(|state| {
+                state
+                    .devices
+                    .values()
+                    .any(|d| !state.isolated(d) && !d.present_sources.is_empty())
+            })
         {
             return Vec::new();
         }
@@ -3427,7 +3474,7 @@ mod tests {
                 .unwrap_err(),
             uploads::STALE_BASE
         );
-        assert!(!services.device_status(person).unwrap().has_context);
+        assert!(!services.device_status(person, None).unwrap().has_context);
     }
 
     #[tokio::test]
@@ -3474,7 +3521,7 @@ mod tests {
                 .unwrap_err(),
             uploads::STALE_BASE
         );
-        assert_eq!(services.device_status(person).unwrap(), initial);
+        assert_eq!(services.device_status(person, None).unwrap(), initial);
         let committed = services
             .sync_device_context(target, last.clone())
             .await
@@ -3520,7 +3567,7 @@ mod tests {
                 .unwrap_err(),
             uploads::STALE_BASE
         );
-        assert_eq!(services.device_status(person).unwrap(), cleared);
+        assert_eq!(services.device_status(person, None).unwrap(), cleared);
     }
 
     #[tokio::test]
@@ -4312,7 +4359,7 @@ mod tests {
         assert!(!watch.has_changed().unwrap());
 
         std::fs::write(&meta, saved).unwrap();
-        assert_eq!(services.device_status(person).unwrap(), before);
+        assert_eq!(services.device_status(person, None).unwrap(), before);
         let recovered = services.sync_device_context(target, last).await.unwrap();
         assert_eq!(recovered.devices[0].present_sources.len(), 2);
     }
@@ -4358,7 +4405,7 @@ mod tests {
         assert!(!meta.exists());
         assert_eq!(std::fs::read(&raw).unwrap(), sealed);
         std::fs::write(&meta, saved).unwrap();
-        assert!(services.device_status(person).unwrap().has_context);
+        assert!(services.device_status(person, None).unwrap().has_context);
     }
 
     #[tokio::test]

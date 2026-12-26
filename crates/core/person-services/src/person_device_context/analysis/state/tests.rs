@@ -949,6 +949,7 @@ async fn verify_independent_sync(s: &PersonServices, who: &[u8; 32], ws: &str) {
         .read_sections_view(
             who,
             &state,
+            None,
             &serde_json::from_value(json!({"section":"all"})).unwrap(),
         )
         .unwrap();
