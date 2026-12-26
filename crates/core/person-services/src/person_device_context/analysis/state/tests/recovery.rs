@@ -28,7 +28,14 @@ async fn a_prior_suggestions_grant_leaves_the_signed_saved_choice_intact() {
         let s = PersonServices::of(host.workspaces());
         let ws = hosted(&s).await.0;
         let _grant = with_suggestions(&s);
-        let saved = saved_upload(&s, who, &ws, "three-parts");
+        let (saved, _) = receive_copy(
+            &s,
+            who,
+            &ws,
+            "three-parts",
+            r#"{"contacts":[],"notes":[{"excerpt":"The kiln keys are in the green cupboard.","folder":"","modifiedIso":"2026-01-03T09:00:00Z","title":"Supplies"}],"reminders":[]}"#,
+        );
+        accounts::sealed_blob::remove(&s.uploads_dir(who), "desk").unwrap();
         save(&s, who, &saved);
         let offered = ask_at(
             &host_dispatch(&s),
@@ -144,4 +151,80 @@ async fn an_earlier_offer_and_a_dispatched_retry_have_the_same_record() {
             .await
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn an_update_requires_a_current_choice_and_can_only_dispatch_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    remember_admitted(&owner, &key);
+    let who = &owner.user_public_key;
+    let host = test_host(dir.path(), &key, &owner).await;
+    let s = PersonServices::of(host.workspaces());
+    let ws = hosted(&s).await.0;
+    let saved = saved_upload(&s, who, &ws, "undated");
+    save(&s, who, &saved);
+    let refused: Arc<dyn ReviewConsent> = Arc::new(TestRoute {
+        suggestions: Some(ReviewEligibility {
+            grant: "suggestions".into(),
+            state: "active".into(),
+        }),
+        refuse: Some((
+            s.committed_sections(who, &saved, "desk").unwrap(),
+            saved.devices["desk"].updated_at_ms,
+        )),
+        ..TestRoute::default()
+    });
+    let status = || staging::send(&s, &ws, &owner, context::STATUS, json!({}));
+    let choose = |id: &serde_json::Value| {
+        staging::send(&s, &ws, &owner, context::DISTILL, json!({"retryId":id}))
+    };
+    let _absent = bind(&s);
+    assert!(status().await.unwrap()["retryId"].is_null());
+    s.bind_review_consent(Arc::downgrade(&refused));
+    let old = status().await.unwrap()["retryId"].clone();
+    assert!(old.is_string());
+    assert_eq!(status().await.unwrap()["retryId"], old);
+    let _eligible = with_suggestions(&s);
+    assert!(choose(&old).await.is_err());
+    assert!(status().await.unwrap()["retryId"].is_null());
+    let v3 = accept(
+        current(&s, who, &ws, &owner.device_public_key)
+            .await
+            .unwrap(),
+        &saved,
+    );
+    assert!(choose(&json!(v3.offer_id)).await.is_err());
+
+    s.bind_review_consent(Arc::downgrade(&refused));
+    let stale = status().await.unwrap()["retryId"].clone();
+    s.set_context_retry_enabled(who, &ws, false).await.unwrap();
+    s.set_context_retry_enabled(who, &ws, true).await.unwrap();
+    assert!(choose(&stale).await.is_err());
+    assert_eq!(s.load_device_context_store(who).unwrap(), saved);
+    let id = status().await.unwrap()["retryId"].clone();
+    choose(&id).await.unwrap();
+    assert!(choose(&id).await.is_err());
+    assert!(
+        s.claim_analysis_once(who, &ws, &v3, None, &owner.device_public_key)
+            .await
+            .is_err()
+    );
+    let dispatch = s
+        .person_pending_device_distillation(who, Some(&ws))
+        .await
+        .unwrap()
+        .dispatch
+        .unwrap();
+    assert!(dispatch.update_only());
+    let deadline = tilo_clock::now()
+        .checked_add(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert!(dispatch.start(&s, Some(&ws), deadline).await.unwrap());
+    assert!(!dispatch.start(&s, Some(&ws), deadline).await.unwrap());
+    assert!(choose(&id).await.is_err());
+    assert!(matches!(
+        current(&s, who, &ws, &owner.device_public_key).await,
+        Err(AnalysisHold::AlreadyAttempted)
+    ));
 }

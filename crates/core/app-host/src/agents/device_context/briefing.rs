@@ -159,6 +159,29 @@ pub(in crate::agents) async fn analysis_route(
         matches!(check, AnalysisCheck::Budget),
     )
     .await?;
+    if let AnalysisCheck::OrdinaryRetry {
+        sections,
+        observed_at_ms,
+    } = check
+    {
+        // A missing price or no learnable evidence precludes a saved
+        // review. Insufficient funds, a failing check or a transient route
+        // error must never redirect an otherwise eligible full decision.
+        if tilo_model_gateway::pricing::listed_price_of(&route.descriptor.id).is_some() {
+            match evidence::approved(sections, observed_at_ms) {
+                Ok(_) => return Err(AnalysisHold::Changed),
+                Err(AnalysisHold::Incomplete) => {}
+                Err(hold) => return Err(hold),
+            }
+        }
+        if sections.only_app_inventory() || route.available().await? == Some(0) {
+            return Err(AnalysisHold::Budget);
+        }
+        let slices = super::build_section_slices("", sections);
+        if super::assembled(&slices, sections, "").len() > super::QUICK_REVIEW_BYTES {
+            return Err(AnalysisHold::Incomplete);
+        }
+    }
     if let AnalysisCheck::Offer {
         sections,
         observed_at_ms,

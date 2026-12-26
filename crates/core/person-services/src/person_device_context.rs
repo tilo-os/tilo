@@ -313,6 +313,9 @@ struct PersonDeviceRuntime {
     // Only while collecting. Once the first batch is accepted, the sealed
     // transfer, then its committed Fresh attempt, own the selection.
     profile_requests: BTreeMap<selection::Requester, i64>,
+    /// A displayed retry ID and its binding only. A restart needs a fresh
+    /// status read. No outstanding choice authorizes a worker.
+    ordinary_retry: Option<(String, String)>,
     stage: Option<String>,
     detail: Option<String>,
     briefing_ready: bool,
@@ -943,7 +946,7 @@ impl PersonServices {
             state.devices.values().any(|next| {
                 next.distillation_pending
                     && state.attempt(next).is_some_and(|a| {
-                        a.state == initial::State::Requested
+                        a.state.requested()
                             || (a.state == initial::State::Fresh
                                 && finished.is_none_or(|prior| !prior.owns(a)))
                     })
@@ -1451,9 +1454,7 @@ impl PersonServices {
             .filter(|d| state.dispatchable(d, workspace))
             .max_by_key(|d| {
                 (
-                    state
-                        .attempt(d)
-                        .is_some_and(|a| a.state == initial::State::Requested),
+                    state.attempt(d).is_some_and(|a| a.state.requested()),
                     d.updated_at_ms,
                 )
             })?;
@@ -2618,7 +2619,6 @@ impl PersonServices {
         invocation: Option<(WorkspaceCall<'_>, &InvokeRequest)>,
     ) -> Result<Value, ActionCallError> {
         let person = asking.person();
-        let revision = self.recovered_revision(person, retry_owner).await;
         let guard = DeviceContextWrite::acquire(person).await;
         let state = self
             .load_device_context_store(person)
@@ -2634,7 +2634,9 @@ impl PersonServices {
             DeviceContextRuntime::finish_status(&mut status);
             return answer(&Ok::<_, String>(status));
         } else {
-            self.context_status(person, &state, retry_owner.map(|w| (w, revision.as_ref())))
+            self.owner_review_status(&guard, &state, retry_owner)
+                .await
+                .0
         };
         if state.has_withdrawals()
             && retry_owner.is_some()

@@ -26,8 +26,23 @@ fn before_cleanup(
     workspace: &str,
     transfer: &str,
 ) -> (DeviceContextStore, SyncDeviceContext) {
+    receive_copy(
+        services,
+        person,
+        workspace,
+        transfer,
+        r#"{"contacts":[],"notes":[{"excerpt":"Blue paper","folder":"","modifiedIso":"","title":"Kites"}],"reminders":[]}"#,
+    )
+}
+
+fn receive_copy(
+    services: &PersonServices,
+    person: &[u8; 32],
+    workspace: &str,
+    transfer: &str,
+    body: &str,
+) -> (DeviceContextStore, SyncDeviceContext) {
     use sha2::{Digest as _, Sha256};
-    let body = r#"{"contacts":[],"notes":[{"excerpt":"Blue paper","folder":"","modifiedIso":"","title":"Kites"}],"reminders":[]}"#;
     let hash = hex::encode(
         Sha256::new()
             .chain_update(body)
@@ -242,6 +257,9 @@ impl ReviewConsent for TestRoute {
         check: AnalysisCheck<'a>,
     ) -> AnalysisFuture<'a, AnalysisScope> {
         Box::pin(async move {
+            if matches!(&check, AnalysisCheck::OrdinaryRetry { .. }) && self.refuse.is_none() {
+                return Err(AnalysisHold::Changed);
+            }
             if let (
                 Some((expected, at)),
                 AnalysisCheck::Offer {

@@ -2426,6 +2426,10 @@ impl ServerAgents {
     ) {
         let day = today();
         let services = PersonServices::of(&self.workspaces);
+        let update_only = pending
+            .dispatch
+            .as_ref()
+            .is_some_and(ReviewDispatch::update_only);
         let profile = pending
             .dispatch
             .as_ref()
@@ -2476,14 +2480,20 @@ impl ServerAgents {
             (mut sweep, live_mcp_static),
             decision_triage,
             (ai_chats_block, newly_scored_ai_chats),
-        ) = tokio::join!(
-            mcp_sweep::Sweep::begin(&runner),
-            runner.triage_mail_and_messages(&pending.sections),
-            runner.gate_ai_chats_with_decision1(
-                ai_candidates,
-                &existing_loops.ai_chat_decision_scores
-            ),
-        );
+        ) = if update_only {
+            // The retry is for the saved input alone. No discovery, triage
+            // calls or implicit upgrade from an outstanding onboarding hold.
+            Default::default()
+        } else {
+            tokio::join!(
+                mcp_sweep::Sweep::begin(&runner),
+                runner.triage_mail_and_messages(&pending.sections),
+                runner.gate_ai_chats_with_decision1(
+                    ai_candidates,
+                    &existing_loops.ai_chat_decision_scores
+                ),
+            )
+        };
         if !runner.is_current().await {
             return;
         }
@@ -2540,8 +2550,18 @@ impl ServerAgents {
         .await;
         let _ = writeln!(base_evidence, "\nOngoing goals: {}", json!(purposes));
         let audit_ledger = stage_audit.format_prompt_ledger();
-        let quick = !profile
-            && base_evidence.len().saturating_add(audit_ledger.len()) <= QUICK_REVIEW_BYTES;
+        let fits_update =
+            base_evidence.len().saturating_add(audit_ledger.len()) <= QUICK_REVIEW_BYTES;
+        if update_only && !fits_update {
+            self.fail_distillation(
+                &keeper,
+                &pending,
+                "This scan is too large for a single update.",
+            )
+            .await;
+            return;
+        }
+        let quick = (update_only || !profile) && fits_update;
         let mut partial = false;
         let (
             mut parsed,

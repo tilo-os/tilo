@@ -29,6 +29,12 @@ pub struct AnalysisScope {
     pub day_limit_micros: AnalysisDayLimit,
 }
 
+impl AnalysisScope {
+    pub(super) fn revision(&self) -> Option<[u8; 32]> {
+        Some(*blake3::hash(&serde_json::to_vec(self).ok()?).as_bytes())
+    }
+}
+
 /// Clones share the original lease and claim. Only the durable transition consumes it.
 #[derive(Clone)]
 pub struct AnalysisInput {
@@ -50,6 +56,12 @@ pub struct AnalysisInput {
 pub enum AnalysisCheck<'a> {
     Current,
     Budget,
+    /// Only a structural exclusion from the saved offer can expose an
+    /// independent owner retry. Never translate a failed check into consent.
+    OrdinaryRetry {
+        sections: &'a DeviceContextSections,
+        observed_at_ms: i64,
+    },
     Offer {
         sections: &'a DeviceContextSections,
         observed_at_ms: i64,

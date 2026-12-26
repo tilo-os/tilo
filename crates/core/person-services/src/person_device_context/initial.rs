@@ -48,6 +48,15 @@ pub(super) enum State {
     /// The original profile worker received a finished but unusable answer.
     /// Bind it to the original receipt, dispatch and active primary.
     FailedProfile([u8; 32]),
+    /// Explicit ordinary retry of an untracked input. Older workers must
+    /// not mistake this for permission to start a profile after a restart.
+    RequestedUpdate([u8; 32]),
+}
+
+impl State {
+    pub(super) fn requested(self) -> bool {
+        matches!(self, Self::Requested | Self::RequestedUpdate(_))
+    }
 }
 
 impl Attempt {
@@ -90,7 +99,7 @@ impl Attempt {
         self.workspace.clone_from(&previous.workspace);
         self.eligibility.clone_from(&previous.eligibility);
         self.state = match previous.state {
-            State::Requested | State::FailedProfile(_) => State::Sent,
+            State::Requested | State::RequestedUpdate(_) | State::FailedProfile(_) => State::Sent,
             other => other,
         };
     }
@@ -137,7 +146,7 @@ impl DeviceContextStore {
                     && (workspace.is_none()
                         || a.workspace.is_none()
                         || workspace == a.workspace.as_deref()))
-                    || (a.state == State::Requested
+                    || (a.state.requested()
                         && workspace.is_some()
                         && workspace == a.workspace.as_deref())
             })
@@ -165,7 +174,7 @@ impl DeviceContextStore {
             .max_by_key(|d| {
                 let attempt = self.attempt(d);
                 (
-                    attempt.is_some_and(|a| a.state == State::Requested),
+                    attempt.is_some_and(|a| a.state.requested()),
                     attempt.is_some_and(|a| a.state == State::Fresh),
                     attempt.is_some_and(|a| {
                         a.state == State::Sent && owner.is_some() && owner == a.workspace.as_deref()
@@ -531,8 +540,7 @@ impl PersonServices {
                 status.distillation_stage = Some("failed".into());
                 status.distillation_detail =
                     Some("Analysis is on hold until your current assistant and permissions are verified.".into());
-            } else if a.state == State::Requested
-                && status.distillation_stage.as_deref() != Some("failed")
+            } else if a.state.requested() && status.distillation_stage.as_deref() != Some("failed")
             {
                 status.distillation_stage = Some("queued".into());
                 status.distillation_detail = None;
@@ -587,21 +595,54 @@ impl PersonServices {
         service?.current(workspace, person).await
     }
 
-    /// Eligibility is read-only. A missing or changed version cannot authorize
-    /// an old click, even if nobody observed the pause.
-    pub(super) async fn recovered_revision(
+    /// Recompute the same choice on status and click under the source lock.
+    /// Only an explicit retry can create an attempt for an untracked upload.
+    pub(super) async fn owner_review_status(
         &self,
-        person: &[u8; 32],
+        guard: &DeviceContextWrite,
+        state: &DeviceContextStore,
         workspace: Option<&str>,
-    ) -> Option<ReviewEligibility> {
-        let workspace = workspace?;
-        let state = self.load_device_context_store(person).ok()?;
-        let device = state.pending_upload(Some(workspace))?;
-        let a = state.attempt(device)?;
-        if a.workspace.as_deref() != Some(workspace) || a.state == State::Paused {
-            return None;
+    ) -> (DeviceContextStatus, Option<(ReviewEligibility, State)>) {
+        let person = &guard.person;
+        let Some(workspace) = workspace else {
+            return (self.context_status(person, state, None), None);
+        };
+        let historical = state.pending_historical_review(workspace);
+        let tracked = state
+            .pending_upload(Some(workspace))
+            .and_then(|d| state.attempt(d))
+            .is_some_and(|a| a.workspace.as_deref() == Some(workspace) && a.state != State::Paused);
+        let grant = if historical || tracked {
+            self.current_review_consent(person, workspace).await
+        } else {
+            None
+        };
+        let mut status = self.context_status(person, state, Some((workspace, grant.as_ref())));
+        let mut requested = State::Requested;
+        if historical && status.distillation_stage.as_deref() == Some("failed") {
+            let binding = match &grant {
+                Some(g) => self.ordinary_retry_binding(guard, workspace, g).await,
+                None => None,
+            };
+            status.retry_id = self
+                .inner
+                .device_context_runtime
+                .with(person, |runtime, _| {
+                    let prior = runtime.ordinary_retry.take();
+                    runtime.ordinary_retry = binding.map(|(key, revision)| {
+                        requested = State::RequestedUpdate(revision);
+                        prior
+                            .filter(|(old, _)| old == &key)
+                            .unwrap_or_else(|| (key, uuid::Uuid::new_v4().to_string()))
+                    });
+                    runtime.ordinary_retry.as_ref().map(|(_, id)| id.clone())
+                });
+            if status.retry_id.is_some() {
+                status.distillation_detail =
+                    Some("Analysis didn't finish. Trying again may cost more.".into());
+            }
         }
-        self.current_review_consent(person, workspace).await
+        (status, grant.map(|g| (g, requested)))
     }
 
     pub async fn invalidate_recovered_retries(
@@ -656,6 +697,13 @@ impl PersonServices {
             None
         };
         let _write = DeviceContextWrite::acquire(person).await;
+        if change != ConsentChange::Recover {
+            self.inner
+                .device_context_runtime
+                .with(person, |runtime, _| {
+                    runtime.ordinary_retry = None;
+                });
+        }
         let (changed, _, _) = self.inner.device_context.mutate_strict(
             person,
             &self.device_context_meta_path(person),
@@ -753,8 +801,15 @@ impl PersonServices {
         workspace: &str,
         id: &str,
     ) -> Result<DeviceContextStatus, String> {
-        let eligibility = self.recovered_revision(person, Some(workspace)).await;
-        let _write = DeviceContextWrite::acquire(person).await;
+        let guard = DeviceContextWrite::acquire(person).await;
+        let current = self.load_device_context_store(person)?;
+        let (status, eligibility) = self
+            .owner_review_status(&guard, &current, Some(workspace))
+            .await;
+        if status.retry_id.as_deref() != Some(id) {
+            return Err("That analysis is no longer waiting for a retry.".into());
+        }
+        let (grant, requested) = eligibility.ok_or(ERR_STALE_ANALYSIS)?;
         let ((), state, _) = self.inner.device_context.mutate_strict(
             person,
             &self.device_context_meta_path(person),
@@ -762,23 +817,26 @@ impl PersonServices {
             ERR_META_TOO_LARGE,
             |state| {
                 state.validate()?;
-                let status =
-                    self.context_status(person, state, Some((workspace, eligibility.as_ref())));
-                if status.retry_id.as_deref() != Some(id) {
-                    return Err("That analysis is no longer waiting for a retry.".into());
+                if *state != current {
+                    return Err(ERR_STALE_ANALYSIS.to_owned());
                 }
                 let device = state
                     .pending_upload(Some(workspace))
                     .ok_or(ERR_STALE_ANALYSIS)?;
                 let mut next = Attempt::new(Some(workspace));
-                let previous = state.attempt(device).ok_or(ERR_STALE_ANALYSIS)?;
-                next.legacy = previous.legacy;
-                next.profile = previous.profile;
-                if next.legacy && !state.proves_scope(self, person, workspace, device)? {
+                if let Some(previous) = state.attempt(device) {
+                    next.legacy = previous.legacy;
+                    next.profile = previous.profile;
+                    if next.legacy && !state.proves_scope(self, person, workspace, device)? {
+                        return Err(ERR_STALE_ANALYSIS.to_owned());
+                    }
+                } else if matches!(requested, State::RequestedUpdate(_)) {
+                    next.legacy = true;
+                } else {
                     return Err(ERR_STALE_ANALYSIS.to_owned());
                 }
-                next.eligibility = eligibility;
-                next.state = State::Requested;
+                next.eligibility = Some(grant);
+                next.state = requested;
                 state
                     .upload_attempts
                     .insert(state.input_version(device), next);

@@ -159,6 +159,12 @@ impl ReviewDispatch {
         self.0.profile
     }
 
+    /// Onboarding UI and input size cannot turn this retry into a profile.
+    #[must_use]
+    pub fn update_only(&self) -> bool {
+        matches!(&self.0.claim, Claim::Upload(a) if matches!(a.state, State::RequestedUpdate(_)))
+    }
+
     /// Only the worker which handed off this first profile can attest to
     /// its terminal answer. A lost response leaves the original Sent intact.
     pub async fn failed_profile(&self, services: &PersonServices) -> Result<(), String> {
@@ -219,19 +225,29 @@ impl ReviewDispatch {
     /// and after waiting for a result, before it can reach local work.
     pub async fn retry_authorized(&self, services: &PersonServices) -> bool {
         let dispatch = &self.0;
-        if matches!(&dispatch.claim, Claim::Upload(a) if a.state == State::Requested) {
+        if let Claim::Upload(a) = &dispatch.claim
+            && a.state.requested()
+        {
             let Some(scope) = dispatch.workspace.as_deref() else {
                 return false;
             };
-            if let Claim::Upload(a) = &dispatch.claim
-                && !a.authorized(
-                    services
-                        .current_review_consent(&dispatch.person, scope)
-                        .await
-                        .as_ref(),
-                )
-            {
+            if !a.authorized(
+                services
+                    .current_review_consent(&dispatch.person, scope)
+                    .await
+                    .as_ref(),
+            ) {
                 return false;
+            }
+            if let State::RequestedUpdate(revision) = a.state {
+                return services
+                    .analysis_scope(
+                        &dispatch.person,
+                        scope,
+                        super::analysis::AnalysisCheck::Current,
+                    )
+                    .await
+                    .is_ok_and(|route| route.revision() == Some(revision));
             }
             return services
                 .owns_private_workspace(&dispatch.person, scope)
@@ -267,6 +283,9 @@ impl ReviewDispatch {
         // Serialize all stages with sync and withdrawal. Only the claim is
         // shared. Permission to use an earlier source is never cached.
         if dispatch.started.load(Ordering::Relaxed) {
+            if self.update_only() {
+                return Ok(false);
+            }
             let state = services.load_device_context_store(person)?;
             return Ok(state.has_version(&dispatch.device, &dispatch.revision)
                 && match &dispatch.claim {
@@ -297,7 +316,7 @@ impl ReviewDispatch {
                     Claim::Upload(upload) => {
                         // A missing attempt is an ambiguous legacy upload.
                         // Both a fresh dispatch and a retry require positive proof.
-                        if !matches!(upload.state, State::Fresh | State::Requested) {
+                        if upload.state != State::Fresh && !upload.state.requested() {
                             return Ok((false, false));
                         }
                         if !state

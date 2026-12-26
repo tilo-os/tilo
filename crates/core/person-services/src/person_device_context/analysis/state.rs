@@ -369,6 +369,29 @@ impl PersonServices {
         Ok((state, verified))
     }
 
+    /// A signed ordinary retry is a different decision from a saved review.
+    /// Prove the same committed upload, then ask the host whether this input
+    /// is excluded from a full offer. Never infer that from an offer error.
+    pub(in super::super) async fn ordinary_retry_binding(
+        &self,
+        guard: &DeviceContextWrite,
+        workspace: &str,
+        grant: &super::super::ReviewEligibility,
+    ) -> Option<(String, [u8; 32])> {
+        let person = &guard.person;
+        let (state, upload) = self.analysis_upload(person, workspace).await.ok()?;
+        if upload.review != Review::Historical || state.publication.analysis_once.is_some() {
+            return None;
+        }
+        let check = AnalysisCheck::OrdinaryRetry {
+            sections: &upload.sections,
+            observed_at_ms: upload.observed_at_ms,
+        };
+        let scope = self.analysis_scope(person, workspace, check).await.ok()?;
+        let route = scope.revision()?;
+        Some((fingerprint((&upload.revision, route, grant)).ok()?, route))
+    }
+
     // Reload under the ordinary cache writer too. No watcher notification:
     // no review scheduler or other device should be woken by this transition.
     fn save_analysis_record(

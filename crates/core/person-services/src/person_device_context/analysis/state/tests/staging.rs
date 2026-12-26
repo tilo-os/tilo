@@ -6,7 +6,7 @@ use serde_json::Value;
 use tilo_actions::remote::{ActionCallError, person_device_context as context};
 use tilo_workspace_service::workspaces::fixtures::remember_admitted;
 
-async fn send(
+pub(super) async fn send(
     s: &PersonServices,
     ws: &str,
     cert: &tilo_user_identity::DeviceCert,
