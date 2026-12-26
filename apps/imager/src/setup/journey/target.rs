@@ -9,6 +9,7 @@ use tilo_process_services::portal::{OpenFileChannel, OpenFileOutcome, OpenedFile
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{tokens::Rhythm, tokens::TextRole};
 use tilo_ui_base::{widget::LabelPlacement, widget::Widget};
+use tilo_ui_input_widgets::Link;
 use ui::{
     widget::Button, widget::ButtonRole, widget::Column, widget::Field, widget::ListRow,
     widget::QrWidget, widget::Row, widget::Section, widget::SectionHeader, widget::Text,
@@ -50,13 +51,17 @@ pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column
         }
         _ => None,
     };
-    let mut hint = "installer-preview-target-guide-hint";
+    let mut guide = layout::stack().with_rhythm(Rhythm::Sibling);
+    let mut label = "installer-preview-target-open-guide";
     let url = if let Some(key) = board {
         format!("https://tilo.so/docs/install/#disk={key}")
     } else if reason == "installer-preview-target-snapdragon"
         && let Some(profile) = report.firmware_guide()
     {
-        hint = "installer-preview-target-export-hint";
+        guide = guide.push(Box::new(Text::new(&t(
+            "installer-preview-target-export-hint",
+        ))));
+        label = "installer-preview-target-open-export";
         format!("https://tilo.so/docs/install/#firmware={profile}")
     } else if reason == MAC_NO_DISK
         && let Some(model) = report.identity.mac_identifier()
@@ -65,16 +70,14 @@ pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column
     } else {
         format!("https://tilo.so/docs/install/?mode=os&family={family}")
     };
+    let link = Link::new(&url)
+        .with_label(&t(label))
+        .with_id("installer.target.guide-link");
     let code = QrWidget::new(url.as_bytes())
         .with_id("installer.target.guide-code")
         .with_width_at_most(156)
         .with_alt(url);
-    Some(
-        layout::stack()
-            .with_rhythm(Rhythm::Sibling)
-            .push(Box::new(Text::new(&t(hint))))
-            .push(Box::new(code)),
-    )
+    Some(guide.push(Box::new(link)).push(Box::new(code)))
 }
 
 const FIELD_IDS: [(&str, &str); 5] = [

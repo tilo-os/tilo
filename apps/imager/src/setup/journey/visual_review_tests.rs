@@ -312,6 +312,18 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
         assert!(super::harness::control(root, "installer.target.media-unavailable").is_some());
         assert!(super::harness::control(root, "installer.next").is_none());
         super::harness::assert_model_guide(root, "#firmware=x1e80100-dell-latitude-7455");
+        {
+            let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+            let _host = tilo_process_services::process::enter(&services);
+            app.click(&t("installer-preview-target-open-export"));
+            tilo_test_env::wait_until("the driver guide opens", || {
+                !recorder.opened_uris().is_empty()
+            });
+            assert_eq!(
+                recorder.opened_uris(),
+                ["https://tilo.so/docs/install/#firmware=x1e80100-dell-latitude-7455"]
+            );
+        }
         // Replacing the report must replace the link too.
         for (vendor, model, variant, link) in [
             (

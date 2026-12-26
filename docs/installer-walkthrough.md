@@ -139,10 +139,15 @@ Choose **Import hardware report…** and select the file. If you don’t have
 a report, choose **Enter manually** and use the other computer’s system
 information. Check the processor architecture before continuing.
 
-When a model needs an installer that isn’t available, Imager explains why
-and stops before you pick a drive. Use **Choose another file…** if you
-opened the wrong report. The destination checks its own hardware before
-installing.
+If Imager stops before you pick a drive, check the model it found. Use
+**Choose another file…** if you opened the wrong report. The destination
+checks its own hardware again before installing.
+
+For a Mac, Snapdragon laptop or single-board computer that needs special
+boot files, choose **Open installation guide** or scan the QR code with
+your phone. Both open the same page without sending your report. If you
+see **Open driver export guide**, keep Windows installed on the laptop
+until you’ve saved its drivers and verified the export.
 
 On macOS the report includes
 the model identifier, chip and native architecture, without testing peripherals.
