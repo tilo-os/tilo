@@ -294,15 +294,6 @@ fn next_steps(agent: &Agent, tilo: &Path, http: Option<&str>, added: bool) -> St
     format!("Next, in order:\n{}", numbered.join("\n"))
 }
 
-/// What a string that is no ticket says.
-fn not_a_ticket(text: &str) -> anyhow::Error {
-    let shown: String = text.trim().chars().take(24).collect();
-    anyhow!(
-        "{shown} is not a Tilo ticket; one starts with tilo1. On one of your computers, \
-         `tilo device add` prints one."
-    )
-}
-
 /// `tilo login <ticket> [--agent NAME] [--label NAME]`: this computer becomes one of the
 /// person's devices, as the device that issued the ticket has their root certify it, and enters
 /// their workspace.
@@ -311,11 +302,12 @@ fn not_a_ticket(text: &str) -> anyhow::Error {
 /// The text is no ticket, the issuing device is not reached, the ticket is spent or wrong, the
 /// person declined, or the answer cannot be kept.
 pub fn login(ticket: &str, agent: Option<&str>, named: Option<&str>) -> Result<ExitCode> {
-    let parsed = Ticket::parse(ticket).map_err(|_| not_a_ticket(ticket))?;
+    let parsed = Ticket::parse(ticket).map_err(|why| {
+        anyhow!("{why}. Run `tilo device add` on one of your devices for a login ticket.")
+    })?;
     if parsed.direction == Direction::SignIn {
         bail!(
-            "That ticket signs a browser in: run `tilo device add {}` with it on this computer.",
-            ticket.trim()
+            "That ticket requests approval. Use `tilo device add <ticket>` on a signed-in device."
         );
     }
     let agent = agent::given(agent);
@@ -812,8 +804,9 @@ mod tests {
     }
 
     #[test]
-    fn a_login_takes_a_ticket_and_names_what_else_it_was_given() {
+    fn login_explains_rejected_tickets_without_printing_them() {
         let said = login("K7Q-MX2P", None, None).unwrap_err().to_string();
+        assert!(!said.contains("K7Q-MX2P"));
         assert!(said.contains("is not a Tilo ticket"), "{said}");
         assert!(said.contains("tilo device add"), "{said}");
         let reached = tilo_device_identity::login::Reached {
@@ -821,6 +814,10 @@ mod tests {
             relay: Some("https://relay.example./".into()),
             direct: vec!["192.0.2.1:4433".parse().unwrap()],
         };
+        let approval = Ticket::in_direction(Direction::SignIn, reached.clone()).encode();
+        let error = login(&approval, None, None).unwrap_err().to_string();
+        assert!(error.contains("tilo device add"));
+        assert!(!error.contains(&approval));
         assert_eq!(
             tilo_api::daemon::enter::reached_of(
                 &tilo_api::daemon::enter::address_of(&reached).unwrap()
