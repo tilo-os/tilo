@@ -335,27 +335,10 @@ impl PersonServices {
         person: &[u8; 32],
         workspace: &str,
     ) -> Result<(DeviceContextStore, Verified), AnalysisHold> {
-        use AnalysisHold::{Incomplete, Unavailable};
-        // An unfinished replacement is not a second way to identify the target.
-        match std::fs::read_dir(self.uploads_dir(person)) {
-            Ok(entries) => {
-                for entry in entries {
-                    if entry
-                        .map_err(|_| Unavailable)?
-                        .path()
-                        .extension()
-                        .is_some_and(|s| s == "enc")
-                    {
-                        return Err(Incomplete);
-                    }
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(Unavailable),
-        }
         let state = self
             .load_device_context_store(person)
-            .map_err(|_| Unavailable)?;
+            .map_err(|_| AnalysisHold::Unavailable)?;
+        self.check_staged_uploads(person, workspace, &state)?;
         let verified = state.verified_upload(person, workspace, |id| {
             self.committed_sections(person, &state, id)
         })?;

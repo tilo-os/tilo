@@ -103,7 +103,7 @@ fn scan(split: bool) -> Vec<Value> {
     vec![start, full]
 }
 
-async fn setup(host: &Host) -> (Mac, Member, Arc<ScriptedProvider>) {
+async fn before_scan(host: &Host) -> (Mac, Member, Arc<ScriptedProvider>) {
     let mac = Mac::pair(host).await;
     let owner = mac.connect(host).await;
     call(
@@ -138,6 +138,11 @@ async fn setup(host: &Host) -> (Mac, Member, Arc<ScriptedProvider>) {
     .await;
     assert_eq!(settings["contextSuggestions"], false);
     assert_eq!(settings["draftSeconds"], 0);
+    (mac, owner, script)
+}
+
+async fn setup(host: &Host) -> (Mac, Member, Arc<ScriptedProvider>) {
+    let (mac, owner, script) = before_scan(host).await;
     let hold = mac
         .ask(host, &owner, context::DISTILL, json!({"holdIntro":true}))
         .await;

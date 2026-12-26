@@ -4,6 +4,8 @@ use crate::person_device_context::SyncDeviceContext;
 use serde_json::json;
 use tilo_actions::remote::person_device_context::PARTIAL_UPLOAD_HASH;
 
+mod staging;
+
 // Reproduce the pre-attempt writer, including the real receive and commit-slot
 // formats. No synthesized grant, review attempt, scheduled wake or provider.
 fn saved_upload(
@@ -12,6 +14,17 @@ fn saved_upload(
     workspace: &str,
     transfer: &str,
 ) -> DeviceContextStore {
+    let (state, _) = before_cleanup(services, person, workspace, transfer);
+    accounts::sealed_blob::remove(&services.uploads_dir(person), "desk").unwrap();
+    state
+}
+
+fn before_cleanup(
+    services: &PersonServices,
+    person: &[u8; 32],
+    workspace: &str,
+    transfer: &str,
+) -> (DeviceContextStore, SyncDeviceContext) {
     use sha2::{Digest as _, Sha256};
     let body = r#"{"contacts":[],"notes":[{"excerpt":"Blue paper","folder":"","modifiedIso":"","title":"Kites"}],"reminders":[]}"#;
     let hash = hex::encode(
@@ -32,7 +45,7 @@ fn saved_upload(
         }))
         .unwrap();
         let part = services
-            .receive_context(person, Some(workspace), &state, input)
+            .receive_context(person, Some(workspace), &state, input.clone())
             .unwrap();
         if index < 2 {
             assert!(part.is_none());
@@ -49,9 +62,9 @@ fn saved_upload(
         state.devices.insert("desk".into(), device);
         state.publication.generation = 1;
         state.receipts.insert("desk".into(), receipt.unwrap());
-        accounts::sealed_blob::remove(&services.uploads_dir(person), "desk").unwrap();
+        return (state, input);
     }
-    state
+    panic!("expected a committed final part")
 }
 
 fn save(services: &PersonServices, person: &[u8; 32], state: &DeviceContextStore) {

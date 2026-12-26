@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use tilo_actions::remote::person_device_context::{
-    ContextSource, DeviceContextSections, MAX_DEVICES, MAX_HASH_BYTES, MAX_TRANSFER_BATCHES,
-    PARTIAL_UPLOAD_HASH, SyncDeviceContext, is_valid_device_id,
+    AnalysisHold, ContextSource, DeviceContextSections, MAX_DEVICES, MAX_HASH_BYTES,
+    MAX_TRANSFER_BATCHES, PARTIAL_UPLOAD_HASH, SyncDeviceContext, is_valid_device_id,
 };
 
 use super::{DeviceContextStore, MAX_DEVICE_SECTIONS_BYTES, PersonServices, merge_sections};
@@ -174,28 +174,11 @@ impl Receipt {
                 count: u32::try_from(count).map_err(|_| CONFLICT)?,
             }),
         };
-        // The sender packs whole sections in declaration order. Advance only
-        // on an exact original partial digest. At most eleven prefixes.
-        let mut remaining = partial;
-        macro_rules! prefix {
-            ($($field:ident),+) => {$(
-                if let Some(value) = sections.$field {
-                    batch.sections.$field = Some(value);
-                    if let Some((expected, rest)) = remaining.split_first()
-                        && digest(Some(workspace), &batch)? == *expected {
-                        remaining = rest;
-                        batch.sections = DeviceContextSections::default();
-                        batch.clear_disabled = false;
-                        let transfer = batch.transfer.as_mut().ok_or(CONFLICT)?;
-                        transfer.index = transfer.index.checked_add(1).ok_or(CONFLICT)?;
-                    }
-                }
-            )+};
+        if !matches_prefix(workspace, &mut batch, sections, partial)? {
+            return Ok(false);
         }
-        for_section_fields!(prefix);
         batch.content_hash = final_hash;
-        Ok(remaining.is_empty()
-            && batch.sections != DeviceContextSections::default()
+        Ok(batch.sections != DeviceContextSections::default()
             && digest(Some(workspace), &batch)? == *last)
     }
 
@@ -208,6 +191,35 @@ impl Receipt {
     }
 }
 
+// Leave the unmatched tail in the batch. For the committed scan it must
+// be exactly the final part. For a sealed prefix it must be empty.
+fn matches_prefix(
+    workspace: &str,
+    batch: &mut SyncDeviceContext,
+    sections: DeviceContextSections,
+    mut remaining: &[String],
+) -> Result<bool, String> {
+    // The sender packs whole sections in declaration order. Advance only
+    // on an exact original partial digest. At most eleven prefixes.
+    macro_rules! prefix {
+        ($($field:ident),+) => {$(
+            if let Some(value) = sections.$field {
+                batch.sections.$field = Some(value);
+                if let Some((expected, rest)) = remaining.split_first()
+                    && digest(Some(workspace), batch)? == *expected {
+                    remaining = rest;
+                    batch.sections = DeviceContextSections::default();
+                    batch.clear_disabled = false;
+                    let transfer = batch.transfer.as_mut().ok_or(CONFLICT)?;
+                    transfer.index = transfer.index.checked_add(1).ok_or(CONFLICT)?;
+                }
+            }
+        )+};
+    }
+    for_section_fields!(prefix);
+    Ok(remaining.is_empty())
+}
+
 #[derive(Serialize, Deserialize)]
 struct Upload {
     workspace: Option<String>,
@@ -215,6 +227,33 @@ struct Upload {
     base: Option<String>,
     first: SyncDeviceContext,
     receipt: Receipt,
+}
+
+impl Upload {
+    // Publication precedes removal of the penultimate batch. A crash in that
+    // window can leave an authenticated prefix of the *committed* transfer.
+    // Reconstruct its exact parts, including the first envelope. A shorter
+    // prefix, another sender or an untagged upload is still unfinished.
+    fn committed_prefix(mut self, workspace: &str, committed: &Receipt) -> Result<bool, String> {
+        let Some((_, prefix)) = committed.batches.split_last() else {
+            return Ok(false);
+        };
+        if self.workspace.as_deref() != Some(workspace)
+            || committed.whole
+            || self.receipt.whole
+            || committed.id.is_empty()
+            || self.receipt.id != committed.id
+            || prefix.is_empty()
+            || self.receipt.batches != prefix
+        {
+            return Ok(false);
+        }
+        let sections = std::mem::take(&mut self.first.sections);
+        Ok(
+            matches_prefix(workspace, &mut self.first, sections, prefix)?
+                && self.first.sections == DeviceContextSections::default(),
+        )
+    }
 }
 
 fn digest(workspace: Option<&str>, part: &SyncDeviceContext) -> Result<String, String> {
@@ -411,6 +450,62 @@ impl PersonServices {
         self.device_context_blob_dir(person).join("uploads")
     }
 
+    fn read_upload(&self, person: &[u8; 32], name: &str) -> Result<Option<Upload>, String> {
+        accounts::sealed_blob::read(
+            &self.uploads_dir(person),
+            &self.device_context_key(person),
+            name,
+            MAX_DEVICE_SECTIONS_BYTES,
+        )?
+        .map(|bytes| {
+            serde_json::from_slice(&bytes)
+                .map_err(|_| "Could not decode the unfinished device context upload.".to_owned())
+        })
+        .transpose()
+    }
+
+    /// Under the section lock, allow only a leftover of the sole receipt
+    /// that analysis independently verifies against the committed slot.
+    /// Never finish, delete or use a staged upload as evidence here.
+    pub(super) fn check_staged_uploads(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        state: &DeviceContextStore,
+    ) -> Result<(), AnalysisHold> {
+        use AnalysisHold::{Incomplete, Unavailable};
+        let entries = match std::fs::read_dir(self.uploads_dir(person)) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(Unavailable),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|_| Unavailable)?;
+            if entry.path().extension().is_none_or(|s| s != "enc") {
+                continue;
+            }
+            let (id, receipt) = state.receipts.iter().next().ok_or(Incomplete)?;
+            let name = super::blob_name(id);
+            if state.receipts.len() != 1
+                || entry.file_name() != std::ffi::OsStr::new(&format!("{name}.enc"))
+                || !entry.file_type().map_err(|_| Unavailable)?.is_file()
+            {
+                return Err(Incomplete);
+            }
+            let upload = self
+                .read_upload(person, &name)
+                .map_err(|_| Incomplete)?
+                .ok_or(Incomplete)?;
+            if !upload
+                .committed_prefix(workspace, receipt)
+                .map_err(|_| Incomplete)?
+            {
+                return Err(Incomplete);
+            }
+        }
+        Ok(())
+    }
+
     fn stage_upload(&self, person: &[u8; 32], name: &str, upload: &Upload) -> Result<(), String> {
         let dir = self.uploads_dir(person);
         // A device can replace its own unfinished upload. Bound even the
@@ -473,17 +568,7 @@ impl PersonServices {
             return Ok(None);
         }
         let base = delta_base(current, &args)?;
-        let mut upload: Option<Upload> = accounts::sealed_blob::read(
-            &self.uploads_dir(person),
-            &self.device_context_key(person),
-            &name,
-            MAX_DEVICE_SECTIONS_BYTES,
-        )?
-        .map(|bytes| {
-            serde_json::from_slice(&bytes)
-                .map_err(|_| "Could not decode the unfinished device context upload.".to_owned())
-        })
-        .transpose()?;
+        let mut upload = self.read_upload(person, &name)?;
         if let Some(part) = tagged {
             if let Some(staged) = &upload
                 && staged.receipt.id == part.id
