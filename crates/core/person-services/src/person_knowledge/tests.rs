@@ -1606,9 +1606,13 @@ async fn held_upload_graph_comparison() {
         .sync_device_context((person, scope), upload.clone())
         .await
         .unwrap();
-    assert!(recall(query).await.contains(marker));
     let graph = services.knowledge_root(person, scope).join("state.json");
     let bytes = std::fs::read(&graph).unwrap();
+    // The synchronous seed still exists. Its alias is visible until the
+    // hold, while employment needs an actual reviewed observation.
+    assert!(std::str::from_utf8(&bytes).unwrap().contains(marker));
+    let fresh = recall(query).await;
+    assert!(fresh.contains("WrenCode") && !fresh.contains(marker));
     assert_eq!(uploaded.devices.len(), 1);
     assert!(uploaded.devices[0].distilled_hash.is_empty());
 
@@ -1869,7 +1873,7 @@ async fn isolated_enrichment_preserves_separate_owner_evidence_on_the_same_entit
         .await
         .unwrap()
         .to_string();
-    for value in ["Skylark", "Cloud painter", "Pinewheel", "Roster steward"] {
+    for value in ["Skylark", "Roster steward"] {
         assert!(
             before.contains(value),
             "missing positive graph control {value}"
@@ -1878,10 +1882,13 @@ async fn isolated_enrichment_preserves_separate_owner_evidence_on_the_same_entit
     let between = read(person_knowledge::READ_BETWEEN_LINES, json!({}))
         .await
         .unwrap();
-    assert!(between.to_string().contains("Cloud painter"));
-    pre_dispatch_metadata(&services, person, dir.path());
     let state = services.knowledge_root(person, scope).join("state.json");
     let bytes = std::fs::read(&state).unwrap();
+    for field in ["Cloud painter", "Pinewheel"] {
+        assert!(std::str::from_utf8(&bytes).unwrap().contains(field));
+        assert!(!before.contains(field) && !between.to_string().contains(field));
+    }
+    pre_dispatch_metadata(&services, person, dir.path());
     let graph = read(person_knowledge::GRAPH, graph_args).await.unwrap();
     assert_eq!(graph["center"]["canonicalName"], name);
     assert!(graph.to_string().contains("Roster steward"));
@@ -1991,7 +1998,7 @@ fn an_unrelated_graph_keeps_independent_edits_during_isolation() {
         )
         .unwrap();
     }
-    let visible = super::isolation::project(&book, &[]);
+    let visible = super::isolation::project(&book, &[], true);
     assert_eq!(visible, book);
 }
 
@@ -2006,14 +2013,14 @@ async fn held_upload_graph_comparison_after_clear_or_whole_replacement() {
         let (ws, _, _) = hosted(&services).await;
         let person = &cert.user_public_key;
         let scope = Some(ws.as_str());
-        let send = async |name: &str, job: &str| {
+        let send = async |name: &str, alias: &str, job: &str| {
             withdrawal::owner_scan(
                 &services,
                 &ws,
                 &cert,
                 json!({"deviceId":"bindery","deviceName":"Desk",
                 "enabledSources":["profile"],"clearDisabled":true,
-                "sections":{"profile":{"fullName":name,"jobTitle":job}}}),
+                "sections":{"profile":{"fullName":name,"nickname":alias,"jobTitle":job}}}),
             )
             .await;
         };
@@ -2023,13 +2030,11 @@ async fn held_upload_graph_comparison_after_clear_or_whole_replacement() {
                 .await
                 .unwrap_or_default()
         };
-        send("Juniper Wick", "Prismatic Kite Curator").await;
-        assert!(
-            recall("Juniper Wick")
-                .await
-                .contains("Prismatic Kite Curator")
-        );
+        send("Juniper Wick", "Kitewing", "Prismatic Kite Curator").await;
+        let initial = recall("Juniper Wick").await;
+        assert!(initial.contains("Kitewing") && !initial.contains("Prismatic Kite Curator"));
         pre_dispatch_metadata(&services, person, dir.path());
+        assert!(!recall("Juniper Wick").await.contains("Kitewing"));
         assert!(
             !recall("Juniper Wick")
                 .await
@@ -2046,17 +2051,15 @@ async fn held_upload_graph_comparison_after_clear_or_whole_replacement() {
                     .contains("Prismatic Kite Curator")
             );
         }
-        send("Jasper Stone", "Botanical Illustrator").await;
+        send("Jasper Stone", "Leaflet", "Botanical Illustrator").await;
         assert!(
             !recall("Juniper Wick")
                 .await
                 .contains("Prismatic Kite Curator")
         );
-        assert!(
-            recall("Jasper Stone")
-                .await
-                .contains("Botanical Illustrator")
-        );
+        let replacement = recall("Jasper Stone").await;
+        assert!(replacement.contains("Leaflet") && !replacement.contains("Botanical Illustrator"));
+        assert!(!replacement.contains("Kitewing"));
         server.shutdown().await;
     }
 }

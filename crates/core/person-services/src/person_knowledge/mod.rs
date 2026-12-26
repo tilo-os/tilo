@@ -184,19 +184,23 @@ impl PersonServices {
             .inner
             .knowledge
             .loaded_slot(person, &ws_key, &state_path);
-        let sources = self.independent_graph_sources(person);
+        let sources = self.graph_projection(person, workspace);
         let dossier = match (&sources, workspace) {
-            (Some(_), Some(ws)) => self.learned_dossier(person, ws).await,
+            (Some(view), Some(ws)) if view.isolated => self.learned_dossier(person, ws).await,
             _ => None,
         };
         let guard = slot.lock_recover();
         if let Some(sources) = sources {
             // Filter before scoring, alias lookup, traversal and automatic fallback.
             // Never replace the cached book or save a projected view.
-            let mut visible = isolation::project(&guard.book, &sources);
+            let project =
+                || isolation::project(&guard.book, &sources.independent, sources.isolated);
+            let mut visible = project();
             let mut index = KnowledgeIndex::build(&visible);
-            for (sections, ts) in self.replacement_seeds(person, workspace, &sources) {
-                if let Some(req) = seed::build_device_context_seed_update(&sections, ts)
+            for (device, sections, ts) in
+                self.replacement_seeds(person, workspace, &sources.independent, sources.isolated)
+            {
+                if let Some(req) = seed::visible_seed(&sections, ts, Some((&sources, &device)))
                     && visible
                         .ingest_update(
                             &req,
@@ -208,7 +212,7 @@ impl PersonServices {
                         )
                         .is_err()
                 {
-                    visible = isolation::project(&guard.book, &sources);
+                    visible = project();
                     index = KnowledgeIndex::build(&visible);
                     break;
                 }
@@ -231,7 +235,7 @@ impl PersonServices {
                 })
                 .is_err()
                 {
-                    visible = isolation::project(&guard.book, &sources);
+                    visible = project();
                     index = KnowledgeIndex::build(&visible);
                 }
             }

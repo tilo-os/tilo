@@ -67,14 +67,11 @@ fn scan(device: &str, name: &str, excerpt: &str) -> Value {
     })
 }
 
-// Use the worker's real dispatch and completion checks with a synthetic
-// result. The public distill action only wakes the worker.
-async fn review(
+async fn start_review(
     services: &PersonServices,
     workspace: &str,
     cert: &DeviceCert,
     args: Value,
-    summary: &str,
 ) -> crate::person_device_context::PendingDeviceDistillation {
     let host = crate::fixtures::host_dispatch(services);
     let wid = workspace.parse().unwrap();
@@ -97,6 +94,24 @@ async fn review(
         .checked_add(tilo_test_env::hang_bound())
         .unwrap();
     assert!(dispatch.start(services, scope, deadline).await.unwrap());
+    pending
+}
+
+// Use the worker's real dispatch and completion checks with a synthetic
+// result. The public distill action only wakes the worker.
+async fn review(
+    services: &PersonServices,
+    workspace: &str,
+    cert: &DeviceCert,
+    args: Value,
+    summary: &str,
+) -> crate::person_device_context::PendingDeviceDistillation {
+    let pending = start_review(services, workspace, cert, args).await;
+    let host = crate::fixtures::host_dispatch(services);
+    let wid = workspace.parse().unwrap();
+    let owner = caller(cert).in_workspace(workspace);
+    let person = &cert.user_public_key;
+    let dispatch = pending.dispatch.as_ref().unwrap();
     services
         .record_device_context_review(
             person,
@@ -454,5 +469,169 @@ async fn clearing_files_drops_a_file_alias_even_when_seeded_under_profile() {
     let remaining = graph("Spindle").await.unwrap();
     assert_eq!(remaining["center"]["canonicalName"], "Spindle");
     assert!(!remaining.to_string().contains("Indigo harness"));
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn agent_summaries_need_current_observed_work_and_respect_an_owner_correction() {
+    use crate::person_learned as learned;
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let person = &cert.user_public_key;
+    let server = test_host(dir.path(), &key, &cert).await;
+    let services = PersonServices::of(server.workspaces());
+    let (ws, wid, host) = hosted(&services).await;
+    let owner = caller(&cert).in_workspace(&ws);
+    let agent = owner.clone().delegated_to("agent-1").named("Assistant");
+    let profile = json!({"deviceId":"desk","deviceName":"Studio","platform":"macos",
+        "enabledSources":["profile"],"clearDisabled":true,
+        "sections":{"profile":{"fullName":"Clover Brindle","organization":"Foxglove Foundry",
+            "jobTitle":"Cartographer"}}});
+    let text = "You work at Foxglove Foundry as Cartographer.";
+    let pending = start_review(&services, &ws, &cert, profile).await;
+    let guard = services
+        .device_distillation_write(person, &pending)
+        .await
+        .unwrap();
+    assert!(
+        services
+            .profile_role_observation(&guard, "other", &pending, text)
+            .is_none()
+    );
+    assert!(
+        services
+            .profile_role_observation(&guard, &ws, &pending, "You work at Clover.")
+            .is_none()
+    );
+    let observation = services
+        .profile_role_observation(&guard, &ws, &pending, text)
+        .unwrap();
+    assert_eq!(
+        services
+            .keep_observed_facts(person, &ws, "agent-1", &[observation])
+            .unwrap(),
+        1
+    );
+    drop(guard);
+    let summary = format!("## Your work\n- {text} [src:profile]");
+    services
+        .record_device_context_review(
+            person,
+            (&pending.device_id, &pending.record_hash),
+            pending.dispatch.as_ref(),
+            &summary,
+            1,
+            tilo_clock::unix_now_ms_i64(),
+        )
+        .await
+        .unwrap();
+    let read = async |present: bool| {
+        for (verb, args) in [
+            (context::STATUS, json!({})),
+            (context::READ, json!({"section":"summary"})),
+        ] {
+            let result = context_action(&host, wid, &cert, &agent, verb, args)
+                .await
+                .unwrap();
+            assert!(result.to_string().contains("Studio"));
+            for marker in ["Cartographer", "Foxglove Foundry"] {
+                assert_eq!(
+                    result.to_string().contains(marker),
+                    present,
+                    "{verb}: {result}"
+                );
+            }
+        }
+    };
+    read(true).await;
+    let fact = services
+        .learned_about(&ws)
+        .unwrap()
+        .facts
+        .iter()
+        .next()
+        .unwrap()
+        .0
+        .clone();
+    let mut request =
+        crate::fixtures::asking("", json!({"fact":fact.as_str(),"text":"I teach weaving."}));
+    request.target = learned::target(learned::CORRECT);
+    let receipt = settled(host.device_page(wid, &cert).invoke(&owner, request))
+        .await
+        .unwrap();
+    assert!(matches!(receipt.status, ReceiptStatus::Completed { .. }));
+    read(false).await;
+    let raw = context_action(
+        &host,
+        wid,
+        &cert,
+        &owner,
+        context::READ,
+        json!({"section":"profile"}),
+    )
+    .await
+    .unwrap();
+    assert!(raw.to_string().contains("Cartographer"));
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unmarked_agent_fact_cannot_borrow_a_matching_device_or_erase_owner_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let person = &cert.user_public_key;
+    let server = test_host(dir.path(), &key, &cert).await;
+    let services = PersonServices::of(server.workspaces());
+    let (ws, _, _) = hosted(&services).await;
+    let text = "You work at Foxglove Foundry as Cartographer.";
+    let id = services
+        .keep_learned_fact(person, &ws, "agent-1", (text, "[src:profile]"))
+        .unwrap();
+    services
+        .keep_learned_fact(person, &ws, "agent-1", ("You teach weaving.", "Handbook"))
+        .unwrap();
+    let pending = start_review(
+        &services,
+        &ws,
+        &cert,
+        json!({"deviceId":"desk","deviceName":"Studio",
+        "enabledSources":["profile"],"clearDisabled":true,
+        "sections":{"profile":{"fullName":"Clover Brindle","organization":"Foxglove Foundry",
+            "jobTitle":"Cartographer"}}}),
+    )
+    .await;
+    services
+        .record_device_context_review(
+            person,
+            (&pending.device_id, &pending.record_hash),
+            pending.dispatch.as_ref(),
+            &format!("## Your work\n- {text} [src:profile]"),
+            1,
+            tilo_clock::unix_now_ms_i64(),
+        )
+        .await
+        .unwrap();
+    let kept = services.learned_about(&ws).unwrap();
+    assert!(kept.facts.get(&id).is_none());
+    assert!(
+        kept.facts
+            .iter()
+            .any(|(_, f)| f.text == "You teach weaving.")
+    );
+    let (stored, _) = services.read_learned(&ws).unwrap().unwrap();
+    assert_eq!(stored.facts.get(&id).unwrap().text, text);
+    let graph = services
+        .recall_knowledge_for_turn(person, Some(&ws), "Clover Brindle", 4096, 2)
+        .await
+        .unwrap();
+    assert!(graph.contains("Clover Brindle"));
+    assert!(!graph.contains("Cartographer") && !graph.contains("Foxglove Foundry"));
+    assert!(
+        !services
+            .person_device_context_for_turn(person, Some(&ws))
+            .unwrap_or_default()
+            .0
+            .contains(text)
+    );
     server.shutdown().await;
 }

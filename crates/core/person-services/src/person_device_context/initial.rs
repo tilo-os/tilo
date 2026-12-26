@@ -459,13 +459,18 @@ impl PersonServices {
     /// Graph seeds identify a section, but not its device or version. Only
     /// sections disjoint from every withdrawal and hold are attributable.
     /// Unreadable metadata cannot establish that any import is independent.
-    pub(crate) fn independent_graph_sources(
+    pub(crate) fn graph_sources(
         &self,
         person: &[u8; 32],
-    ) -> Option<Vec<super::ContextSource>> {
+        workspace: Option<&str>,
+    ) -> (
+        Option<Vec<super::ContextSource>>,
+        Option<super::ProfileDecisions>,
+    ) {
         let Ok(state) = self.load_device_context_store(person) else {
-            return Some(Vec::new());
+            return (Some(Vec::new()), None);
         };
+        let decisions = self.profile_decisions(person, &state, workspace);
         let mut blocked = state.publication.isolated_seeds.clone();
         // Ordinary clears commit these watermarks too, even when the last
         // device is gone. A later scan can reuse the very same source keys.
@@ -473,7 +478,7 @@ impl PersonServices {
         let retired = !blocked.is_empty();
         for device in state.devices.values().filter(|d| state.isolated(d)) {
             if device.present_sources.is_empty() {
-                return Some(Vec::new());
+                return (Some(Vec::new()), decisions);
             }
             // Only a different device lost a source. The raw read and
             // review gates stay closed, and retired sections stay blocked.
@@ -482,13 +487,14 @@ impl PersonServices {
             }
             blocked.extend(device.present_sources.iter().copied());
         }
-        (!blocked.is_empty()).then(|| {
+        let independent = (!blocked.is_empty()).then(|| {
             super::ContextSource::ALL
                 .iter()
                 .copied()
                 .filter(|s| !blocked.contains(s))
                 .collect()
-        })
+        });
+        (independent, decisions)
     }
 
     /// A replacement can legitimately use the same section. Rebuild only
@@ -499,7 +505,8 @@ impl PersonServices {
         person: &[u8; 32],
         workspace: Option<&str>,
         independent: &[super::ContextSource],
-    ) -> Vec<(super::DeviceContextSections, i64)> {
+        isolated: bool,
+    ) -> Vec<(String, super::DeviceContextSections, i64)> {
         let Ok(state) = self.load_device_context_store(person) else {
             return Vec::new();
         };
@@ -507,22 +514,18 @@ impl PersonServices {
             .devices
             .values()
             .filter(|d| {
-                (!state.isolated(d) || (workspace.is_some() && state.independent_review(d)))
-                    && state.slots.contains_key(&d.device_id)
+                state.attributable(d, workspace)
                     && d.present_sources.iter().any(|s| !independent.contains(s))
-                    && state
-                        .attempt(d)
-                        .is_some_and(|a| a.workspace.as_deref() == workspace)
             })
             .filter_map(|d| {
-                let mut sections = self.committed_sections(person, &state, &d.device_id).ok()?;
-                for source in super::ContextSource::ALL {
-                    if independent.contains(&source) || !d.enabled_sources.contains(&source) {
+                let mut sections = self.review_sections(person, &state, d)?;
+                if isolated {
+                    for &source in independent {
                         super::clear_section_field(&mut sections, source);
                     }
                 }
                 super::retire_mixed_reports(&mut sections);
-                Some((sections, d.updated_at_ms))
+                Some((d.device_id.clone(), sections, d.updated_at_ms))
             })
             .collect()
     }

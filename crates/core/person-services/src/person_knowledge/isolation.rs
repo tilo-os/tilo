@@ -7,6 +7,40 @@ use std::collections::BTreeSet;
 use tilo_actions::remote::person_device_context::ContextSource;
 
 use super::model::KnowledgeBook;
+use crate::person_device_context::ProfileDecisions;
+
+/// Profile keys are local to a scan. A person can decline an employment
+/// statement after several devices have contributed to one mastered entity.
+/// Recheck each current Profile independently, including after a replacement
+/// has left a historical role or company in the cached graph.
+pub(super) struct Projection {
+    pub(super) independent: Vec<ContextSource>,
+    pub(super) decisions: Option<ProfileDecisions>,
+    pub(super) isolated: bool,
+}
+
+impl super::PersonServices {
+    pub(super) fn graph_projection(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+    ) -> Option<Projection> {
+        let (sources, decisions) = self.graph_sources(person, workspace);
+        if sources.is_none() && decisions.is_none() {
+            return None;
+        }
+        let isolated = sources.is_some();
+        let mut independent = sources.unwrap_or_else(|| ContextSource::ALL.to_vec());
+        if decisions.is_some() {
+            independent.retain(|s| *s != ContextSource::Profile);
+        }
+        Some(Projection {
+            independent,
+            decisions,
+            isolated,
+        })
+    }
+}
 
 fn seed_section(reference: &str) -> Option<ContextSource> {
     use ContextSource as Source;
@@ -29,21 +63,49 @@ fn imported(by: &str) -> bool {
     matches!(by, "device-sync" | "distillation")
 }
 
-pub(super) fn project(book: &KnowledgeBook, independent: &[ContextSource]) -> KnowledgeBook {
-    let visible = |reference: &str, by: &str| {
-        if by == "distillation"
-            || matches!(
-                reference,
-                "" | "inferred:no-raw-source" | "event:distillation" | "src:device-sync"
-            )
-        {
-            return false;
-        }
-        match seed_section(reference) {
-            Some(section) => independent.contains(&section),
-            None => !imported(by),
-        }
-    };
+fn visible(reference: &str, by: &str, independent: &[ContextSource], isolated: bool) -> bool {
+    if !isolated {
+        // A statement decision is narrower than a source withdrawal.
+        // Other evidence, including ordinary distillation, remains visible.
+        return reference != "src:profile" || (!by.is_empty() && !imported(by));
+    }
+    if by == "distillation"
+        || matches!(
+            reference,
+            "" | "inferred:no-raw-source" | "event:distillation" | "src:device-sync"
+        )
+    {
+        return false;
+    }
+    match seed_section(reference) {
+        Some(section) => independent.contains(&section),
+        None => !imported(by),
+    }
+}
+
+// A refused role has no claim of its own. The earlier weak entity
+// upsert can still have filled the person's blank summary.
+fn refused_profile_roles(book: &KnowledgeBook) -> BTreeSet<&String> {
+    book.contradictions
+        .values()
+        .filter(|conflict| {
+            conflict.source_refs.iter().any(|r| r == "src:profile")
+                && conflict.claim_ids.iter().any(|id| {
+                    book.claims
+                        .get(id)
+                        .is_some_and(|c| c.predicate == super::Predicate::RoleIs)
+                })
+        })
+        .map(|conflict| &conflict.subject_id)
+        .collect()
+}
+
+pub(super) fn project(
+    book: &KnowledgeBook,
+    independent: &[ContextSource],
+    isolated: bool,
+) -> KnowledgeBook {
+    let visible = |reference: &str, by: &str| visible(reference, by, independent, isolated);
     // A person can have several workspace graphs. A hold elsewhere must
     // not strip a hand-edited graph with no device import material.
     if !book.events.iter().any(|e| imported(&e.by))
@@ -68,16 +130,33 @@ pub(super) fn project(book: &KnowledgeBook, independent: &[ContextSource]) -> Kn
 
     // A weaker upsert may fill blanks and add aliases without changing the
     // authoritative source. A claim can also mirror its value onto status.
-    let mut mixed: BTreeSet<_> = book.merged_into.values().collect();
+    let mut mixed = if isolated {
+        book.merged_into.values().collect()
+    } else {
+        refused_profile_roles(book)
+    };
+    let mut roles = BTreeSet::new();
     for c in book
         .claims
         .values()
         .filter(|c| !visible(&c.source_ref, &c.by))
     {
-        mixed.insert(&c.subject_id);
-        mixed.extend(c.object_entity_id.iter());
+        if isolated {
+            mixed.insert(&c.subject_id);
+            mixed.extend(c.object_entity_id.iter());
+        } else if c.predicate == super::Predicate::RoleIs {
+            roles.insert((&c.subject_id, &c.object_literal));
+        }
     }
     view.entities.retain(|id, e| {
+        if !isolated {
+            // A weaker profile upsert can fill an independent identity's
+            // blank summary without changing its source or authority.
+            if roles.contains(&(id, &e.summary)) || (mixed.contains(id) && imported(&e.by)) {
+                e.summary.clear();
+            }
+            return visible(&e.source_ref, &e.by);
+        }
         let independent_identity = visible(&e.source_ref, "")
             && seed_section(&e.source_ref).is_none()
             && (e.authority.is_person() || e.by == "device-sync");
@@ -98,7 +177,8 @@ pub(super) fn project(book: &KnowledgeBook, independent: &[ContextSource]) -> Kn
         }
         true
     });
-    view.merged_into.clear();
+    view.merged_into
+        .retain(|_, id| !isolated && view.entities.contains_key(id));
     view.claims.retain(|_, c| {
         visible(&c.source_ref, &c.by)
             && view.entities.contains_key(&c.subject_id)
@@ -109,15 +189,17 @@ pub(super) fn project(book: &KnowledgeBook, independent: &[ContextSource]) -> Kn
     let claims = view.claims.keys().cloned().collect::<BTreeSet<_>>();
     for c in view.claims.values_mut() {
         // Reassertion can fill an empty explanation without replacing by or source.
-        c.explanation.clear();
+        if isolated {
+            c.explanation.clear();
+        }
         c.supersedes = c.supersedes.take().filter(|id| claims.contains(id));
         c.superseded_by = c.superseded_by.take().filter(|id| claims.contains(id));
     }
     view.contradictions.retain(|_, c| {
         // A competing report may have no claim, or quote a refused assertion.
-        !c.claim_ids.is_empty()
+        (!isolated || !c.claim_ids.is_empty())
             && c.claim_ids.iter().all(|id| claims.contains(id))
-            && !c.source_refs.is_empty()
+            && (!isolated || !c.source_refs.is_empty())
             && c.source_refs.iter().all(|r| visible(r, ""))
             && (c.subject_id.is_empty() || view.entities.contains_key(&c.subject_id))
     });
@@ -147,10 +229,10 @@ impl super::PersonServices {
         if asking.is_person() {
             return Ok(());
         }
-        let Some(sources) = self.independent_graph_sources(asking.person()) else {
+        let Some(sources) = self.graph_projection(asking.person(), Some(asking.workspace())) else {
             return Ok(());
         };
-        let visible = project(book, &sources);
+        let visible = project(book, &sources.independent, sources.isolated);
         let safe = if let Some(request) = upsert {
             let (_, id) = book.upsert_target(request);
             id == visible.upsert_target(request).1

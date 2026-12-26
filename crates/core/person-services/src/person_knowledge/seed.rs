@@ -222,6 +222,7 @@ fn display_name_from_email(email: &str) -> String {
 
 struct SeedBuilder {
     defer_resolution: bool,
+    omit_work: bool,
     entities: Vec<UpsertEntityRequest>,
     key_to_idx: HashMap<String, usize>,
     claims: Vec<AssertClaimRequest>,
@@ -233,6 +234,7 @@ impl SeedBuilder {
         Self {
             entities: Vec::new(),
             defer_resolution: false,
+            omit_work: false,
             key_to_idx: HashMap::new(),
             claims: Vec::new(),
             claim_dedup: HashSet::new(),
@@ -420,7 +422,28 @@ pub fn build_device_context_seed_update(
     sections: &DeviceContextSections,
     now_ms: i64,
 ) -> Option<IngestUpdateRequest> {
-    let b = build_seed(sections, SeedBuilder::new(), now_ms);
+    visible_seed(sections, now_ms, None)
+}
+
+pub(super) fn visible_seed(
+    sections: &DeviceContextSections,
+    now_ms: i64,
+    projection: Option<(&super::isolation::Projection, &str)>,
+) -> Option<IngestUpdateRequest> {
+    let mut builder = SeedBuilder::new();
+    if let Some((view, device)) = projection
+        && let (Some(decisions), Some(profile)) = (&view.decisions, &sections.profile)
+    {
+        builder.omit_work = !decisions.allows_work(device, now_ms, profile);
+    }
+    let mut b = build_seed(sections, builder, now_ms);
+    if projection.is_some_and(|(view, _)| !view.isolated) {
+        // A file can contribute an alias or summary to the principal in
+        // this very seed. Resolve the same eligible input together, then
+        // reinsert only the Profile rows excluded from the cached graph.
+        b.entities.retain(|e| e.source_ref == "src:profile");
+        b.claims.retain(|c| c.source_ref == "src:profile");
+    }
     if b.entities.is_empty() && b.claims.is_empty() {
         return None;
     }
@@ -499,20 +522,21 @@ fn build_seed(sections: &DeviceContextSections, mut b: SeedBuilder, now_ms: i64)
         } else {
             p.full_name.as_str()
         };
+        let role = if b.omit_work { "" } else { &p.job_title };
         if let Some(mastered) = b.master_entity(
             pname,
             EntityKind::Person,
             KnowledgeSphere::PrimaryCompany,
             &p_aliases,
-            &p.job_title,
+            role,
             "src:profile",
         ) {
-            if !p.job_title.trim().is_empty() {
+            if !role.trim().is_empty() {
                 b.assert_edge(
                     &mastered,
                     Predicate::RoleIs,
                     None,
-                    &p.job_title,
+                    role,
                     "default",
                     "src:profile",
                     "",
@@ -520,7 +544,8 @@ fn build_seed(sections: &DeviceContextSections, mut b: SeedBuilder, now_ms: i64)
             }
             principal_name = Some(mastered);
         }
-        let org_name = if b.defer_resolution && p.organization.trim().is_empty() {
+        // An email domain is not independent confirmation of a declined employer.
+        let org_name = if b.omit_work || (b.defer_resolution && p.organization.trim().is_empty()) {
             String::new()
         } else if p.organization.trim().is_empty() {
             primary_domains
