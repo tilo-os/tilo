@@ -327,6 +327,7 @@ tilo_test_env::scenario! {
             ("friendlyarm,nanopi-r6s", "rk3588s", "FriendlyELEC NanoPi R6S"),
             ("friendlyarm,nanopc-t6", "rk3588", "FriendlyELEC NanoPC-T6"),
             ("friendlyarm,nanopc-t6-lts", "rk3588", "FriendlyELEC NanoPC-T6 LTS"),
+            ("hardkernel,odroid-m1s", "rk3566", "Hardkernel ODROID-M1S"),
             ("hardkernel,odroid-m2", "rk3588s", "Hardkernel ODROID-M2"),
             ("armsom,sige7", "rk3588", "ArmSoM Sige7"),
             ("pine64,quartz64-a", "rk3566", "PINE64 Quartz64 Model A"),
