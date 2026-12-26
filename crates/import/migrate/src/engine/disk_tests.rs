@@ -198,7 +198,9 @@ fn an_archive_under_documents_has_its_own_choice_even_on_retry() {
         .find(|i| i.title == "Documents")
         .unwrap();
     assert_eq!(docs.count, 1, "the archive has a separate count");
-    review.choose(&[docs.key.clone()], true, true).unwrap();
+    review
+        .choose(&[documents.display().to_string()], true, true)
+        .unwrap();
     for _ in 0..2 {
         landed(&place, &here, &review, &into).unwrap();
         assert!(into.join("Documents/Taxes/2025.pdf").is_file());
