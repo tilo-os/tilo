@@ -7,12 +7,12 @@ export const ACTION_TIMEOUT_MS = 85_000;
 // Only the native bridge holds an analysis wait. A page's JSON options cannot
 // turn a retryable ticket into a private call.
 export const analysisFull = Symbol();
-// An ordinary status stays public. Only an explicit strict readback shares
-// the native entry's scope and invocation checks with the review.
-export const analysisTarget = (target, strictStatus = false) => target?.provider === 'so.tilo.assistant' &&
+// Only an explicit owner readback or upload shares the review's private
+// invocation checks. Ordinary status and sync keep their existing route.
+export const analysisTarget = (target, strictOwner = false) => target?.provider === 'so.tilo.assistant' &&
   target.address?.resource === 'assistant.context' &&
   (target.address.action === 'analysis-offer' || target.address.action === 'analyze-once' ||
-    (strictStatus && target.address.action === 'status'));
+    (strictOwner && (target.address.action === 'status' || target.address.action === 'sync')));
 
 const snapshotFields = new Map([['snapshot-options', null], ['snapshot-context', 'lookup'], ['assess', 'snapshot']]);
 export function snapshotField(target) {

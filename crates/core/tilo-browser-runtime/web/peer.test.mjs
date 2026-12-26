@@ -376,6 +376,102 @@ const originRequest = {version: 3, checkNoteOrigin: 'appleNotes'};
 const supportsOrigin = {state: 'noteOriginSupported', version: 3, noteOrigin: 'appleNotes'};
 const checkOrigin = (entry, options = strictCall()) => entry.invoke(offerTarget, originRequest, options);
 
+const syncTarget = analysis('sync');
+const scan = {platform: 'macos', deviceId: 'studio', deviceName: 'Studio', osVersion: '', clearDisabled: true,
+  enabledSources: ['reminders'], contentHash: 'ab'.repeat(32), scanRevision: 'ef'.repeat(32),
+  sections: {reminders: [{list: 'Studio', title: 'Print proofs'}]}};
+const synced = {devices: [], hasContext: false, lifeSummary: '', briefingReady: false, distillationPending: false};
+
+test('a scoped Mac upload follows its private receipt once without changing the saved review or wire argument', async () => {
+  const {entry, sent, peer} = await analysisSession(({Invoke, Observe}) => {
+    if (Observe) return update(Observe.invocation, {state: 'succeeded', output: {value: synced}});
+    if (Invoke.target.address.action === 'sync') return receipt(Invoke.invocation);
+    return receipt(Invoke.invocation, completed(Invoke.target.address.action === 'analysis-offer' ? offered : learned));
+  });
+  assert.equal(entry.analysisOwnerSync, true);
+  await readOffer(entry);
+  const request = strictCall();
+  assert.deepEqual((await entry.invoke(syncTarget, scan, request)).output.value, synced);
+  await assert.rejects(entry.invoke(syncTarget, scan, request));
+  await assert.rejects(entry.status(request.invocation));
+  assert.throws(() => peer.actions.invoke(syncTarget, scan, request));
+  assert.deepEqual(sent[1], {Invoke: {invocation: request.invocation, target: syncTarget, argument: {Json: scan}}});
+  assert.equal(sent[2].Observe.invocation, request.invocation);
+  assert.equal(sent.length, 3);
+  assert.deepEqual((await learn(entry)).output.value, learned);
+});
+
+test('a revision cannot take the generic route, ride a delta or downgrade to a legacy page', async () => {
+  const {scanRevision, ...original} = scan;
+  for (const version of [2, 3]) {
+    const {entry, sent} = await analysisSession(({Invoke}) => receipt(Invoke.invocation, completed(synced)), undefined, version);
+    await assert.rejects(entry.invoke(syncTarget, scan));
+    await assert.rejects(entry.invoke(syncTarget, scan, {...strictCall(), strict: false}));
+    for (const change of [{baseHash: 'prior'}, {platform: 'ios'}, {scanRevision: null}, {scanRevision: scanRevision.toUpperCase()}]) {
+      await assert.rejects(entry.invoke(syncTarget, {...scan, ...change}, strictCall()));
+    }
+    if (version === 2) {
+      assert.equal(entry.analysisOwnerSync, undefined);
+      await assert.rejects(entry.invoke(syncTarget, scan, strictCall()));
+    }
+    assert.equal(sent.length, 0);
+    const phone = {...original, platform: 'ios', baseHash: 'prior', clearDisabled: false};
+    for (const body of [original, phone]) await entry.invoke(syncTarget, body);
+    assert.deepEqual(sent.map(message => message.Invoke.argument.Json), [original, phone]);
+  }
+});
+
+test('a scoped sync refuses a missing or foreign receipt, including either ID after progress', async () => {
+  for (const fault of ['receipt', 'outer', 'inner']) {
+    for (const id of [undefined, globalThis.crypto.randomUUID()]) {
+      let progress = false;
+      const {entry, sent} = await analysisSession(({Invoke, Observe}) => {
+        if (fault === 'receipt') return receipt(id, completed(synced));
+        if (Invoke) return receipt(Invoke.invocation);
+        if (!progress) {
+          progress = true;
+          return update(Observe.invocation, {state: 'progress', sequence: 1});
+        }
+        const reply = update(Observe.invocation, {state: 'succeeded', output: {value: synced}});
+        (fault === 'outer' ? reply.Update : reply.Update.state.update).invocation = id;
+        return reply;
+      });
+      await assert.rejects(entry.invoke(syncTarget, scan, strictCall()), {code: 'unanswered'});
+      assert.equal(sent.filter(m => m.Invoke).length, 1);
+      assert.equal(sent.filter(m => m.Observe).length, fault === 'receipt' ? 0 : 2);
+    }
+  }
+});
+
+test('scoped sync checks the admitted device before dispatch and while its receipt is pending', async () => {
+  for (const pending of [false, true]) {
+    for (const change of ['person', 'workspace', 'origin', 'host', 'signer', 'admission', 'replacement']) {
+      let deliver;
+      const {entry, peer, runtime, sent} = await analysisSession(({Invoke, Observe}) => Invoke
+        ? receipt(Invoke.invocation) : new Promise(resolve => {
+          deliver = () => resolve(update(Observe.invocation, {state: 'succeeded', output: {value: synced}}));
+        }));
+      const send = () => assert.rejects(entry.invoke(syncTarget, scan, strictCall()), {code: 'unanswered'});
+      const rejected = pending ? send() : null;
+      if (pending) await settle();
+      if (change === 'person') peer.userPublicKey = 'aa'.repeat(32);
+      if (change === 'workspace') peer.workspace = 'another';
+      if (change === 'origin') peer.origin = 'https://other.example';
+      if (change === 'host') peer.host.hostCert.device_public_key = [2];
+      if (change === 'signer') {
+        const snapshot = runtime.peer.snapshot;
+        runtime.peer.snapshot = () => JSON.stringify({...JSON.parse(snapshot()), deviceId: 'ee'});
+      }
+      if (change === 'admission') runtime.peer.analysisAdmitted = () => false;
+      if (change === 'replacement') await peer.recover({kind: 'reauthenticate'});
+      runtime.peer.emit();
+      if (pending) deliver();
+      await (rejected ?? send());
+      assert.equal(sent.length, pending ? 2 : 0, change);
+    }
+  }
+});
+
 test('a signed origin check neither obtains nor consumes a saved review', async () => {
   const {entry, sent, runtime} = await analysisSession(({Invoke}) => receipt(Invoke.invocation,
     completed(Invoke.argument.Json.checkNoteOrigin ? supportsOrigin :

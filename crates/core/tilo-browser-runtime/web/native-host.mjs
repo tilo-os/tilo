@@ -166,6 +166,7 @@ function analysisDevice(peer, entry) {
   if (!scope?.hostDevice || !scope.origin || typeof actions[analysisFull] !== 'function' ||
       !retired || typeof actions.observe !== 'function' ||
       typeof peer.onStatus !== 'function' || !person || !workspace) return null;
+  const deviceId = peer.getSnapshot?.()?.deviceId;
   const here = () => {
     const status = peer.getSnapshot?.();
     const live = peer.resourceScope;
@@ -173,6 +174,7 @@ function analysisDevice(peer, entry) {
       live.hostDevice === scope.hostDevice && actions[analysisFull](person, workspace, scope) &&
       actions === peer.actions && actions.retired === retired && !retired.aborted &&
       person === peer.userPublicKey && workspace === peer.workspace && status?.phase === 'ready' &&
+      status.deviceId === deviceId &&
       status.health?.transport?.authenticated === true && status.health.admission?.phase === 'ready' &&
       !snapshotRevoked(status) && !connectionCut(status);
   };
@@ -186,19 +188,25 @@ function analysisDevice(peer, entry) {
     const fail = () => Object.assign(new Error('The analysis could not be verified.'), {code: 'unanswered'});
     const invocation = options?.invocation;
     const submit = target.address.action === 'analyze-once';
+    const sync = target.address.action === 'sync';
     const readback = target.address.action === 'status';
+    const context = readback || sync;
     if (!here() || !fields(options, ['strict', 'invocation']) || options.strict !== true ||
         typeof invocation !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(invocation) ||
         entry.device.analysisFullVersion !== 3) throw fail();
-    const probe = !submit && !readback && fields(args, ['version', 'checkNoteOrigin']) &&
+    const probe = !submit && !context && fields(args, ['version', 'checkNoteOrigin']) &&
       args.checkNoteOrigin === 'appleNotes';
-    if (readback ? args != null && !fields(args, [])
+    if (sync) {
+      if (!deviceId || args?.platform !== 'macos' || Object.hasOwn(args, 'baseHash') ||
+          (Object.hasOwn(args, 'scanRevision') && (typeof args.scanRevision !== 'string' ||
+            !/^[0-9a-f]{64}$/.test(args.scanRevision)))) throw fail();
+    } else if (readback ? args != null && !fields(args, [])
       : args?.version !== 3 || (!probe && !fields(args, submit ? approvalFields : ['version']))) throw fail();
     if (submit && (spent || !offer?.armed || args.approval !== offer.approval || !validOffer(args) ||
         args.offerId !== offer.id || args.expiresAtMs !== offer.expires)) throw fail();
 
     // Disarm before dispatch, including a disconnect before the first receipt.
-    if (!readback && !probe) {
+    if (!context && !probe) {
       if (submit) {
         spent = true;
         pending = invocation;
@@ -210,7 +218,7 @@ function analysisDevice(peer, entry) {
     let stop, stopped = false;
     const lost = new Promise(resolve => { stop = () => { stopped = true; resolve(); }; });
     const current = () => !stopped && Date.now() < deadline && here() &&
-      (probe ? actions.analysisNoteOrigin === true : readback || submit || latestRead === invocation);
+      (probe ? actions.analysisNoteOrigin === true : context || submit || latestRead === invocation);
     const unsubscribe = peer.onStatus(() => { if (!current()) stop(); });
     retired.addEventListener('abort', stop, {once: true});
     const timer = setTimeout(stop, ACTION_TIMEOUT_MS);
@@ -219,10 +227,11 @@ function analysisDevice(peer, entry) {
       const reply = await Promise.race([lost, settledAction(peer, target, args,
         {invocation, strict: true, [analysisFull]: true}, {current})]);
       if (!current() || reply?.invocation !== invocation) throw fail();
-      // Status has its own ordinary typed result. It cannot arm or consume an offer.
+      // Status and sync have the same typed result. Neither can arm or consume an offer.
       const value = reply?.output?.value;
-      if (readback) {
+      if (context) {
         if (value?.state === 'notStarted') throw fail();
+        if (sync && (reply.state !== 'succeeded' || !value || reply.error != null)) throw fail();
         return reply;
       }
       if (reply.state !== 'succeeded') throw fail();
@@ -278,7 +287,11 @@ function analysisDevice(peer, entry) {
 // an unrecognized address falls through. Never retry a refused operation.
 async function nativeInvocation(peer, target, argument, options, entry) {
   const review = analysisTarget(target, options?.strict === true);
-  if (review || (options?.strict === true &&
+  // Refuse a missing strict option or a mixed page whose action module
+  // doesn't understand strict uploads. Neither may fall through to once.
+  const upload = target?.provider === 'so.tilo.assistant' && target.address?.resource === 'assistant.context' &&
+    target.address.action === 'sync' && (options?.strict === true || Object.hasOwn(argument ?? {}, 'scanRevision'));
+  if (review || upload || (options?.strict === true &&
       ['analysis-offer', 'analyze-once'].includes(target?.address?.action))) {
     if (!entry?.analysis || !review) throw Object.assign(new Error('Analysis unavailable.'), {code: 'unavailable'});
     return entry.analysis(target, argument, options);
@@ -322,6 +335,7 @@ export function nativeHostPresent(host = globalThis.tiloNativeHost) {
  * - `status(invocation)`: what became of one the host accepted and still runs (long-polled).
  * - `analysisFullVersion`: 3 supports a passive review and a separate explicit decision
  *   for this saved version. The daily cap is neither a price quote nor a remaining balance.
+ * - `analysisOwnerSync`: this entry follows a strict owner upload on the same admitted peer.
  * - `snapshotCancellation`: this entry can follow protected proposals with a private
  *   `AbortSignal` passed to `invoke`. Only the entry chooses the invocation id.
  * - `ownWorkspace()`: the person's own workspace on this host, made the first time it is asked
@@ -343,7 +357,7 @@ export function deviceEntry({peer, ownWorkspace}, pace = {}) {
     person: entry.person,
     workspace: entry.workspace,
     snapshotCancellation: Boolean(actions.retired),
-    ...(entry.analysis ? {analysisFullVersion: 3} : {}),
+    ...(entry.analysis ? {analysisFullVersion: 3, analysisOwnerSync: true} : {}),
     catalogue: query => actions.catalogue(query),
     invoke: (target, argument, options) => nativeInvocation(peer, target, argument, options, entry),
     status: invocation => actions.observe(invocation, {waitMs: 10_000}),
