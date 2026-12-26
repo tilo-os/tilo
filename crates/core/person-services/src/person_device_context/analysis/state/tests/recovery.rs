@@ -233,3 +233,76 @@ async fn an_update_requires_a_current_choice_and_can_only_dispatch_once() {
         Err(AnalysisHold::AlreadyAttempted)
     ));
 }
+
+#[tokio::test]
+async fn stale_update_before_and_after_the_first_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    remember_admitted(&owner, &key);
+    let who = &owner.user_public_key;
+    let host = test_host(dir.path(), &key, &owner).await;
+    let s = PersonServices::of(host.workspaces());
+    let ws = hosted(&s).await.0;
+    let saved = saved_upload(&s, who, &ws, "stale");
+    save(&s, who, &saved);
+    let update: Arc<dyn ReviewConsent> = Arc::new(TestRoute {
+        suggestions: Some(ReviewEligibility {
+            grant: "suggestions".into(),
+            state: "active".into(),
+        }),
+        refuse: Some((
+            s.committed_sections(who, &saved, "desk").unwrap(),
+            saved.devices["desk"].updated_at_ms,
+        )),
+        ..TestRoute::default()
+    });
+    let status = || staging::send(&s, &ws, &owner, context::STATUS, json!({}));
+    let choose = |id: &serde_json::Value| {
+        staging::send(&s, &ws, &owner, context::DISTILL, json!({"retryId":id}))
+    };
+    let pending = || s.person_pending_device_distillation(who, Some(&ws));
+    let deadline = tilo_clock::now()
+        .checked_add(std::time::Duration::from_secs(30))
+        .unwrap();
+    s.bind_review_consent(Arc::downgrade(&update));
+    let first = status().await.unwrap()["retryId"].clone();
+    choose(&first).await.unwrap();
+    let queued = pending().await.unwrap().dispatch.unwrap();
+    assert!(queued.matches_update_route(&s, "fiction").await);
+    assert!(!queued.matches_update_route(&s, "another").await);
+    let writer = DeviceContextWrite::acquire(who).await;
+    let handoff = queued.start(&s, Some(&ws), deadline);
+    tokio::pin!(handoff);
+    tokio::select! {
+        biased;
+        _ = &mut handoff => panic!("dispatch passed a busy source writer"),
+        () = tokio::task::yield_now() => {}
+    }
+    let _absent = bind(&s);
+    drop(writer);
+    assert!(!handoff.await.unwrap());
+    assert_eq!(s.load_device_context_store(who).unwrap(), saved);
+    s.bind_review_consent(Arc::downgrade(&update));
+    assert!(choose(&first).await.is_err());
+    let next = status().await.unwrap()["retryId"].clone();
+    choose(&next).await.unwrap();
+    assert!(!queued.start(&s, Some(&ws), deadline).await.unwrap());
+    let sent = pending().await.unwrap().dispatch.unwrap();
+    assert!(sent.start(&s, Some(&ws), deadline).await.unwrap());
+    s.set_device_distillation_progress(who, Some("failed"), None, false);
+    let retry = status().await.unwrap()["retryId"].clone();
+    choose(&retry).await.unwrap();
+    let repeat = pending().await.unwrap().dispatch.unwrap();
+    assert!(repeat.update_only());
+    s.set_context_retry_enabled(who, &ws, false).await.unwrap();
+    s.set_context_retry_enabled(who, &ws, true).await.unwrap();
+    assert!(pending().await.is_none());
+    assert!(!repeat.start(&s, Some(&ws), deadline).await.unwrap());
+    assert!(matches!(
+        current(&s, who, &ws, &owner.device_public_key).await,
+        Err(AnalysisHold::AlreadyAttempted)
+    ));
+    assert!(choose(&retry).await.is_err());
+    choose(&status().await.unwrap()["retryId"]).await.unwrap();
+    assert!(pending().await.unwrap().dispatch.unwrap().update_only());
+}

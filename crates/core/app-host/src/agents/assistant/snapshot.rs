@@ -19,6 +19,7 @@ use tilo_person_services::model_answers::protocol::{
 };
 use tilo_person_services::model_answers::{ModelAnswerer, ModelRefusal, Spender};
 use tilo_person_services::model_answers::{ModelDescriptor, ProfileLimits};
+use tilo_person_services::person_device_context::ReviewDispatch;
 use tilo_person_services::person_device_context::analysis::AnalysisInput;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_agent::Agent;
@@ -199,6 +200,22 @@ pub(in crate::agents) async fn briefing_model(
 }
 
 impl BriefingModel {
+    /// Only release the pinned answerer with the matching one-call claim.
+    pub(in crate::agents) async fn update_answerer(
+        self,
+        services: &PersonServices,
+        update: &ReviewDispatch,
+    ) -> Option<ModelAnswerer> {
+        update
+            .matches_update_route(services, &self.options.route)
+            .await
+            .then(|| {
+                self.selected
+                    .model
+                    .for_scheduled_review(Some(update.clone()))
+            })
+    }
+
     pub(in crate::agents) async fn available(&self) -> Result<Option<u64>, AnalysisHold> {
         let model = self.selected.model.clone();
         let payer = self.selected.spender.clone();

@@ -162,7 +162,20 @@ impl ReviewDispatch {
     /// Onboarding UI and input size cannot turn this retry into a profile.
     #[must_use]
     pub fn update_only(&self) -> bool {
-        matches!(&self.0.claim, Claim::Upload(a) if matches!(a.state, State::RequestedUpdate(_)))
+        matches!(&self.0.claim, Claim::Upload(a) if a.state.update_revision().is_some())
+    }
+
+    /// The answerer must carry this exact reviewed selection through resolve.
+    pub async fn matches_update_route(&self, services: &PersonServices, route: &str) -> bool {
+        let dispatch = &self.0;
+        let (Claim::Upload(attempt), Some(workspace)) = (&dispatch.claim, &dispatch.workspace)
+        else {
+            return false;
+        };
+        attempt
+            .current_update(services, &dispatch.person, workspace)
+            .await
+            .is_some_and(|approved| approved.route == route)
     }
 
     /// Only the worker which handed off this first profile can attest to
@@ -231,6 +244,12 @@ impl ReviewDispatch {
             let Some(scope) = dispatch.workspace.as_deref() else {
                 return false;
             };
+            if self.update_only() {
+                return a
+                    .current_update(services, &dispatch.person, scope)
+                    .await
+                    .is_some();
+            }
             if !a.authorized(
                 services
                     .current_review_consent(&dispatch.person, scope)
@@ -238,16 +257,6 @@ impl ReviewDispatch {
                     .as_ref(),
             ) {
                 return false;
-            }
-            if let State::RequestedUpdate(revision) = a.state {
-                return services
-                    .analysis_scope(
-                        &dispatch.person,
-                        scope,
-                        super::analysis::AnalysisCheck::Current,
-                    )
-                    .await
-                    .is_ok_and(|route| route.revision() == Some(revision));
             }
             return services
                 .owns_private_workspace(&dispatch.person, scope)
@@ -263,7 +272,9 @@ impl ReviewDispatch {
         deadline: tilo_clock::time::Instant,
     ) -> Result<bool, String> {
         let dispatch = &self.0;
-        if dispatch.workspace.as_deref() != workspace || !self.retry_authorized(services).await {
+        if dispatch.workspace.as_deref() != workspace
+            || (!self.update_only() && !self.retry_authorized(services).await)
+        {
             return Ok(false);
         }
         let person = &dispatch.person;
@@ -275,8 +286,19 @@ impl ReviewDispatch {
             }
             _ => None,
         };
-        let lock = person_sections_lock(person);
-        let _guard = lock.lock().await;
+        let guard = super::DeviceContextWrite::acquire(person).await;
+        if self.update_only() {
+            // Validate the queued scope after waiting for the source writer.
+            // A cancellation here must not leave the old choice dispatchable.
+            let state = services.review_queue(&guard, workspace).await?;
+            if !state
+                .upload_attempts
+                .get(&dispatch.revision)
+                .is_some_and(|a| self.owns(a))
+            {
+                return Ok(false);
+            }
+        }
         if services.stopped() || tilo_clock::now() >= deadline {
             return Ok(false);
         }
@@ -333,7 +355,7 @@ impl ReviewDispatch {
                             sent.eligibility.clone_from(&initial_grant);
                             sent.profile = dispatch.profile == Some(true);
                         }
-                        sent.state = State::Sent;
+                        sent.state = upload.state.dispatched();
                         state
                             .upload_attempts
                             .insert(dispatch.revision.clone(), sent);
@@ -351,6 +373,7 @@ impl ReviewDispatch {
             },
         )?;
         dispatch.started.store(first, Ordering::Relaxed);
+        drop(guard);
         Ok(first)
     }
 }

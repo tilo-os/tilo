@@ -1469,11 +1469,37 @@ impl DistillRunner<'_> {
         let (workspaces, workspace_id, keeper) =
             (self.host.workspaces.clone(), self.workspace_id, self.keeper);
         let dispatch = self.pending.dispatch.clone();
+        // An explicitly reviewed update cannot use the fast-model search or
+        // fall back to another provider. Resolve the same pinned Task answerer.
+        let reviewed = if let Some(update) = dispatch.as_ref().filter(|d| d.update_only()) {
+            let selected = super::assistant::briefing_model(
+                &workspaces,
+                self.workspace,
+                &keeper,
+                &self.assistant.id.0,
+                false,
+            )
+            .await
+            .ok()?;
+            Some(
+                selected
+                    .update_answerer(&PersonServices::of(&workspaces), update)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let joined = tokio::task::spawn_blocking(move || {
             let services = PersonServices::of(&workspaces);
             let day = services.person_day_in(&keeper, Some(&workspace_id.to_string()));
             let clock =
                 super::turn_context::model_clock(tilo_clock::unix_now_ms_i64(), Some(&day.zone));
+            if let Some(answerer) = reviewed {
+                return match answerer.linked_for_upload() {
+                    Ok(route) => apply(answerer, route, clock, &spender, prior),
+                    Err(refusal) => Some(Err(refusal)),
+                };
+            }
             let kinds = if primary_kind == Interaction::OneShot {
                 [Interaction::OneShot, Interaction::Task]
             } else {

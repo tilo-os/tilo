@@ -59,6 +59,8 @@ pub enum AnalysisCheck<'a> {
     /// Only a structural exclusion from the saved offer can expose an
     /// independent owner retry. Never translate a failed check into consent.
     OrdinaryRetry {
+        /// An earlier one-call dispatch independently excludes a full offer.
+        after_update: bool,
         sections: &'a DeviceContextSections,
         observed_at_ms: i64,
     },

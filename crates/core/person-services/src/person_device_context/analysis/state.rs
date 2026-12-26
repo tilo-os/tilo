@@ -1,6 +1,6 @@
 //! One signed review. Only handoff ordinals and a verified learning receipt survive restart.
 use super::super::{
-    AnalysisRecord, DeviceContextRuntime, DeviceContextStore, DeviceContextWrite,
+    AnalysisRecord, DeviceContextRuntime, DeviceContextStore, DeviceContextWrite, DeviceSummary,
     ERR_META_TOO_LARGE, MAX_META_STORE_BYTES, MAX_SUMMARY_BYTES, initial,
 };
 use super::ANALYSIS_MAX_CALLS;
@@ -84,10 +84,7 @@ impl DeviceContextStore {
     }
 
     // No fallback to the latest device, a partial transfer or an inherited input.
-    fn saved_candidate(
-        &self,
-        workspace: &str,
-    ) -> Result<(&super::super::DeviceSummary, Review), AnalysisHold> {
+    fn review_device(&self) -> Result<&DeviceSummary, AnalysisHold> {
         use AnalysisHold::{AlreadyAttempted, Changed, Paused, UnverifiedUpload, Withdrawn};
         if !self.withdrawn_at.is_empty() {
             return Err(Withdrawn);
@@ -106,7 +103,6 @@ impl DeviceContextStore {
             return Err(Changed);
         }
         let device = self.devices.values().next().ok_or(UnverifiedUpload)?;
-        let review = self.saved_review(workspace, device)?;
         if matches!(
             self.publication.analysis_once,
             Some(AnalysisRecord::Published { .. })
@@ -126,7 +122,12 @@ impl DeviceContextStore {
         {
             return Err(AlreadyAttempted);
         }
-        Ok((device, review))
+        Ok(device)
+    }
+
+    fn saved_candidate(&self, workspace: &str) -> Result<(&DeviceSummary, Review), AnalysisHold> {
+        let device = self.review_device()?;
+        Ok((device, self.saved_review(workspace, device)?))
     }
 
     // Only a reason to leave the version untouched. The signed action must
@@ -136,20 +137,17 @@ impl DeviceContextStore {
             && matches!(self.saved_candidate(workspace), Ok((_, Review::Historical)))
     }
 
-    fn verified_upload(
+    fn verified_evidence(
         &self,
         person: &[u8; 32],
         workspace: &str,
+        device: &DeviceSummary,
         load: impl FnOnce(&str) -> Result<DeviceContextSections, String>,
-    ) -> Result<Verified, AnalysisHold> {
+    ) -> Result<(DeviceContextSections, String), AnalysisHold> {
         use AnalysisHold::{Unavailable, UnverifiedUpload};
-        let (device, review) = self.saved_candidate(workspace)?;
         let id = &device.device_id;
         let slot = self.slots.get(id).ok_or(UnverifiedUpload)?;
         let receipt = self.receipts.get(id).ok_or(UnverifiedUpload)?;
-        if receipt.whole && review != Review::FailedProfile {
-            return Err(UnverifiedUpload);
-        }
         if device.present_sources.is_empty() || self.slots.len() != 1 || self.receipts.len() != 1 {
             return Err(UnverifiedUpload);
         }
@@ -182,6 +180,25 @@ impl DeviceContextStore {
             &device.enabled_sources,
             &device.present_sources,
         ))?;
+        Ok((sections, revision))
+    }
+
+    fn verified_upload(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        load: impl FnOnce(&str) -> Result<DeviceContextSections, String>,
+    ) -> Result<Verified, AnalysisHold> {
+        use AnalysisHold::UnverifiedUpload;
+        let (device, review) = self.saved_candidate(workspace)?;
+        let receipt = self
+            .receipts
+            .get(&device.device_id)
+            .ok_or(UnverifiedUpload)?;
+        if receipt.whole && review != Review::FailedProfile {
+            return Err(UnverifiedUpload);
+        }
+        let (sections, revision) = self.verified_evidence(person, workspace, device, load)?;
         // Keep the historical contract byte-for-byte. A repeat requires a
         // distinct decision bound to the exact failed dispatch.
         let revision = match self.attempt(device) {
@@ -375,21 +392,39 @@ impl PersonServices {
     pub(in super::super) async fn ordinary_retry_binding(
         &self,
         guard: &DeviceContextWrite,
+        state: &DeviceContextStore,
         workspace: &str,
         grant: &super::super::ReviewEligibility,
     ) -> Option<(String, [u8; 32])> {
         let person = &guard.person;
-        let (state, upload) = self.analysis_upload(person, workspace).await.ok()?;
-        if upload.review != Review::Historical || state.publication.analysis_once.is_some() {
+        let device = state.review_device().ok()?;
+        let previous = state.attempt(device);
+        if state.publication.analysis_once.is_some()
+            || state.receipts.get(&device.device_id)?.whole
+            || !(state.upload_attempts.is_empty()
+                || (state.upload_attempts.len() == 1
+                    && previous.is_some_and(|a| {
+                        a.legacy
+                            && a.review_workspace() == Some(workspace)
+                            && a.state == initial::State::SentUpdate
+                    })))
+        {
             return None;
         }
+        self.check_staged_uploads(person, workspace, state).ok()?;
+        let (sections, revision) = state
+            .verified_evidence(person, workspace, device, |id| {
+                self.committed_sections(person, state, id)
+            })
+            .ok()?;
         let check = AnalysisCheck::OrdinaryRetry {
-            sections: &upload.sections,
-            observed_at_ms: upload.observed_at_ms,
+            sections: &sections,
+            observed_at_ms: device.updated_at_ms,
+            after_update: previous.is_some(),
         };
         let scope = self.analysis_scope(person, workspace, check).await.ok()?;
         let route = scope.revision()?;
-        Some((fingerprint((&upload.revision, route, grant)).ok()?, route))
+        Some((fingerprint((revision, previous, route, grant)).ok()?, route))
     }
 
     // Reload under the ordinary cache writer too. No watcher notification:
@@ -530,8 +565,10 @@ impl PersonServices {
         let person = &guard.person;
         // Older summaries and fact receipts cannot prove this contract.
         // They are spent even when their writer already cleared pending.
+        self.check_analysis_signer(person, workspace, signer)?;
         let prior = self
-            .load_device_context_store(person)
+            .review_queue(guard, Some(workspace))
+            .await
             .map_err(|_| AnalysisHold::Unavailable)?;
         if let Some(record) = &prior.publication.analysis_once
             && !matches!(
@@ -541,7 +578,6 @@ impl PersonServices {
                     | AnalysisRecord::Isolated { .. }
             )
         {
-            self.check_analysis_signer(person, workspace, signer)?;
             return Ok(AnalysisStatus::Consumed);
         }
         let (state, upload) = self.analysis_upload(person, workspace).await?;

@@ -1446,8 +1446,8 @@ impl PersonServices {
         person: &[u8; 32],
         workspace: Option<&str>,
     ) -> Option<PendingDeviceDistillation> {
-        let _read = DeviceContextWrite::acquire(person).await;
-        let state = self.load_device_context_store(person).ok()?;
+        let guard = DeviceContextWrite::acquire(person).await;
+        let state = self.review_queue(&guard, workspace).await.ok()?;
         let chosen = state
             .devices
             .values()
@@ -1493,6 +1493,7 @@ impl PersonServices {
         } else {
             self.merged_sections_for_distillation(person, &state, &chosen.device_id)?
         };
+        drop(guard);
         (!sections.present_sources().is_empty()).then(|| PendingDeviceDistillation {
             device_id: chosen.device_id.clone(),
             device_name: chosen.device_name.clone(),
@@ -1919,8 +1920,7 @@ impl PersonServices {
                 } else if (dev.distillation_pending || dispatch.is_some())
                     && !store.upload_attempts.get(record_hash).is_some_and(|a| {
                         (a.state == initial::State::Fresh && dispatch.is_none())
-                            || (a.state == initial::State::Sent
-                                && dispatch.is_some_and(|d| d.owns(a)))
+                            || (a.state.sent() && dispatch.is_some_and(|d| d.owns(a)))
                     })
                 {
                     return Err(ERR_STALE_ANALYSIS.to_owned());
@@ -2621,7 +2621,8 @@ impl PersonServices {
         let person = asking.person();
         let guard = DeviceContextWrite::acquire(person).await;
         let state = self
-            .load_device_context_store(person)
+            .review_queue(&guard, retry_owner)
+            .await
             .map_err(|reason| ActionCallError::Refused { reason })?;
         let mut status = if matches!(
             state.publication.analysis_once,
@@ -2645,6 +2646,7 @@ impl PersonServices {
             let verified = self.signed_context_owner(call, request).await.ok();
             status.scan_revision = self.scan_revision(&state, verified.as_ref());
         }
+        drop(guard);
         answer(&Ok::<_, String>(status))
     }
 

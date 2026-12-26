@@ -1,5 +1,8 @@
 //! An initial analysis has one opportunity per input version. A sent request
 //! may have cost money even if this process never received an answer.
+mod update;
+use update::retire_update;
+
 use super::{
     DeviceContextStatus, DeviceContextStore, DeviceContextWrite, DeviceSummary, ERR_META_TOO_LARGE,
     ERR_STALE_ANALYSIS, MAX_META_STORE_BYTES, PendingDeviceDistillation, PersonServices,
@@ -51,11 +54,36 @@ pub(super) enum State {
     /// Explicit ordinary retry of an untracked input. Older workers must
     /// not mistake this for permission to start a profile after a restart.
     RequestedUpdate([u8; 32]),
+    /// An update crossed the provider boundary. Even a fresh choice on
+    /// this version is limited to another single update.
+    SentUpdate,
+    /// Unlike `RequestedUpdate`, cancelling this queue entry cannot restore
+    /// eligibility for a saved profile.
+    RepeatUpdate([u8; 32]),
 }
 
 impl State {
     pub(super) fn requested(self) -> bool {
-        matches!(self, Self::Requested | Self::RequestedUpdate(_))
+        self == Self::Requested || self.update_revision().is_some()
+    }
+
+    pub(super) fn dispatched(self) -> Self {
+        if self.update_revision().is_some() {
+            Self::SentUpdate
+        } else {
+            Self::Sent
+        }
+    }
+
+    pub(super) fn sent(self) -> bool {
+        matches!(self, Self::Sent | Self::SentUpdate)
+    }
+
+    pub(super) fn update_revision(self) -> Option<[u8; 32]> {
+        match self {
+            Self::RequestedUpdate(key) | Self::RepeatUpdate(key) => Some(key),
+            _ => None,
+        }
     }
 }
 
@@ -99,12 +127,24 @@ impl Attempt {
         self.workspace.clone_from(&previous.workspace);
         self.eligibility.clone_from(&previous.eligibility);
         self.state = match previous.state {
-            State::Requested | State::RequestedUpdate(_) | State::FailedProfile(_) => State::Sent,
+            State::Requested | State::FailedProfile(_) => State::Sent,
             other => other,
         };
     }
 
-    fn review_workspace(&self) -> Option<&str> {
+    fn carry_isolated(&self) -> Option<Self> {
+        let state = match self.state {
+            State::Paused => State::Paused,
+            State::SentUpdate | State::RepeatUpdate(_) => State::SentUpdate,
+            _ => return None,
+        };
+        Some(Self {
+            state,
+            ..self.clone()
+        })
+    }
+
+    pub(super) fn review_workspace(&self) -> Option<&str> {
         self.workspace.as_deref().filter(|_| !self.removed_source)
     }
 
@@ -177,7 +217,7 @@ impl DeviceContextStore {
                     attempt.is_some_and(|a| a.state.requested()),
                     attempt.is_some_and(|a| a.state == State::Fresh),
                     attempt.is_some_and(|a| {
-                        a.state == State::Sent && owner.is_some() && owner == a.workspace.as_deref()
+                        a.state.sent() && owner.is_some() && owner == a.workspace.as_deref()
                     }),
                     d.updated_at_ms,
                 )
@@ -301,10 +341,10 @@ impl DeviceContextStore {
                 if !changed {
                     continue;
                 }
-                let Some(a) = old.attempt(d).filter(|a| a.state == State::Paused) else {
+                let Some(a) = old.attempt(d).and_then(Attempt::carry_isolated) else {
                     continue;
                 };
-                next = a.clone();
+                next = a;
             } else if inherited == Some(id) || prior.is_some_and(|d| old.isolated(d) && same) {
                 next.workspace = None;
                 next.legacy = true;
@@ -383,6 +423,28 @@ enum ConsentChange {
     Grant(bool),
     Recover,
     Invalidate,
+}
+
+impl ConsentChange {
+    fn replaces(self, a: &Attempt, eligibility: Option<&ReviewEligibility>) -> bool {
+        let paused = a.state == State::Paused;
+        match self {
+            Self::Recover => {
+                a.state == State::Sent
+                    && a.eligibility
+                        .as_ref()
+                        .zip(eligibility)
+                        .is_some_and(|(old, now)| old.grant == now.grant && old.state != now.state)
+            }
+            Self::Grant(true) => {
+                paused
+                    || matches!(a.state, State::FailedProfile(_))
+                    || (a.state == State::Sent && !a.authorized(eligibility))
+            }
+            Self::Grant(false) => !paused,
+            Self::Invalidate => !paused && a.state != State::Fresh,
+        }
+    }
 }
 
 impl PersonServices {
@@ -611,8 +673,9 @@ impl PersonServices {
         let tracked = state
             .pending_upload(Some(workspace))
             .and_then(|d| state.attempt(d))
-            .is_some_and(|a| a.workspace.as_deref() == Some(workspace) && a.state != State::Paused);
-        let grant = if historical || tracked {
+            .filter(|a| a.review_workspace() == Some(workspace) && a.state != State::Paused);
+        let repeat = tracked.is_some_and(|a| a.state == State::SentUpdate);
+        let grant = if historical || tracked.is_some() {
             self.current_review_consent(person, workspace).await
         } else {
             None
@@ -625,9 +688,12 @@ impl PersonServices {
             status.distillation_stage = Some("failed".into());
             status.distillation_detail = Some("Analysis didn't finish.".into());
         }
-        if historical && status.distillation_stage.as_deref() == Some("failed") {
+        if (historical || repeat) && status.distillation_stage.as_deref() == Some("failed") {
             let binding = match &grant {
-                Some(g) => self.ordinary_retry_binding(guard, workspace, g).await,
+                Some(g) => {
+                    self.ordinary_retry_binding(guard, state, workspace, g)
+                        .await
+                }
                 None => None,
             };
             status.retry_id = self
@@ -636,7 +702,11 @@ impl PersonServices {
                 .with(person, |runtime, _| {
                     let prior = runtime.ordinary_retry.take();
                     runtime.ordinary_retry = binding.map(|(key, revision)| {
-                        requested = State::RequestedUpdate(revision);
+                        requested = if repeat {
+                            State::RepeatUpdate(revision)
+                        } else {
+                            State::RequestedUpdate(revision)
+                        };
                         prior
                             .filter(|(old, _)| old == &key)
                             .unwrap_or_else(|| (key, uuid::Uuid::new_v4().to_string()))
@@ -704,11 +774,7 @@ impl PersonServices {
         };
         let _write = DeviceContextWrite::acquire(person).await;
         if change != ConsentChange::Recover {
-            self.inner
-                .device_context_runtime
-                .with(person, |runtime, _| {
-                    runtime.ordinary_retry = None;
-                });
+            self.forget_update_choice(person);
         }
         let (changed, _, _) = self.inner.device_context.mutate_strict(
             person,
@@ -734,27 +800,14 @@ impl PersonServices {
                         if a.review_workspace() != Some(workspace) {
                             continue;
                         }
-                        let paused = a.state == State::Paused;
-                        let replace = match change {
-                            ConsentChange::Recover => {
-                                a.state == State::Sent
-                                    && a.eligibility
-                                        .as_ref()
-                                        .zip(eligibility.as_ref())
-                                        .is_some_and(|(old, now)| {
-                                            old.grant == now.grant && old.state != now.state
-                                        })
+                        if a.state.update_revision().is_some() || a.state == State::SentUpdate {
+                            if !enabled {
+                                retire_update(&mut state.upload_attempts, &revision);
+                                changed = true;
                             }
-                            ConsentChange::Grant(true) => {
-                                paused
-                                    || matches!(a.state, State::FailedProfile(_))
-                                    || (a.state == State::Sent
-                                        && !a.authorized(eligibility.as_ref()))
-                            }
-                            ConsentChange::Grant(false) => !paused,
-                            ConsentChange::Invalidate => !paused && a.state != State::Fresh,
-                        };
-                        if !replace {
+                            continue;
+                        }
+                        if !change.replaces(a, eligibility.as_ref()) {
                             continue;
                         }
                         a.legacy
@@ -808,7 +861,7 @@ impl PersonServices {
         id: &str,
     ) -> Result<DeviceContextStatus, String> {
         let guard = DeviceContextWrite::acquire(person).await;
-        let current = self.load_device_context_store(person)?;
+        let current = self.review_queue(&guard, Some(workspace)).await?;
         let (status, eligibility) = self
             .owner_review_status(&guard, &current, Some(workspace))
             .await;
@@ -849,13 +902,18 @@ impl PersonServices {
                 Ok(((), true))
             },
         )?;
+        if requested.update_revision().is_some() {
+            self.forget_update_choice(person);
+        }
         self.set_device_distillation_progress(
             person,
             Some("queued"),
             Some("Preparing to retry analysis…"),
             false,
         );
-        Ok(self.context_status(person, &state, None))
+        let status = self.context_status(person, &state, None);
+        drop(guard);
+        Ok(status)
     }
 }
 
