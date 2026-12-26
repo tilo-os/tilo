@@ -411,7 +411,17 @@ the model. It carries no proof that the image passed a checksum check.
 | Yoga Slim 7x 83ED | With the laptop off and the SSD connected, press the recessed **Novo** button on the underside. Open **Boot Menu** and select the SSD. |
 | ThinkPad T14s Gen 6 21N1 | Connect the SSD and turn on the laptop. Press **F12** at the Lenovo logo and select the SSD. |
 | Dell XPS 13 9345 | Connect the SSD and turn on the laptop. Press **F12** at the Dell logo and select the SSD. |
-| Single-board computer | Disconnect power before swapping cards. Keep the original card for recovery. Insert the test card and power on. The development session signs in automatically. |
+| Single-board computer | Disconnect power before swapping cards. Keep the original card for recovery. On Orange Pi 3B v2.1, connect Ethernet for time sync first. Insert the test card and power on. |
+
+**At the Tilo sign-in screen**, select `tester` and enter `tilo` on a
+[standard development disk](../account.env). This shared account has
+administrator access. Use a test identity, skip personal accounts and
+imports, and leave internal drives untouched.
+
+**Orange Pi 3B v2.1** starts a session automatically after the clock
+synchronizes. Use an isolated network that allows time sync. A fully
+offline board can keep waiting. On both 3B revisions the monitor stays
+dark during U-Boot. On v1.1, use a keyboard at the sign-in screen.
 
 If the SSD is missing or startup fails, leave firmware security settings
 and the permanent boot order alone. If your usual Linux desktop opens on
@@ -992,7 +1002,7 @@ before writing a card.
 | Revision | Development profile | Linux device tree | First boot |
 | --- | --- | --- | --- |
 | [v1.1](https://tilo.so/docs/install/#disk=orangepi-3b-v1-1) | `orangepi-3b-v1-1` | `rockchip/rk3566-orangepi-3b-v1.1.dtb` | Connect Ethernet, a screen and a keyboard for the greeter. |
-| [v2.1](https://tilo.so/docs/install/#disk=orangepi-3b-v2-1) | `orangepi-3b-v2-1` | `rockchip/rk3566-orangepi-3b-v2.1.dtb` | Starts a session automatically. Use a trusted network. |
+| [v2.1](https://tilo.so/docs/install/#disk=orangepi-3b-v2-1) | `orangepi-3b-v2-1` | `rockchip/rk3566-orangepi-3b-v2.1.dtb` | Connect Ethernet before power-on. Automatic sign-in waits for time sync. |
 
 Both profiles include the microSD host driver (`dw_mmc-rockchip`) so Linux
 can mount the root filesystem, and the Ethernet driver (`dwmac-rk`).
