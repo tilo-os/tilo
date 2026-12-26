@@ -280,6 +280,24 @@ impl ReviewDispatch {
         true
     }
 
+    fn claim_is_current(&self, state: &DeviceContextStore) -> bool {
+        let dispatch = &self.0;
+        state.has_version(&dispatch.device, &dispatch.revision)
+            && match &dispatch.claim {
+                Claim::Scheduled(key) => state.review_attempts.contains_key(key),
+                Claim::Upload(_) => {
+                    state
+                        .upload_attempts
+                        .get(&dispatch.revision)
+                        .is_some_and(|a| self.owns(a))
+                        && state
+                            .devices
+                            .get(&dispatch.device)
+                            .is_some_and(|d| d.distillation_pending)
+                }
+            }
+    }
+
     pub(crate) async fn start(
         &self,
         services: &PersonServices,
@@ -324,20 +342,7 @@ impl ReviewDispatch {
                 return Ok(false);
             }
             let state = services.load_device_context_store(person)?;
-            return Ok(state.has_version(&dispatch.device, &dispatch.revision)
-                && match &dispatch.claim {
-                    Claim::Scheduled(key) => state.review_attempts.contains_key(key),
-                    Claim::Upload(_) => {
-                        state
-                            .upload_attempts
-                            .get(&dispatch.revision)
-                            .is_some_and(|a| self.owns(a))
-                            && state
-                                .devices
-                                .get(&dispatch.device)
-                                .is_some_and(|d| d.distillation_pending)
-                    }
-                });
+            return Ok(self.claim_is_current(&state));
         }
         #[cfg(feature = "test-support")]
         let watch = dispatch
