@@ -89,19 +89,30 @@ pub(super) async fn reviewed_in(host: &Host, workspace: &str) -> Vec<OpenLoopIte
     let daemon = host.daemon();
     let services = PersonServices::of(daemon.workspaces());
     let person = daemon.workspaces().device_cert().user_public_key;
+    wait_for_review(&services, async || {
+        services.person_device_context_status(&person, Some(workspace))
+    })
+    .await;
+    services.read_device_open_loops(&person).items
+}
+
+pub(super) async fn wait_for_review(
+    services: &PersonServices,
+    observe: impl AsyncFn() -> context::DeviceContextStatus,
+) {
     let mut changes = services.device_context_changes();
     tilo_test_env::within("the signed upload to finish analysis", async {
         loop {
-            let status = services.person_device_context_status(&person, Some(workspace));
+            let status = observe().await;
             assert_ne!(status.distillation_stage.as_deref(), Some("failed"));
             if !status.distillation_pending && status.distillation_stage.as_deref() == Some("ready")
             {
-                return services.read_device_open_loops(&person).items;
+                return;
             }
             changes.changed().await.unwrap();
         }
     })
-    .await
+    .await;
 }
 
 async fn waiting_only(host: &Host, due: i64) {

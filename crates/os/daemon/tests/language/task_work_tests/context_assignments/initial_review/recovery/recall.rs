@@ -3,7 +3,8 @@
 mod attribution;
 mod mediated;
 
-use super::super::{profile::words, reviewed};
+use super::super::super::promise_clock::wait_for_review;
+use super::super::profile::words;
 use super::*;
 use tilo_actions::remote::person_knowledge as knowledge;
 use tokio::sync::Notify;
@@ -77,6 +78,15 @@ fn finish_review(script: &ScriptedProvider, response: &Value) {
     for _ in 0..2 {
         script.then(Reply::text(&response.to_string()).costing(1));
     }
+}
+
+async fn reviewed(host: &Host, mac: &Mac, owner: &Member) {
+    let services = PersonServices::of(host.daemon().workspaces());
+    wait_for_review(&services, async || {
+        let status = mac.ask(host, owner, context::STATUS, json!({})).await;
+        serde_json::from_value(status).unwrap()
+    })
+    .await;
 }
 
 async fn signed(
@@ -324,7 +334,7 @@ fn change_work(saved: bool, correct: bool) {
         } else {
             with_reports(&script, true);
             mac.ask(&host, &owner, context::SYNC, profile(true)).await;
-            reviewed(&host).await;
+            reviewed(&host, &mac, &owner).await;
             assert_eq!(script.asked().len(), 7);
         }
         call(
@@ -513,7 +523,7 @@ fn after_success(full: bool) {
         let (mac, owner, script) = setup(&host).await;
         review(&script);
         mac.ask(&host, &owner, context::SYNC, profile(!full)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         assert_eq!(script.asked().len(), 7);
         call(
             &owner,
@@ -585,7 +595,7 @@ fn rescan(forget: bool, reminder: bool) {
         let (mac, owner, script) = setup(&host).await;
         review(&script);
         mac.ask(&host, &owner, context::SYNC, profile(false)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         let work = facts(&owner).await.facts.pop().unwrap();
         assert!(work.text.contains(COMPANY));
         if forget {
@@ -612,7 +622,7 @@ fn rescan(forget: bool, reminder: bool) {
         next.as_object_mut().unwrap().remove("contentHash");
         review_for(&script, "Cedar Workshop");
         mac.ask(&host, &owner, context::SYNC, next).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         assert_eq!(script.asked().len(), 14);
         let current = facts(&owner).await;
         if forget {
@@ -666,7 +676,7 @@ fn two_profiles(employers: &'static [&'static str]) {
         let (mac, owner, script) = setup(&host).await;
         review(&script);
         mac.ask(&host, &owner, context::SYNC, profile(false)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         let original = facts(&owner).await;
         assert_eq!(original.facts.len(), 1);
         let status = mac.ask(&host, &owner, context::STATUS, json!({})).await;
@@ -704,7 +714,7 @@ fn two_profiles(employers: &'static [&'static str]) {
             next.as_object_mut().unwrap().remove("contentHash");
             review_for(&script, company);
             mac.ask(&host, &owner, context::SYNC, next).await;
-            reviewed(&host).await;
+            reviewed(&host, &mac, &owner).await;
             assert_eq!(script.asked().len(), (i + 2) * 7);
             assert_eq!(observed(), origin);
             assert_eq!(
@@ -768,7 +778,7 @@ fn personal_draft(withdraw: bool) {
         let (mac, owner, script) = setup(&host).await;
         with_reports(&script, true);
         mac.ask(&host, &owner, context::SYNC, profile(true)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         if withdraw {
             // The mixed scan is retired. Keep a separate project as a
             // positive control for actual retrieval in the draft.
@@ -845,7 +855,7 @@ fn a_classified_role_without_a_final_finding_is_not_employment_evidence() {
         let (mac, owner, script) = setup(&host).await;
         with_reports(&script, false);
         mac.ask(&host, &owner, context::SYNC, profile(true)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         // Planning and critique still receive the selected raw Profile
         // and the independent goal, without the unsafe report owners.
         let asked = script.asked();

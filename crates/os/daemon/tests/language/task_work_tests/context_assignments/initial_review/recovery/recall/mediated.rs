@@ -17,7 +17,7 @@ fn mediated(correct: bool) {
         let (mac, owner, script) = setup(&host).await;
         review(&script);
         mac.ask(&host, &owner, context::SYNC, profile(false)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         call(
             &owner,
             person_day::target(person_day::FINISH_INTRO),
@@ -117,7 +117,7 @@ async fn rescan_work(
     next.as_object_mut().unwrap().remove("contentHash");
     review_for(script, company);
     mac.ask(host, &owner, context::SYNC, next).await;
-    reviewed(host).await;
+    reviewed(host, mac, &owner).await;
     assert_eq!(script.asked().len(), count + 7);
     call(
         &owner,
@@ -134,7 +134,7 @@ fn a_personal_correction_still_wins_over_changed_employment() {
         let (mac, owner, script) = setup(&host).await;
         review(&script);
         mac.ask(&host, &owner, context::SYNC, profile(false)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         let work = facts(&owner).await.facts.pop().unwrap();
         signed(
             &host,

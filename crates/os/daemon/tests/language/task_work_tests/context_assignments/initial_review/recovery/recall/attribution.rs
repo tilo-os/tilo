@@ -34,7 +34,7 @@ fn ordinary_citations(empty_critique: bool) {
         let (mac, owner, script) = setup(&host).await;
         plan_with_citations(&script, empty_critique);
         mac.ask(&host, &owner, context::SYNC, profile(true)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         let calls = script.asked();
         assert_eq!(calls.len(), 7);
         let input = words(&calls[6].request, Role::User);
@@ -259,7 +259,7 @@ fn independent_edges_on_the_profile_person_survive_reseeding() {
         manual_project(&host, &mac, &owner).await;
         review(&script);
         mac.ask(&host, &owner, context::SYNC, profile(true)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         for (name, source) in [("Stencilkit", "doc:handbook"), ("Elm", "src:file-001")] {
             let claim = json!({"subject":NAME,"predicate":"uses_tool","objectEntity":name,"sourceRef":source});
             signed(
@@ -337,7 +337,7 @@ fn older_flattened_graph_is_checked_against_the_sealed_typed_report() {
         let (mac, owner, script) = setup(&host).await;
         with_reports(&script, false);
         mac.ask(&host, &owner, context::SYNC, profile(true)).await;
-        reviewed(&host).await;
+        reviewed(&host, &mac, &owner).await;
         call(
             &owner,
             person_day::target(person_day::FINISH_INTRO),
