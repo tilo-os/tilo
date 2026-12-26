@@ -33,6 +33,8 @@ check_fit() {
   case "$board" in
     orangepi-5*) expected_board=xunlong,$board ;;
     quartz64-a|quartz64-b) expected_board=pine64,$board ;;
+    soquartz-cm4) expected_board=pine64,soquartz-cm4io ;;
+    radxa-cm3-io) expected_board=radxa,cm3-io ;;
     rock-3c|rock-5a|rock-5c|rock-5-itx) expected_board=radxa,$board ;;
     nanopi-r6c|nanopi-r6s) expected_board=friendlyarm,$board ;;
     odroid-m1s|odroid-m2) expected_board=hardkernel,$board ;;

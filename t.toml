@@ -8770,7 +8770,7 @@ isolation = "vm"
 timeout_secs = 900
 default = false
 [check.matrix]
-board = ["orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5b", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "nanopi-r6c", "nanopi-r6s", "nanopc-t6", "nanopc-t6-lts", "odroid-m1s", "odroid-m2", "armsom-sige7", "quartz64-a", "quartz64-b", "rock-3c", "radxa-zero-3e", "rock-5a", "rock-5b", "rock-5c", "rock-5-itx", "cm3588-nas", "coolpi-4b", "indiedroid-nova"]
+board = ["orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5b", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "nanopi-r6c", "nanopi-r6s", "nanopc-t6", "nanopc-t6-lts", "odroid-m1s", "odroid-m2", "armsom-sige7", "quartz64-a", "quartz64-b", "soquartz-cm4", "radxa-cm3-io", "rock-3c", "radxa-zero-3e", "rock-5a", "rock-5b", "rock-5c", "rock-5-itx", "cm3588-nas", "coolpi-4b", "indiedroid-nova"]
 
 # The hardware images share the dev toolchain without VM test clients.
 [[check]]
@@ -8837,6 +8837,8 @@ board = [
   { board = "armsom-sige7", boot = "rockchip" },
   { board = "quartz64-a", boot = "rockchip" },
   { board = "quartz64-b", boot = "rockchip" },
+  { board = "soquartz-cm4", boot = "rockchip" },
+  { board = "radxa-cm3-io", boot = "rockchip" },
   { board = "rock-3c", boot = "rockchip" },
   { board = "radxa-zero-3e", boot = "zero3" },
   { board = "radxa-zero-3w", boot = "zero3" },

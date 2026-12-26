@@ -34,6 +34,8 @@ ROCKCHIP_BOARDS = {
     "armsom-sige7": "sige7-rk3588",
     "quartz64-a": "quartz64-a-rk3566",
     "quartz64-b": "quartz64-b-rk3566",
+    "soquartz-cm4": "soquartz-cm4-rk3566",
+    "radxa-cm3-io": "radxa-cm3-io-rk3566",
     "rock-3c": "rock-3c-rk3566",
     "radxa-zero-3e": "radxa-zero-3-rk3566",
     "radxa-zero-3w": "radxa-zero-3-rk3566",
