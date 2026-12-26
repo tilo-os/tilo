@@ -231,6 +231,8 @@ installer-migrate-accounts-failed = Öffne die Tilo-Einstellungen und wähle Kon
 installer-migrate-open = Dateien kopieren
 installer-migrate-signing-in = Anmeldung läuft…
 installer-migrate-signed-in = Angemeldet.
+installer-migrate-ticket-approval = Dieser Code fordert eine Bestätigung an. Öffne auf deinem anderen Tilo-Gerät die Einstellungen. Wähle unter „Geräte und Zugriff“ die Option „Ein Gerät hinzufügen“.
+installer-migrate-ticket-invalid = Kopiere den ganzen Code ab tilo1. Du kannst auch die vollständige Zeile mit tilo login einfügen.
 installer-migrate-ticket-failed = Der Code hat nicht funktioniert. Wähle auf deinem anderen Gerät erneut „Ein Gerät hinzufügen“ für einen neuen Code.
 
 installer-migrate-sign-in-failed = Anmeldung fehlgeschlagen.

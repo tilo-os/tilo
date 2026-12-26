@@ -262,6 +262,8 @@ installer-migrate-signing-in = Signing in…
 
 installer-migrate-signed-in = Signed in.
 
+installer-migrate-ticket-approval = This code requests approval. To link this computer, open Settings on your other Tilo device. Under Devices and access, choose “Add a device”.
+installer-migrate-ticket-invalid = Copy the whole code starting with tilo1. You can also paste the full tilo login line.
 installer-migrate-ticket-failed = That code didn’t work. Choose “Add a device” again on your other device for a new code.
 
 installer-migrate-sign-in-failed = Couldn’t sign in.
