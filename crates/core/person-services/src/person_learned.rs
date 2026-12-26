@@ -62,6 +62,9 @@ pub struct FactCorrection {
     pub authority: FactAuthority,
 }
 
+/// Canonical citation of the supported Profile employment relation.
+pub const PROFILE_SOURCE: &str = "[src:profile]";
+
 /// A dated observation checked against a specific source revision. A
 /// contradiction can retire a claim without authorizing a replacement.
 pub struct ObservedFact {
@@ -913,6 +916,13 @@ fn apply_observation(
             return Ok(None);
         }
         if let Some(text) = text {
+            // Updating a different Mac's earlier property must not bypass
+            // the same duplicate check that protects a first observation.
+            if source == PROFILE_SOURCE
+                && own().any(|(other, f)| other != id && f.text.eq_ignore_ascii_case(text))
+            {
+                return Ok(None);
+            }
             applied(resource.apply(Learned::CORRECT.with(learned::Correct {
                 fact: id.clone(),
                 text: said(text)?,

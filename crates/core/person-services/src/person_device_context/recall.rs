@@ -5,12 +5,10 @@ use super::{
     AnalysisRecord, ContextSource, DeviceContextStore, DeviceContextWrite, DeviceSummary,
     PendingDeviceDistillation, PersonServices, analysis,
 };
-use crate::person_learned::{ObservedFact, review_fingerprint};
+use crate::person_learned::{ObservedFact, PROFILE_SOURCE, review_fingerprint};
 use std::collections::BTreeMap;
 use tilo_actions::remote::person_device_context::{ProfileData, shareable_profile_field};
 use tilo_workspace_agent::learned::{Fact, Learned, Observation};
-
-const SOURCE: &str = "[src:profile]";
 
 fn observation(workspace: &str, device: &str, observed_ms: i64) -> Option<Observation> {
     let bytes = serde_json::to_vec(&["tilo:learned:v1", workspace, device, "profile.role"]).ok()?;
@@ -21,7 +19,7 @@ fn observation(workspace: &str, device: &str, observed_ms: i64) -> Option<Observ
 }
 
 fn suggestion(fact: &Fact) -> bool {
-    fact.source == SOURCE && fact.by.is_some() && !fact.is_confirmed()
+    fact.source == PROFILE_SOURCE && fact.by.is_some() && !fact.is_confirmed()
 }
 
 struct Role {
@@ -171,7 +169,7 @@ impl PersonServices {
         (role.statement() == text).then(|| ObservedFact {
             observation: role.observation,
             text: Some(text.to_owned()),
-            source: SOURCE.to_owned(),
+            source: PROFILE_SOURCE.to_owned(),
         })
     }
 
@@ -297,12 +295,12 @@ impl PersonServices {
         if view.life_summary.is_empty() {
             return view;
         }
-        if view.life_summary.contains(SOURCE) {
+        if view.life_summary.contains(PROFILE_SOURCE) {
             // The grounded briefing contains canonical statements. Drop
             // only unsupported findings and any heading they leave empty.
             let approved = decisions
                 .and_then(|p| p.current(&device.device_id, device.updated_at_ms))
-                .map(|r| format!("- {} {SOURCE}", r.statement()));
+                .map(|r| format!("- {} {PROFILE_SOURCE}", r.statement()));
             view.life_summary = view
                 .life_summary
                 .split("\n\n")
@@ -310,7 +308,7 @@ impl PersonServices {
                     let lines: Vec<_> = block
                         .lines()
                         .filter(|line| {
-                            !line.ends_with(SOURCE) || approved.as_deref() == Some(*line)
+                            !line.ends_with(PROFILE_SOURCE) || approved.as_deref() == Some(*line)
                         })
                         .collect();
                     match lines.as_slice() {

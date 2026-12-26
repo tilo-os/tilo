@@ -50,7 +50,7 @@ use tilo_person_services::person_device_context::{
     DistilledBlocker, DistilledOpenLoop, DistilledPlan, DistilledResolution, OpenLoopsBook,
     PendingDeviceDistillation, ReviewDispatch, format_open_loops_for_distillation,
 };
-use tilo_person_services::person_learned::ObservedFact;
+use tilo_person_services::person_learned::{ObservedFact, PROFILE_SOURCE};
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_agent::Agent;
 use tilo_workspace_agent::learned::{MAX_FACT, MAX_SOURCE};
@@ -3232,7 +3232,7 @@ impl ServerAgents {
         // A merged Profile may describe another device. Only the exact
         // originating property can become a dated observation.
         general.retain(|(text, source)| {
-            if source != "[src:profile]" {
+            if source != PROFILE_SOURCE {
                 return true;
             }
             if let Some(update) =

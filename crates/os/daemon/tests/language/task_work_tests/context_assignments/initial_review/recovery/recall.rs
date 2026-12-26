@@ -602,15 +602,20 @@ fn rescan(forget: bool) {
 
 #[test]
 fn another_profile_cannot_renew_approval_by_repeating_the_same_words() {
-    two_profiles(true);
+    two_profiles(&[COMPANY]);
 }
 
 #[test]
 fn different_employment_from_an_independent_profile_survives() {
-    two_profiles(false);
+    two_profiles(&["Cedar Workshop"]);
 }
 
-fn two_profiles(same: bool) {
+#[test]
+fn an_existing_observation_on_another_mac_cannot_be_renewed_with_the_first_macs_words() {
+    two_profiles(&["Cedar Workshop", COMPANY]);
+}
+
+fn two_profiles(employers: &'static [&'static str]) {
     host::run(move |host| async move {
         let (mac, owner, script) = setup(&host).await;
         review(&script);
@@ -639,24 +644,28 @@ fn two_profiles(same: bool) {
         );
         assert_eq!(origin.key, blake3::hash(bytes.as_bytes()).to_hex().as_str());
         assert_eq!(origin.observed_ms, status["devices"][0]["updatedAtMs"]);
-        mac.ask(&host, &owner, context::DISTILL, json!({"holdIntro":true}))
-            .await;
-        let mut next = profile(false);
-        next["deviceId"] = json!("loft-mac");
-        next["sections"]["profile"]["nickname"] = json!("Periwinkle");
-        next["sections"]["profile"]["gitName"] = json!("LoftCommit");
-        let company = if same { COMPANY } else { "Cedar Workshop" };
-        if !same {
-            next["sections"]["profile"]["organization"] = json!(company);
-            next["sections"]["profile"]["jobTitle"] = json!("Printer");
+        for (i, &company) in employers.iter().enumerate() {
+            mac.ask(&host, &owner, context::DISTILL, json!({"holdIntro":true}))
+                .await;
+            let mut next = profile(false);
+            next["deviceId"] = json!("loft-mac");
+            next["sections"]["profile"]["nickname"] = json!("Periwinkle");
+            next["sections"]["profile"]["gitName"] = json!("LoftCommit");
+            if company != COMPANY {
+                next["sections"]["profile"]["organization"] = json!(company);
+                next["sections"]["profile"]["jobTitle"] = json!("Printer");
+            }
+            next.as_object_mut().unwrap().remove("contentHash");
+            review_for(&script, company);
+            mac.ask(&host, &owner, context::SYNC, next).await;
+            reviewed(&host).await;
+            assert_eq!(script.asked().len(), (i + 2) * 7);
+            assert_eq!(observed(), origin);
+            assert_eq!(
+                facts(&owner).await.facts.len(),
+                if company == COMPANY { 1 } else { 2 }
+            );
         }
-        next.as_object_mut().unwrap().remove("contentHash");
-        review_for(&script, company);
-        mac.ask(&host, &owner, context::SYNC, next).await;
-        reviewed(&host).await;
-        assert_eq!(script.asked().len(), 14);
-        assert_eq!(observed(), origin);
-        assert_eq!(facts(&owner).await.facts.len(), if same { 1 } else { 2 });
         call(
             &owner,
             person_day::target(person_day::FINISH_INTRO),
@@ -672,8 +681,8 @@ fn two_profiles(same: bool) {
         .await;
         let views = Box::pin(both(&host, &mac, owner, &script)).await;
         for view in &views {
-            if !same {
-                for field in [company, "Printer"] {
+            if employers.last().copied() != Some(COMPANY) {
+                for field in ["Cedar Workshop", "Printer"] {
                     assert!(view.system.contains(field), "missing {field} in Learned");
                     assert!(
                         view.graph.contains(field),
@@ -691,6 +700,9 @@ fn two_profiles(same: bool) {
             }
         }
         absent(&views, &[NICK, GIT, JOB, COMPANY]);
+        if employers.len() > 1 {
+            absent(&views, &["Cedar Workshop", "Printer"]);
+        }
     });
 }
 
