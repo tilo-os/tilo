@@ -12,7 +12,7 @@ pub(super) struct Attempt {
     pub workspace: Option<String>,
     pub id: String,
     pub state: State,
-    /// This version started a profile analysis even if the upload was small.
+    /// This version was selected for a profile even if the upload was small.
     /// It confers no permission and does not hold the intro open.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub profile: bool,
@@ -190,13 +190,16 @@ impl DeviceContextStore {
 
     /// A generation change retires all offers. A later receipt, including
     /// one for identical bytes, cannot establish a missing original scope.
+    /// Return whether this publication bound the owner's profile request.
     pub(super) fn carry_uploads(
         &mut self,
         old: &Self,
         workspace: Option<&str>,
         inherited: Option<&str>,
         retagged: Option<&str>,
-    ) {
+        profile_requested: bool,
+    ) -> bool {
+        let mut bound = false;
         let changed = self.publication.generation != old.publication.generation;
         if changed {
             self.upload_attempts.clear();
@@ -277,6 +280,8 @@ impl DeviceContextStore {
                 }
             } else {
                 next.state = State::Fresh;
+                next.profile = profile_requested;
+                bound = profile_requested;
                 if let Some(previous) = prior
                     && !previous.distillation_pending
                     && previous.content_hash == previous.distilled_hash
@@ -297,6 +302,7 @@ impl DeviceContextStore {
             self.upload_attempts
                 .insert(self.input_version(device), next);
         }
+        bound
     }
 
     pub(super) fn current(&self, pending: &PendingDeviceDistillation) -> bool {

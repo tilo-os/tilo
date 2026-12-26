@@ -289,9 +289,9 @@ impl DeviceContextStore {
 #[derive(Clone, Debug, Default)]
 struct PersonDeviceRuntime {
     intro_held_until_ms: Option<i64>,
-    // Continue may still be outstanding after the requested profile has
-    // finished. A later update must keep its ordinary review depth.
-    profile_requested: bool,
+    // Continue may still be outstanding after the profile request has
+    // been bound to its upload. Only the signed owner can bind it durably.
+    profile_request: Option<ProfileRequest>,
     stage: Option<String>,
     detail: Option<String>,
     briefing_ready: bool,
@@ -301,6 +301,12 @@ struct PersonDeviceRuntime {
     next_reviews: BTreeMap<String, i64>,
     /// Reconsider contention on the next ordinary tick, never immediately.
     retry_on_tick: bool,
+}
+
+#[derive(Clone, Debug)]
+enum ProfileRequest {
+    Live,
+    Workspace(String),
 }
 
 impl PersonDeviceRuntime {
@@ -975,9 +981,16 @@ impl PersonServices {
     }
 
     pub fn set_device_onboarding_hold(&self, person: &[u8; 32], held: bool) {
+        self.set_intro_hold(person, None, held);
+    }
+
+    fn set_intro_hold(&self, person: &[u8; 32], owner: Option<&str>, held: bool) {
         self.inner.device_context_runtime.with(person, |e, now| {
             e.intro_held_until_ms = held.then(|| now.saturating_add(ONBOARDING_HOLD_TTL_MS));
-            e.profile_requested = held;
+            e.profile_request = held.then(|| match owner {
+                Some(workspace) => ProfileRequest::Workspace(workspace.to_owned()),
+                None => ProfileRequest::Live,
+            });
         });
         self.inner.device_context.notify();
     }
@@ -995,9 +1008,34 @@ impl PersonServices {
 
     #[must_use]
     pub fn device_profile_requested(&self, person: &[u8; 32]) -> bool {
+        self.inner.device_context_runtime.with(person, |e, now| {
+            e.profile_request.is_some() && e.check_hold(now)
+        })
+    }
+
+    fn upload_profile_request(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+    ) -> Option<ProfileRequest> {
+        self.inner.device_context_runtime.with(person, |e, now| {
+            if !e.check_hold(now) {
+                return None;
+            }
+            e.profile_request
+                .as_ref()
+                .filter(|request| match request {
+                    ProfileRequest::Workspace(scope) => Some(scope.as_str()) == workspace,
+                    ProfileRequest::Live => true,
+                })
+                .cloned()
+        })
+    }
+
+    fn consume_profile_request(&self, person: &[u8; 32]) {
         self.inner
             .device_context_runtime
-            .with(person, |e, now| e.profile_requested && e.check_hold(now))
+            .with(person, |e, _| e.profile_request = None);
     }
 
     pub fn set_device_distillation_progress(
@@ -1445,20 +1483,25 @@ impl PersonServices {
         let revision = state.input_version(chosen);
         let attempt = state.attempt(chosen)?.clone();
         let attempt_id = attempt.id.clone();
-        let first_profile =
-            if attempt.state == initial::State::Fresh && self.device_profile_requested(person) {
-                self.profile_receipt(person, workspace, &state, chosen)
-                    .await
-            } else {
-                None
-            };
+        // An owner can also request onboarding after an upload, while the
+        // assistant is paused. Freeze that choice before selecting evidence.
+        let fresh = attempt.state == initial::State::Fresh;
+        let profile = (!attempt.legacy).then(|| {
+            attempt.profile || (fresh && self.upload_profile_request(person, workspace).is_some())
+        });
+        let first_profile = if fresh && profile == Some(true) {
+            self.profile_receipt(person, workspace, &state, chosen)
+                .await
+        } else {
+            None
+        };
         let dispatch = ReviewDispatch::new(
-            self,
             person,
             workspace,
             &chosen.device_id,
             &revision,
             scheduled::Claim::Upload(attempt),
+            profile,
             first_profile,
         );
         let sections = if dispatch.profile_review() == Some(true) {
@@ -1605,12 +1648,12 @@ impl PersonServices {
             ),
             dispatch: due.map(|wake| {
                 ReviewDispatch::new(
-                    self,
                     person,
                     workspace,
                     &chosen.device_id,
                     &record_hash,
                     scheduled::Claim::Scheduled(wake.key.clone()),
+                    None,
                     None,
                 )
             }),
@@ -1919,9 +1962,7 @@ impl PersonServices {
         // receipt has no authority over either.
         if let Some(dispatch) = dispatch {
             if dispatch.profile_review() == Some(true) {
-                self.inner
-                    .device_context_runtime
-                    .with(person, |e, _| e.profile_requested = false);
+                self.consume_profile_request(person);
             }
             if DeviceContextRuntime::has_briefing(&status) {
                 self.set_device_distillation_progress(
@@ -2112,6 +2153,31 @@ impl PersonServices {
             })
     }
 
+    fn write_context_metadata(
+        &self,
+        person: &[u8; 32],
+        current: &DeviceContextStore,
+        next: DeviceContextStore,
+    ) -> Result<DeviceContextStore, String> {
+        let ((), published, _) = self.inner.device_context.mutate_strict(
+            person,
+            &self.device_context_meta_path(person),
+            MAX_META_STORE_BYTES,
+            ERR_META_TOO_LARGE,
+            |store| {
+                store.validate()?;
+                if store != current {
+                    return Err(
+                        "Device context changed during upload. Retry the upload.".to_owned()
+                    );
+                }
+                *store = next;
+                Ok(((), true))
+            },
+        )?;
+        Ok(published)
+    }
+
     /// The private metadata file is the commit point for every prepared slot.
     /// Replaying an upload changes neither the generation nor the analysis queue.
     fn publish_context(
@@ -2167,23 +2233,17 @@ impl PersonServices {
             }
         }
         current.retire_review(&mut next, changed);
-        next.carry_uploads(current, workspace, inherited, retagged);
-        let ((), published, _) = self.inner.device_context.mutate_strict(
-            person,
-            &self.device_context_meta_path(person),
-            MAX_META_STORE_BYTES,
-            ERR_META_TOO_LARGE,
-            |store| {
-                store.validate()?;
-                if store != current {
-                    return Err(
-                        "Device context changed during upload. Retry the upload.".to_owned()
-                    );
-                }
-                *store = next;
-                Ok(((), true))
-            },
-        )?;
+        let requested = matches!(
+            self.upload_profile_request(person, workspace),
+            Some(ProfileRequest::Workspace(_))
+        );
+        let bound = next.carry_uploads(current, workspace, inherited, retagged, requested);
+        let published = self.write_context_metadata(person, current, next)?;
+        // Consume the request only after the new input and its purpose are
+        // committed together, under the same lock as the signed hold.
+        if bound {
+            self.consume_profile_request(person);
+        }
         if current.withdrawn_at != published.withdrawn_at {
             // Erase retired evidence eagerly. The metadata check on every read
             // protects the interval after publication and survives failed cleanup.
@@ -2456,7 +2516,7 @@ impl PersonServices {
             return answer(&Ok::<_, String>(status));
         }
         if let Some(held) = args.hold_intro {
-            self.set_device_onboarding_hold(person, held);
+            self.set_intro_hold(person, retry_owner, held);
         } else {
             self.inner.device_context.notify();
         }

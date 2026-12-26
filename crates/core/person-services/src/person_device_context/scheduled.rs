@@ -132,23 +132,14 @@ impl std::fmt::Debug for ReviewDispatch {
 
 impl ReviewDispatch {
     pub(super) fn new(
-        services: &PersonServices,
         person: &[u8; 32],
         workspace: Option<&str>,
         device: &str,
         revision: &str,
         claim: Claim,
+        profile: Option<bool>,
         first_profile: Option<[u8; 32]>,
     ) -> Self {
-        // Classifiers can be the first paid call. Freeze the onboarding
-        // choice for the whole dispatch and record it with that first claim.
-        let profile = match &claim {
-            Claim::Upload(a) if a.state == State::Fresh => {
-                Some(services.device_profile_requested(person))
-            }
-            Claim::Upload(a) if !a.legacy => Some(a.profile),
-            _ => None,
-        };
         Self(Arc::new(Dispatch {
             person: *person,
             workspace: workspace.map(str::to_owned),
