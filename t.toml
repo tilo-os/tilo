@@ -8325,11 +8325,9 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-release-apply-{arch}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
-egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh apply {arch} /target/publish/os-release/{arch}/sealed /target/publish/os-release/{arch}/boot-signed /target/os-applied/os-release-{arch}"
 needs = ["os-release-install-{arch}", "os-release-seal-{arch}", "sign-os-boot-{arch}", "os-assets", "signing-tools"]
-image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/os-applied/os-release-{arch}/**"]
@@ -8455,11 +8453,11 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-release-rehearsal-apply-{arch}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
+# Only the throwaway signer needs Fedora mirrors for Java and OpenSSL.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh preview-apply {arch} /target/publish/os-release/{arch}/sealed /target/os-applied/os-release-rehearsal-{arch}"
 needs = ["os-release-install-{arch}", "os-release-seal-{arch}", "os-assets", "signing-tools"]
-image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/os-applied/os-release-rehearsal-{arch}/**"]
@@ -8535,12 +8533,10 @@ board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
 name = "os-release-seal-{board}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
-egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "loader=/target/publish/os-release/{board}/boot-loader\nif [ -f \"$loader/oci/index.json\" ]; then image=$loader\nelif case \"${T_REF:-}\" in tag:*) true ;; *) false ;; esac; then echo 'a release signs its boot loader before it seals; sign-os-loader-{board} produced nothing' >&2; exit 1\nelse image=/target/os/aarch64/release-image-{board}; fi\nbash tools/ci/publish/os-release.sh seal {board} \"$image\" /target/publish/os-release/{board}/sealed"
 needs = ["os-release-image-{board}", "os-release-image-size-{board}", "signing-tools"]
 optional_needs = ["sign-os-loader-{board}"]
-image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+image = { check = "image-os-vm-aarch64", path = "/target/publish/os-vm/aarch64/image.oci.tar" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/publish/os-release/{board}/sealed/**"]
@@ -8568,11 +8564,9 @@ board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
 name = "os-release-apply-{board}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
-egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh apply {board} /target/publish/os-release/{board}/sealed /target/publish/os-release/{board}/boot-signed /target/os-applied/os-release-{board}"
 needs = ["os-release-seal-{board}", "sign-os-boot-{board}", "os-assets", "signing-tools"]
-image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+image = { check = "image-os-vm-aarch64", path = "/target/publish/os-vm/aarch64/image.oci.tar" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/os-applied/os-release-{board}/**"]
@@ -8640,11 +8634,11 @@ board = { from_toml = "os/image/layers.toml", key = "release_boards" }
 
 [[check]]
 name = "os-release-rehearsal-apply-{board}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
+# Only the throwaway signer needs Fedora mirrors for Java and OpenSSL.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh preview-apply {board} /target/publish/os-release/{board}/sealed /target/os-applied/os-release-rehearsal-{board}"
 needs = ["os-release-seal-{board}", "os-assets", "signing-tools"]
-image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+image = { check = "image-os-vm-aarch64", path = "/target/publish/os-vm/aarch64/image.oci.tar" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/os-applied/os-release-rehearsal-{board}/**"]

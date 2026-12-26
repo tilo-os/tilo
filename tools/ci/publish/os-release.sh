@@ -79,17 +79,8 @@ oci_arch() {
 
 # The installer runs in a root guest. The separate boot job owns KVM.
 guest_tools() {
-  local p missing=()
-  for p in dosfstools btrfs-progs systemd-container binutils socat qemu-img jq; do
-    rpm -q "$p" >/dev/null 2>&1 || missing+=("$p")
-  done
-  command -v podman >/dev/null || missing+=(podman skopeo fuse-overlayfs e2fsprogs util-linux python3)
-  if ((${#missing[@]})); then
-    if [[ ${1:-} == offline ]]; then
-      die "the VM image lacks ${missing[*]} (tools/ci/packages/os-vm.txt and qemu-$arch.txt)"
-    fi
-    dnf install -y --setopt=install_weak_deps=False "${missing[@]}" >/dev/null
-  fi
+  rpm -q dosfstools btrfs-progs systemd-container binutils socat qemu-img jq podman \
+    || die "the VM image lacks installer tools (tools/ci/packages/os-vm.txt and qemu-$arch.txt)"
   modprobe fuse 2>/dev/null || true
   modprobe loop 2>/dev/null || true
   use_cosign
@@ -111,7 +102,7 @@ install_for_boot() {
 cmd_seal() {
   local image=$1 out=$2
   [[ -f $image/oci/index.json ]] || die "$image holds no OS image layout (oci/)"
-  if [[ -n $board ]]; then guest_tools; else guest_tools offline; fi
+  guest_tools
   local id load_started=$SECONDS
   echo "Loading the $arch release image into container storage"
   id=$(podman pull "oci:$image/oci")
@@ -162,7 +153,11 @@ check_board() {
 cmd_sign_boot() {
   local sealed=$1 out=$2
   [[ -s $sealed/boot/message.bin ]] || die "$sealed/boot holds no boot signing request"
-  use_signing_tools awscli2
+  if [[ -n ${TILO_BOOT_SIGNER_DRY_RUN:-} ]]; then
+    use_signing_tools
+  else
+    use_signing_tools awscli2
+  fi
   rm -rf "$out"
   mkdir -p "$out"
   cp -a "$sealed/boot" "$out/boot"
