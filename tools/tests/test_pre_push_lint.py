@@ -2016,7 +2016,24 @@ class AppReadGateTests(unittest.TestCase):
         self.assertEqual(tests.dependants, [])
         both = self.selection(path, test_embed=True,
                               source='const APP: &str = include_str!("../../apps/tl/fixture/app.tl");\n')
-        self.assertEqual(both.dependants, ["consumer"])
+        self.assertEqual(both.dependants, [])
+        for source in (
+            'pub const APP: &str = include_str!("../../apps/tl/fixture/app.tl");',
+            'const LEN: usize = include_str!("../../apps/tl/fixture/app.tl").len();',
+            'include!("../../apps/tl/fixture/generated.rs");',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.selection(path, test_embed=True, source=source).dependants,
+                                 ["consumer"])
+
+    def test_setup_text_only_lints_the_embedder(self):
+        module = pre_push_lint()
+        packages = {"tilolang-tilo": {
+            "manifest_path": str(ROOT / "crates/lang/tilolang-tilo/Cargo.toml"),
+        }}
+        readers = module.app_readers(ROOT, ["apps/tl/onboarding/app.tl"], packages)
+        self.assertEqual(readers.linted, {"tilolang-tilo"})
+        self.assertEqual(readers.libraries, set())
 
     def test_a_documented_app_path_is_not_an_embed(self):
         path = "apps/tl/fixture/app.tl"

@@ -789,8 +789,21 @@ def app_unit(root: Path, path: str) -> Path | None:
     return None
 
 
-def app_inputs(package: str, directory: Path, units: set[Path]) -> Iterable[Path]:
-    """Package-relative source paths that compile one of these apps.
+# The lexer blanks literals, so a pair's first string and the include path
+# are whitespace here. Limit the shortcut to private, fixed-type string
+# data. Generated Rust, array lengths and unfamiliar macros stay conservative.
+_PRIVATE_TEXT = re.compile(
+    r"^const \w+: (?:"
+    r"&str = include_str!\(\s*\)"
+    r"|(?:&\[\(&str, &str\)\] = &|\[\(&str, &str\); 1\] = )"
+    r"\[\(\s*,\s*include_str!\(\s*\),?\s*\)\]"
+    r");",
+    re.MULTILINE,
+)
+
+
+def app_inputs(package: str, directory: Path, units: set[Path]) -> Iterable[tuple[Path, bool]]:
+    """Package-relative source paths and whether the input can reach a consumer.
 
     A package compiles an app it embeds: one of its files names the app's path in
     `include_str!`/`include_bytes!`, or its build script reads the apps directory (watching it
@@ -814,11 +827,11 @@ def app_inputs(package: str, directory: Path, units: set[Path]) -> Iterable[Path
         # CATALOGUE_SURFACES and watches apps/tl/{app}, not the entire tree.
         # Keep checking explicit paths and names even for those three scripts.
         if any(needle in text for needle in needles) or any(f'"{name}"' in text for name in names):
-            yield Path("build.rs")
+            yield Path("build.rs"), True
             return
         if package not in {"tilo-app-fleet", "tilo-fleet-catalogue", "tilolang-workspace"}:
             if any(marker in text for marker in ("apps/tl", 'join("tl")', "join('tl')")):
-                yield Path("build.rs")
+                yield Path("build.rs"), True
                 return
     for source in directory.rglob("*.rs"):
         if source == script or "target" in source.relative_to(directory).parts:
@@ -831,9 +844,15 @@ def app_inputs(package: str, directory: Path, units: set[Path]) -> Iterable[Path
         # matching sources, keeping paths in raw strings and macro bodies.
         if any(needle in text for needle in needles):
             code, literals = rust_source.lex(text)
-            if any(needle in code or any(needle in lit.value for lit in literals)
-                   for needle in needles):
-                yield source.relative_to(directory)
+            hits = [lit.start for lit in literals if any(n in lit.value for n in needles)]
+            if any(n in code for n in needles):
+                yield source.relative_to(directory), True
+            elif hits:
+                private = list(_PRIVATE_TEXT.finditer(code))
+                yield source.relative_to(directory), any(
+                    not any(m.start() <= at < m.end() for m in private) for at in hits
+                )
+
 
 
 class AppReaders(NamedTuple):
@@ -854,9 +873,9 @@ def app_readers(root: Path, paths: list[str], packages: dict[str, dict]) -> AppR
     found = set(reading_packages(root, unplaced)) if unplaced else set()
     libraries = found.copy()
     for name, package in packages.items():
-        for source in app_inputs(name, Path(package["manifest_path"]).parent, units):
+        for source, reaches in app_inputs(name, Path(package["manifest_path"]).parent, units):
             found.add(name)
-            if not rust_surface.internal_path(source):
+            if reaches and not rust_surface.internal_path(source):
                 libraries.add(name)
                 break
     return AppReaders(found, libraries)
