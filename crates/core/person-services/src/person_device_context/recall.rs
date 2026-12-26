@@ -322,7 +322,50 @@ impl PersonServices {
         if view.life_summary.is_empty() {
             return view;
         }
-        if view.life_summary.contains(PROFILE_SOURCE) {
+        // A reminder or file name in the inventory may itself look like
+        // a citation. Project the actual Profile record independently of
+        // any such text, retaining only inventory already in this view.
+        let summary = view.life_summary.as_str();
+        let inventory = summary
+            .split_once("\n\n")
+            .map(|(_, rest)| rest)
+            .filter(|rest| rest.starts_with("Identity & locale: "))
+            .unwrap_or(summary);
+        if inventory.starts_with("Identity & locale: ") {
+            let evidence = if device.distillation_pending {
+                self.review_sections(person, state, device)
+            } else {
+                self.merged_sections_for_distillation(person, state, &device.device_id)
+            };
+            let mut identity = super::DeviceContextSections {
+                profile: evidence.and_then(|s| s.profile),
+                ..Default::default()
+            };
+            let original = identity.fallback_summary();
+            if let Some(p) = &mut identity.profile
+                && !decisions
+                    .is_some_and(|d| d.allows_work(&device.device_id, device.updated_at_ms, p))
+            {
+                p.organization.clear();
+                p.job_title.clear();
+            }
+            let start = summary.len() - inventory.len();
+            let rendered = identity.fallback_summary();
+            if !original.is_empty() && inventory.starts_with(&original) {
+                view.life_summary
+                    .replace_range(start..start + original.len(), &rendered);
+            } else {
+                // A stale merged identity has no verified attribution.
+                let end = inventory.find('\n').unwrap_or(inventory.len());
+                view.life_summary.replace_range(start..start + end, "");
+            }
+            return view;
+        }
+        if view
+            .life_summary
+            .lines()
+            .any(|line| line.ends_with(PROFILE_SOURCE))
+        {
             // The grounded briefing contains canonical statements. Drop
             // only unsupported findings and any heading they leave empty.
             let approved = decisions
@@ -346,42 +389,6 @@ impl PersonServices {
                 })
                 .collect::<Vec<_>>()
                 .join("\n\n");
-        } else if let Some(decisions) = decisions
-            && view.life_summary.contains("Identity & locale: ")
-        {
-            // A rejected finding can yield the inventory instead. Render
-            // only its existing identity line, never introduce other data.
-            let evidence = if device.distillation_pending {
-                self.review_sections(person, state, device)
-            } else {
-                self.merged_sections_for_distillation(person, state, &device.device_id)
-            };
-            let identity = evidence
-                .and_then(|s| s.profile)
-                .map(|mut p| {
-                    if !decisions.allows_work(&device.device_id, device.updated_at_ms, &p) {
-                        p.organization.clear();
-                        p.job_title.clear();
-                    }
-                    super::DeviceContextSections {
-                        profile: Some(p),
-                        ..Default::default()
-                    }
-                    .fallback_summary()
-                })
-                .unwrap_or_default();
-            view.life_summary = view
-                .life_summary
-                .lines()
-                .map(|line| {
-                    if line.starts_with("Identity & locale: ") {
-                        identity.as_str()
-                    } else {
-                        line
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
         }
         view
     }
