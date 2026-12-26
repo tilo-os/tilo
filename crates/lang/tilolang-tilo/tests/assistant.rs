@@ -186,6 +186,42 @@ fn setup_help_is_an_editable_unsent_question_before_and_after_connecting() {
 }
 
 #[test]
+fn setup_tracks_the_destination_without_adding_it_to_the_question() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, false);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    let sent = provider_host(&ada);
+    let mut access: Json =
+        serde_json::from_str(include_str!("fixtures/workspace-access.json")).unwrap();
+    let publish = |value: &Json| reading(&ada, "workspace/access", "tilo.workspace#Access", value);
+    publish(&access);
+    let starter = button_in(&mut open, "Help me set up Tilo");
+    open.fire(&starter, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "You share Harbour");
+    let question = open.bound_value(&key_of(&open, "ui.RichInput"));
+    let Some(Value::Rich(body)) = &question else {
+        panic!("the guide offers a question");
+    };
+    assert!(!body.written_text().contains("Harbour"));
+
+    access["governance"]["sole_member"] = json!(true);
+    publish(&access);
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "only member");
+
+    // A lost reading can retain the previous snapshot. Stop claiming sole membership.
+    access["known"] = json!(false);
+    publish(&access);
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Check who can see imported files");
+    assert!(!shown(&mut open).iter().any(|text| text.contains("Harbour")));
+    assert_eq!(open.bound_value(&key_of(&open, "ui.RichInput")), question);
+    assert!(sent.calls().is_empty());
+}
+
+#[test]
 fn setup_shortcuts_open_the_chosen_destination_without_a_model_or_a_send() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     models(&ada, false);

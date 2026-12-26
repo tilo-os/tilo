@@ -2177,7 +2177,27 @@ view setup_tools(close: Action) {
             ui.ListRow("Devices and backup", icon: .monitor_smartphone, mark: .arrow_up_right) {
                 on activate: session.open_settings(link: "settings://devices_sync")
             }
-            ui.ListRow("People and access", icon: .users, mark: .arrow_up_right) {
+            // Keep the destination in the local guide, never in the question sent to a model.
+            let access = workspace.access
+            let check = std.say("Check who can see imported files")
+            let audience = if unreadable(access) != .none or not access.known {
+                check
+            } else if let gov = access.governance {
+                if gov.name.trim() == "" {
+                    check
+                } else if gov.sole_member {
+                    std.say("{gov.name} · You’re the only member")
+                } else {
+                    std.say("You share {gov.name}. Check access before importing.")
+                }
+            } else { check }
+            ui.ListRow(
+                "People and access",
+                icon: .users,
+                secondary: audience,
+                secondary_lines: 4,
+                mark: .arrow_up_right,
+            ) {
                 on activate: session.open_settings(link: "settings://workspace")
             }
             ui.ListRow("Bring files over", icon: .hard_drive, mark: .arrow_up_right) {
