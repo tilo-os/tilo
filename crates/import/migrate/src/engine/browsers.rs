@@ -423,21 +423,29 @@ pub fn review(home: &Path, config: &Path) -> Review {
 /// What bringing `review` over brings, in a few words.
 #[must_use]
 pub fn summary(review: &Review) -> String {
+    use super::services::counted;
+
     let chosen = review.chosen();
-    let count = |kind: &str| -> usize {
-        chosen
+    let mut parts = Vec::new();
+    for kind in ["bookmarks", "history", "passwords", "sign-ins"] {
+        let count: usize = chosen
             .iter()
             .filter(|item| item.kind == kind)
             .map(|item| item.count)
-            .sum()
-    };
-    format!(
-        "Bring {}, {}, {} and the sign-ins to {} from this computer's browsers",
-        super::services::counted(count("bookmarks"), "bookmarks"),
-        super::services::counted(count("history"), "pages of history"),
-        super::services::counted(count("passwords"), "passwords"),
-        super::services::counted(count("sign-ins"), "sites"),
-    )
+            .sum();
+        if count > 0 {
+            parts.push(match kind {
+                "history" => format!("{} of history", counted(count, "pages")),
+                "sign-ins" => format!("sign-ins to {}", counted(count, "sites")),
+                _ => counted(count, kind),
+            });
+        }
+    }
+    match parts.as_slice() {
+        [] => "Browser data".to_owned(),
+        [only] => format!("Import {only}"),
+        [first @ .., last] => format!("Import {} and {last}", first.join(", ")),
+    }
 }
 
 /// `bundle` in pieces each one call carries: the whole bundle when it is small, so a
@@ -852,6 +860,7 @@ mod tests {
             .key
             .clone();
         scan.choose(&[history], true, true).unwrap();
+        assert_eq!(summary(&scan), "Import 1 page of history");
         db.execute_batch("DROP TABLE moz_bookmarks").unwrap();
 
         let place = Place::at(&dir.path().join("state"));
@@ -983,7 +992,7 @@ mod tests {
             .choose(&["firefox/default-release/sign-ins".to_owned()], true, true)
             .unwrap();
         place.keep_review(&review).unwrap();
-        assert!(summary(&review).contains("the sign-ins to 2 sites"));
+        assert_eq!(summary(&review), "Import sign-ins to 2 sites");
 
         let invocation = Invocation {
             id: "run-1".into(),

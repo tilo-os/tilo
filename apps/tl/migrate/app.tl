@@ -937,7 +937,7 @@ view migration_body(g: Migration) {
                     } else {
                         ui.Icon(.triangle_alert, size: .large, tone: .warning)
                     }
-                    stack(fill) {
+                    stack(fill, gap: .tight) {
                         text(
                             if g.state == .running {
                                 "Importing"
@@ -946,6 +946,12 @@ view migration_body(g: Migration) {
                             } else { "Items skipped" },
                             role: .title,
                         )
+                        if let gov = workspace.access.governance {
+                            if gov.name != "" {
+                                text(gov.name, secondary: true)
+                            }
+                        }
+                        ui.Link("settings://workspace", label: "Who has access?")
                     }
                     if g.state == .running {
                         ui.Button("Stop", icon: .square, size: .small) {
@@ -961,14 +967,6 @@ view migration_body(g: Migration) {
                             on press: set(details, not details)
                         }
                     }
-                }
-                let destination = if let gov = workspace.access.governance { gov.name } else { "" }
-                row(gap: .related, align: .center, wrap: true) {
-                    text(
-                        if destination == "" { "This workspace" } else { destination },
-                        secondary: true,
-                    )
-                    ui.Link("settings://workspace", label: "Who has access?")
                 }
                 if g.state == .running {
                     ui.ProgressBar(label: if g.run_title != "" { g.run_title } else { g.title })

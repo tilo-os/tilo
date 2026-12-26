@@ -376,7 +376,6 @@ d-m6xdvzmk = Umzugsseite
 
 d-zezhz2t3 = Umzugsinhalt
     .w-importing = Import läuft
-    .w-this-workspace = Dieser Arbeitsbereich
     .w-who-has-access = Wer hat Zugriff?
     .w-stop = Anhalten
     .w-you-can-resume-later-anything-already = Du kannst später fortfahren. Bereits kopierte Daten bleiben hier.
