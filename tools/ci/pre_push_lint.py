@@ -497,6 +497,29 @@ def merge_base(root: Path, one: str, other: str) -> str | None:
     return result.stdout.strip() or None
 
 
+OS_TAG = re.compile(r"refs/tags/vos-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+")
+
+
+def previous_os_release(root: Path, remote: str, head: str, fork: str) -> str | None:
+    """Advance the lint base only to an annotated OS tag already on the push destination."""
+    previous = git(root, "describe", "--first-parent", "--abbrev=0", "--match", "vos-[0-9]*",
+                   f"{head}^")
+    ref = "refs/tags/" + previous.stdout.strip()
+    if previous.returncode or not OS_TAG.fullmatch(ref):
+        return None
+    tag = rev(root, ref)
+    if not tag or not contains(root, tag, fork) or not contains(root, head, tag):
+        return None
+    destination = git(root, "remote", "get-url", "--push", "--all", remote)
+    urls = destination.stdout.splitlines()
+    if destination.returncode or len(urls) != 1:
+        return None
+    published = git(root, "ls-remote", "--refs", "--", urls[0], ref)
+    if published.returncode or published.stdout.split() != [tag, ref]:
+        return None
+    return rev(root, f"{tag}^{{commit}}")
+
+
 def branch_start(root: Path, remote: str, remote_ref: str, head: str,
                  remote_oid: str) -> str | None:
     """Where a push to a branch other than main is compared from, said to the person pushing.
@@ -524,6 +547,10 @@ def branch_start(root: Path, remote: str, remote_ref: str, head: str,
     if fork is None:
         say(f"pre-push: {branch} shares no history with {main}, so nothing of it is linted")
         return None
+    if set(remote_oid) == ZERO_OID and OS_TAG.fullmatch(remote_ref):
+        if previous := previous_os_release(root, remote, head, fork):
+            say(f"pre-push: linting {branch} against published OS release {previous[:12]}")
+            return previous
     say(f"pre-push: linting {branch} against its merge-base with main {fork[:12]}")
     return fork
 
@@ -548,7 +575,7 @@ def pushed(root: Path, lines: Iterable[str], remote: str = "origin") -> Push:
         if remote_ref != MAIN_REF:
             start = branch_start(root, remote, remote_ref, head, remote_oid)
             if start is not None:
-                if remote_ref.startswith("refs/heads/release/"):
+                if remote_ref.startswith("refs/heads/release/") or OS_TAG.fullmatch(remote_ref):
                     releases.add(remote_ref)
                 comparisons.append((start, head))
                 tips.append(head)
