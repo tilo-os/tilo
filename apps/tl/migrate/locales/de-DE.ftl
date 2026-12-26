@@ -314,6 +314,7 @@ d-gd45slyw = Umzugszeile
     .w-check-import = Import prüfen
 
 d-m6xdvzmk = Umzugsseite
+    .w-choose-what-to-copy = Auswählen, was kopiert wird
     .w-choose-browser-data = Browserdaten auswählen
     .w-copy-to-this-workspace = In diesen Arbeitsbereich kopieren
     .w-copy-to = Nach „{ $destination }“ kopieren
@@ -415,6 +416,8 @@ d-zezhz2t3 = Umzugsinhalt
     .w-runs = Läufe
 
 d-zwcqzi7i = Stand des Laufs
+    .w-of-selected = { $selected } von { $len } ausgewählt
+    .w-clear-selection = Auswahl aufheben
     .w-passwords-go-into-the-workspace-vault = Passwörter kommen in den Tresor des Arbeitsbereichs.
     .w-website-sign-ins-let-people-with = Wer Zugriff hat, kann mit deinen Website-Anmeldungen Seiten unter deinem Namen öffnen.
     .w-resume = Fortsetzen

@@ -357,6 +357,15 @@ fn browser_import_requires_a_choice_and_clearing_the_last_one_stops_it() {
             "firefox/default-release/sign-ins"
         ])
     );
+    // The review's Clear selection action also drops the implicit profile.
+    let cleared = run(
+        &migrations,
+        "choose",
+        json!({"source":"browsers","only":true}),
+    );
+    assert_eq!(value(&cleared)["chosen"], json!([]));
+    assert!(matches!(start(), InvocationUpdate::Failed { .. }));
+    value(&choose(false));
     assert_eq!(value(&choose(true))["chosen"], json!([]));
     assert!(matches!(start(), InvocationUpdate::Failed { .. }));
     assert!(
