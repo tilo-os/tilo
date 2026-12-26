@@ -224,14 +224,33 @@ impl PersonServices {
         }
     }
 
-    pub(super) async fn signed_analysis_once(
+    fn live_context_owner(
         &self,
         call: WorkspaceCall<'_>,
+        workspace: &str,
+        certificate: &tilo_user_identity::DeviceCert,
+    ) -> bool {
+        call.caller
+            .execution_lease()
+            .as_ref()
+            .is_none_or(ExecutionLease::is_live)
+            && self
+                .check_analysis_signer(
+                    &certificate.user_public_key,
+                    workspace,
+                    &certificate.device_public_key,
+                )
+                .as_ref()
+                == Ok(certificate)
+    }
+
+    pub(super) async fn signed_context_owner<'a>(
+        &self,
+        call: WorkspaceCall<'a>,
         request: &InvokeRequest,
-    ) -> Result<Value, ActionCallError> {
+    ) -> Result<(&'a tilo_user_identity::DeviceCert, String), ActionCallError> {
         let person = Self::direct_person_device(call).ok_or(ActionCallError::UnknownAction)?;
         let certificate = call.certificate.ok_or(ActionCallError::UnknownAction)?;
-        let signer = &certificate.device_public_key;
         let id = call.workspace.ok_or(ActionCallError::UnknownAction)?;
         let workspace = id.to_string();
         // A certified connection alone is insufficient. Require a fresh signature
@@ -244,25 +263,28 @@ impl PersonServices {
             tilo_clock::unix_now_ns(),
         )
         .map_err(|_| ActionCallError::UnknownAction)?;
-        let lease = call.caller.execution_lease();
-        let active = || {
-            lease.as_ref().is_none_or(ExecutionLease::is_live)
-                && self
-                    .check_analysis_signer(&person, &workspace, signer)
-                    .as_ref()
-                    == Ok(certificate)
-        };
         if proof != *certificate
             || request.on_behalf_of.is_some()
             || request.confirmation.is_some()
             || request.asks
             || call.caller.forwarder().is_some()
             || call.caller.program_image().is_some()
-            || !active()
+            || !self.live_context_owner(call, &workspace, certificate)
             || !self.owns_private_workspace(&person, &workspace).await
         {
             return Err(ActionCallError::UnknownAction);
         }
+        Ok((certificate, workspace))
+    }
+
+    pub(super) async fn signed_analysis_once(
+        &self,
+        call: WorkspaceCall<'_>,
+        request: &InvokeRequest,
+    ) -> Result<Value, ActionCallError> {
+        let (certificate, workspace) = self.signed_context_owner(call, request).await?;
+        let person = certificate.user_public_key;
+        let signer = &certificate.device_public_key;
         let outcome = match decision(request)? {
             // The same signed owner and lease checks surround this answer.
             // No offer, stored profile, agent or budget is needed for wire support.
@@ -275,11 +297,19 @@ impl PersonServices {
                 .await
                 .unwrap_or_else(|reason| AnalysisStatus::Held { reason }),
             Decision::Approve(approval) => self
-                .run_analysis_once(&person, &workspace, &approval, lease.clone(), signer)
+                .run_analysis_once(
+                    &person,
+                    &workspace,
+                    &approval,
+                    call.caller.execution_lease(),
+                    signer,
+                )
                 .await
                 .unwrap_or_else(|reason| AnalysisStatus::Held { reason }),
         };
-        if !self.owns_private_workspace(&person, &workspace).await || !active() {
+        if !self.owns_private_workspace(&person, &workspace).await
+            || !self.live_context_owner(call, &workspace, certificate)
+        {
             return Err(ActionCallError::UnknownAction);
         }
         serde_json::to_value(outcome).map_err(|_| ActionCallError::Refused {

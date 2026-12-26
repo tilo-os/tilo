@@ -45,7 +45,7 @@ fn before_cleanup(
         }))
         .unwrap();
         let part = services
-            .receive_context(person, Some(workspace), &state, input.clone())
+            .receive_context(person, Some(workspace), &state, input.clone(), None)
             .unwrap();
         if index < 2 {
             assert!(part.is_none());
@@ -545,7 +545,7 @@ async fn conditional_receipt_and_pending_replacement_are_not_offers() {
         "sections":{"notes":body.notes},"baseHash":state.devices["desk"].content_hash,"contentHash":"updated"
     })).unwrap();
     let (_, receipt) = s
-        .receive_context(who, Some(&ws), &state, input)
+        .receive_context(who, Some(&ws), &state, input, None)
         .unwrap()
         .unwrap();
     let mut conditional = state.clone();
@@ -580,7 +580,7 @@ async fn conditional_receipt_and_pending_replacement_are_not_offers() {
     }))
     .unwrap();
     assert!(
-        s.receive_context(who, Some(&ws), &replaced, part)
+        s.receive_context(who, Some(&ws), &replaced, part, None)
             .unwrap()
             .is_none()
     );

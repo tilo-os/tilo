@@ -230,10 +230,12 @@ wire_structs! {
     camel_strict DeviceContextTransfer { id: String, index: u32, count: u32 }
     /// A delta carries the device's last accepted `DeviceSummary.contentHash` as
     /// `baseHash` on every batch. Full scans and older clients omit it.
+    /// A deliberate full scan echoes the owner's initial status `scanRevision`
+    /// unchanged on every batch. It is outside the sections and their content hash.
     camel SyncDeviceContext {
         device_id: String, device_name: String, @def platform: String, @def os_version: String,
         @def content_hash: String, @def enabled_sources: Vec<ContextSource>, @def clear_disabled: bool, @def sections: DeviceContextSections,
-        @opt transfer: Option<DeviceContextTransfer>, @opt base_hash: Option<String>,
+        @opt transfer: Option<DeviceContextTransfer>, @opt base_hash: Option<String>, @opt scan_revision: Option<String>,
     }
     camel_def ClearDeviceContext { device_id: Option<String>, source: Option<ContextSource> }
     camel_def ReadDeviceContext { device_id: Option<String>, section: Option<String> }
@@ -245,9 +247,12 @@ wire_structs! {
         distillation_pending: bool, enabled_sources: Vec<ContextSource>, present_sources: Vec<ContextSource>,
         item_counts: BTreeMap<String, u32>, life_summary: String,
     }
+    /// After withdrawal only signed owner status carries a scan revision. It is
+    /// an observation for a subsequent explicit scan, never a request to start one.
     camel DeviceContextStatus {
         devices: Vec<DeviceSummary>, has_context: bool, life_summary: String, distillation_pending: bool,
         @opt distillation_stage: Option<String>, @opt distillation_detail: Option<String>, @def briefing_ready: bool, @def intro_held: bool, @opt retry_id: Option<String>,
+        @opt scan_revision: Option<String>,
     }
     camel DeviceContextView { summary: DeviceSummary, sections: DeviceContextSections }
     camel DeviceContextRead { devices: Vec<DeviceContextView> }
@@ -1082,9 +1087,10 @@ mod tests {
     fn context_sync_accepts_older_payloads_and_preserves_transfer_positions() {
         let mut request = serde_json::json!({"deviceId":"mac", "deviceName":"Mac"});
         let old: SyncDeviceContext = serde_json::from_value(request.clone()).unwrap();
-        assert!(old.transfer.is_none() && old.base_hash.is_none());
+        assert!(old.transfer.is_none() && old.base_hash.is_none() && old.scan_revision.is_none());
         let legacy = serde_json::to_value(old).unwrap();
         assert!(legacy.get("transfer").is_none() && legacy.get("baseHash").is_none());
+        assert!(legacy.get("scanRevision").is_none());
 
         request["baseHash"] = serde_json::json!("accepted-server-hash");
         request["transfer"] = serde_json::json!({"id":"abc","index":0,"count":3});

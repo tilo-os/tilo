@@ -369,6 +369,7 @@ fn device_snapshot(sections: &DeviceContextSections) -> SyncDeviceContext {
         sections: sections.clone(),
         transfer: None,
         base_hash: None,
+        scan_revision: None,
     }
 }
 

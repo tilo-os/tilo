@@ -13,6 +13,8 @@ use super::{DeviceContextStore, MAX_DEVICE_SECTIONS_BYTES, PersonServices, merge
 
 const OUT_OF_SEQUENCE: &str = "The device context upload is incomplete. Restart the upload.";
 const CONFLICT: &str = "A device context batch changed. Restart the upload.";
+pub(super) const STALE_SCAN: &str =
+    "This scan cannot restore removed sources. Start a new scan with an updated client.";
 pub(super) const STALE_BASE: &str =
     "The device context changed. Refresh it before sending more changes.";
 
@@ -28,6 +30,10 @@ pub(super) struct Receipt {
     /// that is also the encoding of an older conditional update.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) whole: bool,
+    /// Reconstruct the original signed batches for this live receipt. A clear
+    /// removes the receipt with the upload, including its initial observation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scan_revision: Option<String>,
 }
 
 /// The Swift sender includes these non-optional defaults in its sorted
@@ -168,6 +174,7 @@ impl Receipt {
             clear_disabled: true,
             sections: DeviceContextSections::default(),
             base_hash: None,
+            scan_revision: self.scan_revision.clone(),
             transfer: (!self.whole).then_some(DeviceContextTransfer {
                 id: self.id.clone(),
                 index: 0,
@@ -288,6 +295,28 @@ fn delta_base(
     Ok(previous.map(|d| d.content_hash.clone()))
 }
 
+// A conditional delta already requires an existing device, matching base
+// and unchanged selection. For full scans, cover both the requested scope
+// and every supplied section, even from a differently named device.
+fn check_scan(
+    current: &DeviceContextStore,
+    args: &SyncDeviceContext,
+    observed: Option<&str>,
+) -> Result<(), String> {
+    if let Some(revision) = args.scan_revision.as_deref() {
+        if args.base_hash.is_some() || Some(revision) != observed {
+            return Err(STALE_SCAN.to_owned());
+        }
+    } else if args.base_hash.is_none()
+        && current.withdrawn_at.keys().any(|&source| {
+            args.enabled_sources.contains(&source) || supplied(&args.sections, source)
+        })
+    {
+        return Err(STALE_SCAN.to_owned());
+    }
+    Ok(())
+}
+
 fn supplied(sections: &DeviceContextSections, source: ContextSource) -> bool {
     match source {
         ContextSource::Profile => sections.profile.is_some(),
@@ -321,12 +350,13 @@ fn already_committed(
         if args.base_hash.is_some() && partial {
             return Err(OUT_OF_SEQUENCE.to_owned());
         }
-        return Ok(args.base_hash.is_some()
+        return Ok((args.base_hash.is_some() || is_whole_scan(args))
             && current
                 .receipts
                 .get(&args.device_id)
                 .is_some_and(|receipt| {
                     receipt.id.is_empty()
+                        && receipt.whole == is_whole_scan(args)
                         && matches!(receipt.batches.as_slice(), [seen] if seen == hash)
                 }));
     };
@@ -549,6 +579,7 @@ impl PersonServices {
         workspace: Option<&str>,
         current: &DeviceContextStore,
         args: SyncDeviceContext,
+        observed: Option<&str>,
     ) -> Result<Option<(SyncDeviceContext, Option<Receipt>)>, String> {
         let name = super::blob_name(&args.device_id);
         let partial = args.content_hash.trim() == PARTIAL_UPLOAD_HASH;
@@ -567,6 +598,7 @@ impl PersonServices {
         if already_committed(current, &args, partial, &hash)? {
             return Ok(None);
         }
+        check_scan(current, &args, observed)?;
         let base = delta_base(current, &args)?;
         let mut upload = self.read_upload(person, &name)?;
         if let Some(part) = tagged {
@@ -614,6 +646,10 @@ impl PersonServices {
             upload = None;
         }
         let mut update = if let Some(mut u) = upload {
+            if u.first.scan_revision != args.scan_revision {
+                return Err(OUT_OF_SEQUENCE.to_owned());
+            }
+            check_scan(current, &u.first, observed)?;
             merge_sections(&mut u.first.sections, &args.sections, &[], false);
             u.first.content_hash = args.content_hash;
             u
@@ -622,12 +658,13 @@ impl PersonServices {
             Upload {
                 workspace: workspace.map(str::to_owned),
                 base,
-                first: args,
                 receipt: Receipt {
+                    scan_revision: args.scan_revision.clone(),
                     id,
                     batches: Vec::new(),
                     whole,
                 },
+                first: args,
             }
         };
         if update.receipt.batches.len() >= MAX_TRANSFER_BATCHES as usize {
@@ -693,17 +730,22 @@ mod recovery_tests {
             let mut receipt = Receipt {
                 id: "upload".into(),
                 whole: false,
+                scan_revision: (groups.len() == 3).then(|| "d".repeat(64)),
                 batches: Vec::new(),
             };
             for (index, group) in groups.iter().enumerate() {
-                let part: SyncDeviceContext = serde_json::from_value(json!({
+                let mut part: SyncDeviceContext = serde_json::from_value(json!({
                     "deviceId":"notebook","deviceName":"Notebook","platform":"macos","osVersion":"",
                     "enabledSources":["contacts","notes","reminders"],"sections":group,"clearDisabled":index==0,
                     "transfer":{"id":"upload","count":groups.len(),"index":index},
                     "contentHash":if index+1==groups.len(){hash}else{PARTIAL_UPLOAD_HASH}
                 })).unwrap();
+                part.scan_revision.clone_from(&receipt.scan_revision);
                 receipt.batches.push(digest(Some("home"), &part).unwrap());
             }
+            let encoded = serde_json::to_value(&receipt).unwrap();
+            assert_eq!(encoded.get("scan_revision").is_some(), groups.len() == 3);
+            let mut receipt: Receipt = serde_json::from_value(encoded).unwrap();
             let matches = |scope, sections| {
                 receipt
                     .proves_full_transfer(scope, &device, || Ok(sections))
@@ -717,6 +759,12 @@ mod recovery_tests {
             let mut omitted = sections.clone();
             omitted.reminders = None;
             assert!(!matches("home", omitted));
+            receipt.scan_revision = Some("e".repeat(64));
+            assert!(
+                !receipt
+                    .proves_full_transfer("home", &device, || Ok(sections.clone()))
+                    .unwrap()
+            );
         }
     }
 
@@ -765,6 +813,7 @@ mod recovery_tests {
             let mut receipt = Receipt {
                 id: "upload".into(),
                 whole: false,
+                scan_revision: None,
                 batches: Vec::new(),
             };
             for (index, group) in [

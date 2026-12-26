@@ -19,6 +19,43 @@ async fn context_action(
     Ok(output.value.unwrap())
 }
 
+pub(super) async fn owner_scan(
+    services: &PersonServices,
+    workspace: &str,
+    cert: &DeviceCert,
+    mut args: Value,
+) -> Value {
+    let owner = caller(cert).in_workspace(workspace);
+    let invoke = async |verb: &str, body| {
+        let mut request = crate::fixtures::asking("", body);
+        request.target = context::target(verb);
+        request.signed = Some(Box::new(
+            tilo_server_protocol::invocation::sign_invocation_now(
+                workspace,
+                &request,
+                cert,
+                services.host_key(),
+                tilo_clock::unix_now_ns(),
+            )
+            .unwrap(),
+        ));
+        services
+            .device_context_invoke(
+                Some(workspace.parse().unwrap()),
+                &owner,
+                crate::person_caller::CallerAuth::Device(Some(cert)),
+                &request,
+            )
+            .await
+            .unwrap()
+    };
+    let status = invoke(context::STATUS, json!({})).await;
+    if let Some(revision) = status.get("scanRevision") {
+        args["scanRevision"] = revision.clone();
+    }
+    invoke(context::SYNC, args).await
+}
+
 fn scan(device: &str, name: &str, excerpt: &str) -> Value {
     json!({
         "deviceId":device, "deviceName":"Studio", "platform":"macos",
@@ -45,9 +82,7 @@ async fn review(
     let person = &cert.user_public_key;
     let scope = Some(workspace);
     assert!(services.owns_private_workspace(person, workspace).await);
-    let synced = context_action(&host, wid, cert, &owner, context::SYNC, args)
-        .await
-        .unwrap();
+    let synced = owner_scan(services, workspace, cert, args).await;
     assert_eq!(synced["distillationPending"], true);
     context_action(&host, wid, cert, &owner, context::DISTILL, json!({}))
         .await

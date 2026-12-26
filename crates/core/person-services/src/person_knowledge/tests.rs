@@ -1591,6 +1591,7 @@ async fn held_upload_graph_comparison() {
         clear_disabled: false,
         transfer: None,
         base_hash: None,
+        scan_revision: None,
         sections: context::DeviceContextSections {
             profile: Some(context::ProfileData {
                 full_name: query.into(),
@@ -1847,6 +1848,7 @@ async fn isolated_enrichment_preserves_separate_owner_evidence_on_the_same_entit
                 clear_disabled: false,
                 transfer: None,
                 base_hash: None,
+                scan_revision: None,
                 sections: context::DeviceContextSections {
                     profile: Some(context::ProfileData {
                         full_name: name.into(),
@@ -2005,14 +2007,15 @@ async fn held_upload_graph_comparison_after_clear_or_whole_replacement() {
         let person = &cert.user_public_key;
         let scope = Some(ws.as_str());
         let send = async |name: &str, job: &str| {
-            let upload = serde_json::from_value(json!({"deviceId":"bindery","deviceName":"Desk",
+            withdrawal::owner_scan(
+                &services,
+                &ws,
+                &cert,
+                json!({"deviceId":"bindery","deviceName":"Desk",
                 "enabledSources":["profile"],"clearDisabled":true,
-                "sections":{"profile":{"fullName":name,"jobTitle":job}}}))
-            .unwrap();
-            services
-                .sync_device_context((person, scope), upload)
-                .await
-                .unwrap();
+                "sections":{"profile":{"fullName":name,"jobTitle":job}}}),
+            )
+            .await;
         };
         let recall = async |query: &str| {
             services

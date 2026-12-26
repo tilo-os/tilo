@@ -31,6 +31,7 @@ use tilo_actions::remote::person_device_context::{
 };
 use tilo_actions::remote::{ActionCallError, Caller, CatalogueRow, InvokeRequest};
 use tilo_lock::MutexRecover as _;
+use tilo_workspace_service::workspaces::providers::WorkspaceCall;
 use zeroize::Zeroizing;
 
 use crate::PersonServices;
@@ -282,6 +283,7 @@ impl DeviceContextStore {
             briefing_ready: false,
             intro_held: false,
             retry_id: None,
+            scan_revision: None,
         }
     }
 }
@@ -2197,7 +2199,11 @@ impl PersonServices {
         // outstanding work, even when the same bytes remain on disk.
         let changed = Self::review_input_changed(current, &next);
         if changed {
-            next.publication.generation = current.publication.generation.saturating_add(1);
+            next.publication.generation = current
+                .publication
+                .generation
+                .checked_add(1)
+                .ok_or(ERR_META_UNAVAILABLE)?;
             next.review_attempts.clear();
             for (id, old) in &current.devices {
                 let withdrawn = match next.devices.get(id) {
@@ -2289,21 +2295,80 @@ impl PersonServices {
         Ok(changed)
     }
 
+    // This observation is neither a grant nor a clock. Only a signed owner
+    // can obtain it, and every part is checked under the publication lock.
+    // Use the existing withdrawal watermarks, never the erased device or data.
+    async fn scan_revision(
+        &self,
+        state: &DeviceContextStore,
+        invocation: Option<(WorkspaceCall<'_>, &InvokeRequest)>,
+    ) -> Option<String> {
+        if state.withdrawn_at.is_empty() {
+            return None;
+        }
+        let (call, request) = invocation?;
+        let (owner, workspace) = self.signed_context_owner(call, request).await.ok()?;
+        let key = Zeroizing::new(self.host_key().to_bytes());
+        let mut hash = blake3::Hasher::new_derive_key("tilo device context scan revision v1");
+        hash.update(key.as_slice());
+        hash.update(&owner.user_public_key);
+        hash.update(&owner.device_public_key);
+        hash.update(
+            &serde_json::to_vec(&(workspace, state.publication.generation, &state.withdrawn_at))
+                .ok()?,
+        );
+        Some(hash.finalize().to_hex().to_string())
+    }
+
     pub async fn sync_device_context(
+        &self,
+        target: (&[u8; 32], Option<&str>),
+        args: SyncDeviceContext,
+    ) -> Result<DeviceContextStatus, String> {
+        self.sync_from_device(target, args, None).await
+    }
+
+    async fn sync_from_device(
         &self,
         (person, workspace): (&[u8; 32], Option<&str>),
         args: SyncDeviceContext,
+        invocation: Option<(WorkspaceCall<'_>, &InvokeRequest)>,
     ) -> Result<DeviceContextStatus, String> {
         if !is_valid_device_id(&args.device_id) {
             return Err("That is not a valid device identifier.".to_owned());
         }
         validate_incoming_sections(&args.sections)?;
-        let lock = person_sections_lock(person);
-        let guard = lock.lock().await;
+        let guard = DeviceContextWrite::acquire(person).await;
         let current = self.load_device_context_store(person)?;
-        let Some((args, receipt)) = self.receive_context(person, workspace, &current, args)? else {
+        let observed = if args.scan_revision.is_some() {
+            Some(
+                self.scan_revision(&current, invocation)
+                    .await
+                    .ok_or(uploads::STALE_SCAN)?,
+            )
+        } else {
+            None
+        };
+        let Some((args, receipt)) =
+            self.receive_context(person, workspace, &current, args, observed.as_deref())?
+        else {
             return self.device_status(person);
         };
+        self.commit_device_scan(&guard, workspace, current, args, receipt)
+            .await?;
+        drop(guard);
+        self.device_status(person)
+    }
+
+    async fn commit_device_scan(
+        &self,
+        guard: &DeviceContextWrite,
+        workspace: Option<&str>,
+        current: DeviceContextStore,
+        args: SyncDeviceContext,
+        receipt: Option<uploads::Receipt>,
+    ) -> Result<(), String> {
+        let person = &guard.person;
         let id = &args.device_id;
         // Both a delta and a scan unable to read an enabled source may omit
         // sections. Only an explicit empty value or a withdrawal clears one.
@@ -2399,8 +2464,7 @@ impl PersonServices {
         {
             tracing::warn!(%error, "device context sync could not record device time zone");
         }
-        drop(guard);
-        self.device_status(person)
+        Ok(())
     }
 
     pub async fn clear_device_context(
@@ -2452,6 +2516,20 @@ impl PersonServices {
             } else {
                 next.forget(id);
             }
+        }
+        // A second clear also cancels a scan begun while the source was
+        // absent. There is no evidence left to compare with that scan.
+        if current
+            .withdrawn_at
+            .keys()
+            .any(|source| args.source.as_ref().is_none_or(|s| s == source))
+            && !Self::review_input_changed(&current, &next)
+        {
+            next.publication.generation = current
+                .publication
+                .generation
+                .checked_add(1)
+                .ok_or(ERR_META_UNAVAILABLE)?;
         }
         self.publish_context(person, &current, next, workspace, None, None)?;
         if args.source.is_none() {
@@ -2529,6 +2607,7 @@ impl PersonServices {
         &self,
         asking: &PersonCaller,
         retry_owner: Option<&str>,
+        invocation: Option<(WorkspaceCall<'_>, &InvokeRequest)>,
     ) -> Result<Value, ActionCallError> {
         let person = asking.person();
         let revision = self.recovered_revision(person, retry_owner).await;
@@ -2536,41 +2615,43 @@ impl PersonServices {
         let state = self
             .load_device_context_store(person)
             .map_err(|reason| ActionCallError::Refused { reason })?;
-        if matches!(
+        let mut status = if matches!(
             state.publication.analysis_once,
             Some(AnalysisRecord::Published { .. })
         ) {
-            return answer(&Ok::<_, String>(
-                self.verified_briefing(&guard, &state, retry_owner).await?,
-            ));
-        }
-        // A mixed store cannot attribute person-wide progress to a visible device.
-        if !asking.is_person() && state.devices.values().any(|d| state.isolated(d)) {
+            self.verified_briefing(&guard, &state, retry_owner).await?
+        } else if !asking.is_person() && state.devices.values().any(|d| state.isolated(d)) {
+            // A mixed store cannot attribute person-wide progress to a visible device.
             let mut status = state.turn_status();
             DeviceContextRuntime::finish_status(&mut status);
             return answer(&Ok::<_, String>(status));
+        } else {
+            self.context_status(person, &state, retry_owner.map(|w| (w, revision.as_ref())))
+        };
+        if retry_owner.is_some() {
+            status.scan_revision = self.scan_revision(&state, invocation).await;
         }
-        answer(&Ok::<_, String>(self.context_status(
-            person,
-            &state,
-            retry_owner.map(|w| (w, revision.as_ref())),
-        )))
+        answer(&Ok::<_, String>(status))
     }
 
     async fn invoke_device_context_action(
         &self,
         asking: &PersonCaller,
-        workspace: Option<&str>,
+        call: Option<WorkspaceCall<'_>>,
         retry_owner: Option<&str>,
         request: &InvokeRequest,
     ) -> Result<Value, ActionCallError> {
+        let workspace = Some(asking.workspace());
+        let invocation = call.map(|call| (call, request));
         let (person, by, act) = (
             asking.person(),
             asking.writer_name(),
             request.target.address.action.as_str(),
         );
         match act {
-            person_device_context::STATUS => self.review_status(asking, retry_owner).await,
+            person_device_context::STATUS => {
+                self.review_status(asking, retry_owner, invocation).await
+            }
             person_device_context::READ => {
                 let args: ReadDeviceContext =
                     argument_or_default(request, "optional device id and section")?;
@@ -2592,14 +2673,27 @@ impl PersonServices {
                         .and_then(|state| self.search_state(person, &state, &args)),
                 )
             }
-            person_device_context::SYNC => answer(
-                &self
-                    .sync_device_context(
-                        (person, workspace),
-                        argument(request, "scraped device context payload")?,
-                    )
-                    .await,
-            ),
+            person_device_context::SYNC => {
+                if request
+                    .argument
+                    .as_object()
+                    .and_then(|a| a.get("scanRevision"))
+                    .is_some_and(Value::is_null)
+                {
+                    return Err(ActionCallError::invalid_request(
+                        uploads::STALE_SCAN.to_owned(),
+                    ));
+                }
+                answer(
+                    &self
+                        .sync_from_device(
+                            (person, workspace),
+                            argument(request, "scraped device context payload")?,
+                            invocation,
+                        )
+                        .await,
+                )
+            }
             person_device_context::CLEAR => answer(
                 &self
                     .clear_device_context(
@@ -2667,38 +2761,33 @@ impl PersonServices {
             )
             .await?;
         let workspace = resolved.caller.workspace();
+        let call = match auth {
+            CallerAuth::Device(certificate) => Some(WorkspaceCall {
+                workspace: workspace_id,
+                caller,
+                certificate,
+            }),
+            CallerAuth::HostedTurn(_) => None,
+        };
         if matches!(
             request.target.address.action.as_str(),
             person_device_context::ANALYSIS_OFFER | person_device_context::ANALYZE_ONCE
         ) {
-            let CallerAuth::Device(certificate) = auth else {
-                return Err(ActionCallError::UnknownAction);
-            };
-            let call = tilo_workspace_service::workspaces::providers::WorkspaceCall {
-                workspace: workspace_id,
-                caller,
-                certificate,
-            };
-            return self.signed_analysis_once(call, request).await;
+            return self
+                .signed_analysis_once(call.ok_or(ActionCallError::UnknownAction)?, request)
+                .await;
         }
         let retry_owner = if matches!(
             request.target.address.action.as_str(),
             person_device_context::STATUS | person_device_context::DISTILL
-        ) && let CallerAuth::Device(certificate) = auth
-            && let Some(person) = Self::direct_person_device(
-                tilo_workspace_service::workspaces::providers::WorkspaceCall {
-                    workspace: workspace_id,
-                    caller,
-                    certificate,
-                },
-            )
+        ) && let Some(person) = call.and_then(Self::direct_person_device)
             && self.owns_private_workspace(&person, workspace).await
         {
             Some(workspace)
         } else {
             None
         };
-        self.invoke_device_context_action(&resolved.caller, Some(workspace), retry_owner, request)
+        self.invoke_device_context_action(&resolved.caller, call, retry_owner, request)
             .await
     }
 
@@ -2757,6 +2846,7 @@ mod tests {
             clear_disabled: false,
             transfer: None,
             base_hash: None,
+            scan_revision: None,
             sections: DeviceContextSections {
                 notes: Some(vec![person_device_context::NoteItem {
                     origin: None,
@@ -3398,6 +3488,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn withdrawing_one_source_keeps_unrelated_scans_and_conditional_changes_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let target = (person, Some("home"));
+        let (start, end) = transfer("purchase");
+        services
+            .sync_device_context(target, start.clone())
+            .await
+            .unwrap();
+        services
+            .sync_device_context(target, end.clone())
+            .await
+            .unwrap();
+
+        // A narrower ordinary scan withdraws Reminders too. An old sender
+        // can still update Notes or send a conditional delta on that base.
+        let mut notes = a_synced_device("mac-1");
+        notes.clear_disabled = true;
+        services
+            .sync_device_context(target, notes.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            services
+                .sync_device_context(target, start.clone())
+                .await
+                .unwrap_err(),
+            uploads::STALE_SCAN
+        );
+        let mut hidden = start;
+        hidden.enabled_sources = notes.enabled_sources.clone();
+        assert_eq!(
+            services
+                .sync_device_context(target, hidden)
+                .await
+                .unwrap_err(),
+            uploads::STALE_SCAN
+        );
+        assert!(services.sync_device_context(target, end).await.is_err());
+        notes.sections.notes.as_mut().unwrap()[0].title = "Second edition".into();
+        let accepted = services
+            .sync_device_context(target, notes.clone())
+            .await
+            .unwrap();
+        notes.clear_disabled = false;
+        notes.base_hash = Some(accepted.devices[0].content_hash.clone());
+        notes.sections.notes.as_mut().unwrap()[0].title = "Third edition".into();
+        let updated = services
+            .sync_device_context(target, notes.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            services.sync_device_context(target, notes).await.unwrap(),
+            updated
+        );
+        assert_ne!(
+            updated.devices[0].content_hash,
+            accepted.devices[0].content_hash
+        );
+        assert_eq!(updated.devices[0].present_sources, [ContextSource::Notes]);
+
+        services
+            .clear_device_context(target, ClearDeviceContext::default())
+            .await
+            .unwrap();
+        let empty = services.load_device_context_store(person).unwrap();
+        assert!(empty.devices.is_empty() && empty.receipts.is_empty() && empty.slots.is_empty());
+        assert!(empty.review_attempts.is_empty() && empty.upload_attempts.is_empty());
+        let meta = std::fs::read_to_string(services.device_context_meta_path(person)).unwrap();
+        for removed in [
+            "mac-1",
+            "purchase",
+            "Third edition",
+            &updated.devices[0].content_hash,
+        ] {
+            assert!(!meta.contains(removed));
+        }
+    }
+
+    #[tokio::test]
     async fn context_batches_commit_together_across_restart_and_retry() {
         let dir = tempfile::tempdir().unwrap();
         let (key, owner) = crate::fixtures::hosting_device();
@@ -3714,12 +3887,6 @@ mod tests {
 
     #[tokio::test]
     async fn withdrawal_discards_mixed_profile_reports_on_both_clear_and_rescan() {
-        let dir = tempfile::tempdir().unwrap();
-        let (key, owner) = crate::fixtures::hosting_device();
-        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
-        let services = PersonServices::of(host.workspaces());
-        let person = &owner.user_public_key;
-        let target = (person, None);
         let mut scan = a_synced_device("mac");
         scan.enabled_sources.push(ContextSource::Profile);
         scan.sections.profile = Some(person_device_context::ProfileData {
@@ -3729,6 +3896,13 @@ mod tests {
             ..Default::default()
         });
         for explicit in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (key, owner) = crate::fixtures::hosting_device();
+            let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+            let services = PersonServices::of(host.workspaces());
+            let person = &owner.user_public_key;
+            let target = (person, None);
+
             services
                 .sync_device_context(target, scan.clone())
                 .await
