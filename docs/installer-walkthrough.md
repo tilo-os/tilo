@@ -572,9 +572,14 @@ stays on this device. Choosing one makes its review visible in the workspace,
 including folder and account names, even before you copy anything.
 
 Match the name, operating system and drive to the profile you want. Use
-**Scan drives** if you connect another drive. Review the selected folders
-and choose any Thunderbird accounts, address books
-or calendars separately. **Bring in** starts the import.
+**Scan drives** if you connect another drive. Tilo preselects familiar
+folders. Choose **Clear selection** to start with nothing checked. Select
+any Thunderbird accounts, address books or calendars separately.
+
+Each folder listed separately has its own checkbox. For example, if
+**Outlook archives** appears under its own name, selecting **Documents**
+leaves those archives behind unless you select them too. Check the selection
+count and **Who has access?** before choosing **Bring in**.
 
 On a Linux drive, Tilo checks the profile’s folder settings for names like
 **Dokumente** and paths like **Work/Notes**. Choosing **Work/Notes** copies

@@ -595,13 +595,27 @@ view review_audience() {
     }
 }
 
+/// Use the same person and drive as the picker. Only the scanning device
+/// knows the local list, so keep the recorded source for other devices.
+fn source_title(g: Migration) -> Text {
+    if g.source == "disk" and drives.device == g.device {
+        if let home = drives.homes.find(h -> h.path == g.handle) {
+            "{home.person} · {home.location}"
+        } else { g.title }
+    } else { g.title }
+}
+
+fn local_review(g: Migration) -> Bool {
+    g.state == .reviewed and (g.source == "browsers" or g.source == "disk")
+}
+
 /// A migration as a row: what the source is, where its run stands, and what it brought or why
 /// it failed.
 view migration_row(g: Migration) {
     let partial = g.state == .complete and not g.unreadable.is_empty()
     let brought = brought_said(g)
     ui.ListRow(
-        g.title,
+        source_title(g),
         secondary: if g.unavailable != "" {
             g.unavailable
         } else if g.state == .failed and g.failure != "" {
@@ -721,45 +735,51 @@ view migration_page(g: Migration) {
             let picking_drive = (g.state == .offered or switching)
                 and drive_provider(g.source) != ""
                 and g.unavailable == ""
-            if not picking_drive and g.state != .complete and g.state != .running {
-                stack(gap: .related) {
-                    let reviewing_browser = g.source == "browsers" and g.state == .reviewed
-                    text(
-                        if reviewing_browser { "Choose browser data" } else { g.title },
-                        role: .title,
-                    )
-                    if g.unavailable == "" {
-                        let destination = if let gov = workspace.access.governance {
-                            gov.name
-                        } else { "" }
-                        row(gap: .related, align: .center, wrap: true) {
-                            text(
-                                if reviewing_browser {
-                                    if destination == "" {
-                                        "Copy to this workspace"
-                                    } else { "Copy to {destination}" }
-                                } else if destination == "" {
-                                    "This workspace"
-                                } else { "Workspace: {destination}" },
-                                secondary: reviewing_browser,
-                            )
-                            ui.Link(
-                                "settings://workspace",
-                                label: if reviewing_browser {
-                                    "Who has access?"
-                                } else { "People and access" },
-                            )
+            let reviewing = local_review(g)
+            stack(gap: if reviewing { .related } else { .group }) {
+                if not picking_drive and g.state != .complete and g.state != .running {
+                    stack(gap: .related) {
+                        text(
+                            if not reviewing {
+                                source_title(g)
+                            } else if g.source == "disk" {
+                                "Choose what to copy"
+                            } else { "Choose browser data" },
+                            role: .title,
+                        )
+                        if g.unavailable == "" {
+                            let destination = if let gov = workspace.access.governance {
+                                gov.name
+                            } else { "" }
+                            row(gap: .related, align: .center, wrap: true) {
+                                text(
+                                    if reviewing {
+                                        if destination == "" {
+                                            "Copy to this workspace"
+                                        } else { "Copy to {destination}" }
+                                    } else if destination == "" {
+                                        "This workspace"
+                                    } else { "Workspace: {destination}" },
+                                    secondary: reviewing,
+                                )
+                                ui.Link(
+                                    "settings://workspace",
+                                    label: if reviewing {
+                                        "Who has access?"
+                                    } else { "People and access" },
+                                )
+                            }
                         }
                     }
                 }
-            }
-            if g.state == .offered or switching {
-                source_start(g, switching)
-            } else if not connecting {
-                migration_body(g)
-                if drive_provider(g.source) != "" and g.state != .running {
-                    ui.Button("Choose another drive", icon: .cloud, role: .plain) {
-                        on press: set(switching, true)
+                if g.state == .offered or switching {
+                    source_start(g, switching)
+                } else if not connecting {
+                    migration_body(g)
+                    if drive_provider(g.source) != "" and g.state != .running {
+                        ui.Button("Choose another drive", icon: .cloud, role: .plain) {
+                            on press: set(switching, true)
+                        }
                     }
                 }
             }
@@ -986,8 +1006,8 @@ view source_start(g: Migration, switching: State<Bool>) {
 /// what could not be read, and the runs that brought things in.
 view migration_body(g: Migration) {
     state details: Bool = false
-    let browser_review = g.source == "browsers" and g.state == .reviewed
-    stack(gap: .group) {
+    let reviewing = local_review(g)
+    stack(gap: if reviewing { .related } else { .group }) {
         if g.state == .complete or g.state == .running {
             stack(gap: .related) {
                 row(gap: .related, align: .center) {
@@ -1156,7 +1176,7 @@ view migration_body(g: Migration) {
                     }
                 }
             }
-        } else if not browser_review {
+        } else if not reviewing {
             run_status(g)
         }
         if g.refused != "" {
@@ -1181,7 +1201,7 @@ view migration_body(g: Migration) {
         }
         if g.state != .complete and g.state != .running {
             stack(gap: .related) {
-                if browser_review {
+                if reviewing {
                     let bookmarks = g.items.filter(x -> x.kind == "bookmarks")
                     let history = g.items.filter(x -> x.kind == "history")
                     if bookmarks.len() > 1 or history.len() > 1 {
@@ -1239,7 +1259,7 @@ view migration_body(g: Migration) {
                 }
             }
         }
-        if browser_review {
+        if reviewing {
             run_status(g)
         }
         if not g.runs.is_empty() and g.state != .running and (details or g.state != .complete) {
@@ -1519,7 +1539,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
 /// Where the run stands: its state, what it brought so far, and why it failed.
 view run_status(g: Migration) {
     stack(gap: .related) {
-        if g.source != "browsers" or g.state != .reviewed {
+        if not local_review(g) {
             row(gap: .related, wrap: true) {
                 ui.Badge(g.state.label(), tone: if g.state == .failed { .danger } else { .neutral })
                 if g.state != .reviewed and g.run_title != "" {
@@ -1529,6 +1549,22 @@ view run_status(g: Migration) {
             let label = source_label(g)
             if label != "" {
                 text(label, role: .caption, secondary: true)
+            }
+        }
+        if local_review(g) and not g.items.is_empty() {
+            // A profile groups the actual choices. Counting it as well would
+            // make one selected category look like two.
+            let parts = g.items.filter(
+                x -> x.kind != "browser-profile" and x.kind != "account-to-connect",
+            )
+            let selected = parts.filter(x -> x.chosen).len()
+            row(gap: .related, align: .center, wrap: true) {
+                text("{selected} of {parts.len()} selected", secondary: true, live: .polite)
+                if selected > 0 {
+                    ui.Button("Clear selection", role: .plain, size: .small) {
+                        on press: engine.choose(source: g.source, only: true)
+                    }
+                }
             }
         }
         // Remain visible beside the action even with a collapsed profile.
@@ -1578,12 +1614,15 @@ view item_row(g: Migration, x: Item) {
     if x.kind == "browser-profile" {
         text(x.title, role: .heading)
     } else if (g.source == "browsers" or g.source == "disk")
-        and (x.kind == "bookmarks"
+        and (x.kind == "folder"
+            or x.kind == "bookmarks"
             or x.kind == "history"
             or x.kind == "passwords"
             or x.kind == "sign-ins") {
         stack(gap: .tight) {
-            let category = if x.kind == "bookmarks" {
+            let category = if x.kind == "folder" {
+                x.title
+            } else if x.kind == "bookmarks" {
                 "Bookmarks"
             } else if x.kind == "history" {
                 "Browsing history"
@@ -1594,7 +1633,11 @@ view item_row(g: Migration, x: Item) {
                         on check: choose(g, x)
                     }
                 }
-                text("{x.count}", secondary: true, numeric: true)
+                if x.kind == "folder" {
+                    text("{x.count} {x.counts}", role: .caption, secondary: true, numeric: true)
+                } else {
+                    text("{x.count}", secondary: true, numeric: true)
+                }
             }
             if x.note != "" {
                 text(x.note, role: .caption, secondary: true)
