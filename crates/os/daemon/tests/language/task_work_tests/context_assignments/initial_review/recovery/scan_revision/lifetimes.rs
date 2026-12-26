@@ -185,7 +185,7 @@ fn an_independent_verified_phone_keeps_only_its_surviving_selection() {
 }
 
 #[test]
-fn a_phone_sync_does_not_strand_a_signed_mac_prefix() {
+fn a_new_pending_phone_has_no_continuity_with_the_sealed_prefix() {
     host::run(|host| async move {
         let mac = Mac::pair(&host).await;
         let owner = mac.connect(&host).await;
@@ -210,10 +210,13 @@ fn a_phone_sync_does_not_strand_a_signed_mac_prefix() {
             )
             .await;
         assert_eq!(revision(&host, &mac, &owner).await, initial);
-        let result = mac
-            .ask(&host, &owner, context::SYNC, batches.remove(0))
-            .await;
-        assert_eq!(result["devices"].as_array().unwrap().len(), 2);
+        assert!(matches!(
+            mac.send(host.workspace(), &owner, context::SYNC, batches.remove(0))
+                .await,
+            Err(ActionCallError::Refused { .. })
+        ));
+        let result = status(&host, &mac, &owner).await;
+        assert_eq!(result["devices"].as_array().unwrap().len(), 1);
         assert_eq!(base(&result, "iphone"), base(&other, "iphone"));
         close(reader).await;
         close(owner).await;
@@ -293,6 +296,89 @@ fn clearing_a_different_selection_leaves_the_staged_transfer_intact() {
                 .len(),
             2
         );
+        close(owner).await;
+    });
+}
+
+#[test]
+fn a_mac_prefix_waits_for_the_paid_phone_answer_then_finishes_once() {
+    use super::super::super::reviewed;
+    use super::super::{
+        limits::InFlight,
+        selection::{finish_intro, hold, learned_once, quick},
+    };
+    host::run(|host| async move {
+        let (mac, owner, script) = Box::pin(before_scan(&host)).await;
+        finish_intro(&owner).await;
+        let mobile = Mac::pair(&host).await;
+        let reader = mobile.connect(&host).await;
+        mac.ask(&host, &owner, context::SYNC, scan(true).remove(0))
+            .await;
+        mac.ask(&host, &owner, context::CLEAR, json!({})).await;
+        quick(&script);
+        mobile
+            .ask(
+                &host,
+                &reader,
+                context::SYNC,
+                phone("iphone-main", "Europe/Berlin"),
+            )
+            .await;
+        reviewed(&host).await;
+        assert_eq!(balance(&host), (1, 0));
+        hold(&host, &mac, &owner).await;
+        let initial = revision(&host, &mac, &owner).await;
+        let mut parts = scan(true);
+        for part in &mut parts {
+            part["scanRevision"] = initial.clone();
+        }
+        mac.ask(&host, &owner, context::SYNC, parts.remove(0)).await;
+        let last = parts.remove(0);
+        let gate = Arc::new(InFlight {
+            script: script.clone(),
+            at: 2,
+            started: tokio::sync::Notify::new(),
+            resume: tokio::sync::Notify::new(),
+        });
+        quick(&script);
+        PersonServices::of(host.daemon().workspaces()).answer_models_with(gate.clone());
+        mobile
+            .ask(
+                &host,
+                &reader,
+                context::SYNC,
+                phone("iphone-main", "Europe/Paris"),
+            )
+            .await;
+        tilo_test_env::within("the second phone handoff", gate.started.notified()).await;
+        let pending = status(&host, &mac, &owner).await;
+        assert_eq!(pending["scanRevision"], initial);
+        assert_eq!(pending["devices"][0]["distillationPending"], true);
+        assert!(matches!(
+            mac.send(host.workspace(), &owner, context::SYNC, last.clone())
+                .await,
+            Err(ActionCallError::Refused { .. })
+        ));
+        gate.resume.notify_one();
+        reviewed(&host).await;
+        let settled = status(&host, &mac, &owner).await;
+        assert_eq!(settled["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(base(&settled, "iphone-main"), base(&pending, "iphone-main"));
+        assert_eq!(balance(&host), (2, 0));
+        assert_eq!(script.asked().len(), 2);
+        // Receiver proof only. The client discards its proof on refusal.
+        studio_review(&script);
+        let final_request = mac.signed(host.workspace(), context::SYNC, &last);
+        accepted(&owner, &final_request).await;
+        learned_once(&host, &owner, &script, 2).await;
+        close(reader).await;
+        close(owner).await;
+        restart(&host, &script).await;
+        let owner = mac.connect(&host).await;
+        let receipt = accepted(&owner, &final_request).await;
+        assert_eq!(receipt["distillationPending"], false);
+        assert_eq!(balance(&host), (9, 0));
+        assert_eq!(script.asked().len(), 9);
         close(owner).await;
     });
 }

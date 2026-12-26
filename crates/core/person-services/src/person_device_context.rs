@@ -2326,6 +2326,9 @@ impl PersonServices {
         validate_incoming_sections(&args.sections)?;
         let guard = DeviceContextWrite::acquire(person).await;
         let current = self.load_device_context_store(person)?;
+        // Observe the active primary before the final live signer check.
+        // This read grants no permission to dispatch a model.
+        let primary = self.scan_primary(person, workspace, &current, &args).await;
         let verified = match invocation {
             Some((call, request)) => {
                 let proof = self.signed_context_owner(call, request).await;
@@ -2351,22 +2354,18 @@ impl PersonServices {
             None => None,
         };
         let observed = if args.scan_revision.is_some() {
-            Some(
-                self.scan_revision(&current, verified.as_ref())
+            Some(uploads::Observation {
+                revision: self
+                    .scan_revision(&current, verified.as_ref())
                     .ok_or(uploads::STALE_SCAN)?,
-            )
+                primary,
+            })
         } else {
             None
         };
         let signer = verified.map(|(owner, _)| owner.device_public_key);
-        let Some(scan) = self.receive_context(
-            person,
-            workspace,
-            &current,
-            args,
-            observed.as_deref(),
-            signer,
-        )?
+        let Some(scan) =
+            self.receive_context(person, workspace, &current, args, observed.as_ref(), signer)?
         else {
             return self.device_status(person);
         };

@@ -260,3 +260,5 @@ async fn an_ordinary_earlier_device_needs_no_lease_but_a_retired_one_cannot_writ
     assert_eq!(attempt.state, initial::State::Fresh);
     assert!(!attempt.profile && attempt.profile_sender.is_none());
 }
+
+mod overlap;

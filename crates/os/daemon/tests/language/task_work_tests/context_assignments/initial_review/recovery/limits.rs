@@ -111,11 +111,11 @@ fn changing_the_limit_never_promotes_a_choice_or_starts_a_review() {
 }
 
 // Pause a real protected handoff, leaving its measured response outstanding.
-struct InFlight {
-    script: Arc<ScriptedProvider>,
-    at: usize,
-    started: Notify,
-    resume: Notify,
+pub(super) struct InFlight {
+    pub(super) script: Arc<ScriptedProvider>,
+    pub(super) at: usize,
+    pub(super) started: Notify,
+    pub(super) resume: Notify,
 }
 
 impl ModelProvider for InFlight {

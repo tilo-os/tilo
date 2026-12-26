@@ -167,7 +167,7 @@ pub(super) enum OwnerFailure {
 }
 
 impl PersonServices {
-    fn analysis_host(&self) -> Result<Arc<dyn ReviewConsent>, AnalysisHold> {
+    pub(super) fn analysis_host(&self) -> Result<Arc<dyn ReviewConsent>, AnalysisHold> {
         self.inner
             .device_context_runtime
             .review_consent

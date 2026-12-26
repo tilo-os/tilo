@@ -9,7 +9,7 @@ use tilo_actions::remote::person_device_context::{
     MAX_TRANSFER_BATCHES, PARTIAL_UPLOAD_HASH, SyncDeviceContext, is_valid_device_id,
 };
 
-use super::scans::Writer;
+use super::scans::{Slot, Writer};
 use super::selection::Selection;
 use super::{DeviceContextStore, MAX_DEVICE_SECTIONS_BYTES, PersonServices, merge_sections};
 
@@ -232,7 +232,8 @@ fn matches_prefix(
 #[derive(Serialize, Deserialize)]
 struct Upload {
     workspace: Option<String>,
-    /// The previously committed data this delta applies to.
+    /// The prior device base. A revised Mac prefix can also bind the
+    /// active primary and eligible independent writers to this same check.
     base: Option<String>,
     first: SyncDeviceContext,
     receipt: Receipt,
@@ -277,6 +278,13 @@ fn check_sender(
     Ok(())
 }
 
+/// Short-lived reads under the section lock. Only the signed revision
+/// travels with the scan. The primary is never accepted from a client.
+pub(super) struct Observation {
+    pub revision: String,
+    pub primary: Option<String>,
+}
+
 impl Upload {
     fn signer(&self) -> Option<[u8; 32]> {
         self.selection.map(|s| s.signer).or(self.sender)
@@ -284,6 +292,123 @@ impl Upload {
 
     fn writer(&self) -> Option<Writer> {
         Some(Writer::new(self.workspace.as_deref()?, &self.signer()?))
+    }
+
+    fn same_transfer(&self, workspace: Option<&str>, args: &SyncDeviceContext) -> bool {
+        self.workspace.as_deref() == workspace
+            && self.first.transfer.as_ref().map(|t| t.count)
+                == args.transfer.as_ref().map(|t| t.count)
+            && self.first.base_hash == args.base_hash
+            && self.first.device_id == args.device_id
+            && self.first.platform == args.platform
+            && self.first.os_version == args.os_version
+            && self.first.device_name == args.device_name
+            && self.first.enabled_sources == args.enabled_sources
+            && !overlap(&self.first.sections, &args.sections)
+    }
+
+    // A publisher retires the previous generation. Under the same lock as
+    // ReviewDispatch::start, only a single unclaimed ordinary update may
+    // cross this prefix. A prepared worker will then lose its old claim.
+    fn matches_base(
+        &self,
+        state: &DeviceContextStore,
+        base: Option<&str>,
+        observation: Option<&Observation>,
+    ) -> bool {
+        let ordinary = self.base.as_deref() == base;
+        if self.first.platform != "macos"
+            || !self.first.clear_disabled
+            || self.first.base_hash.is_some()
+        {
+            return ordinary;
+        }
+        let pending = state.devices.values().any(|d| {
+            d.device_id != self.first.device_id && d.distillation_pending && d.platform == "ios"
+        });
+        if !pending && ordinary {
+            // Includes historical prefixes with no independent writer proof.
+            return true;
+        }
+        self.overlap_base(state, base, observation)
+            .is_some_and(|bound| self.base.as_ref() == Some(&bound))
+    }
+
+    /// The sealed prefix binds the selection and authenticated writer, never
+    /// the phone's content or its hash. A new label, different key or primary
+    /// cannot stand in for the one present when the first part was sealed.
+    fn overlap_base(
+        &self,
+        state: &DeviceContextStore,
+        base: Option<&str>,
+        observation: Option<&Observation>,
+    ) -> Option<String> {
+        let observation = observation?;
+        let primary = observation.primary.as_deref()?;
+        let transfer = self.first.transfer.as_ref()?;
+        let mac = self.writer()?;
+        if self.selection.is_none() || !state.review_attempts.is_empty() || state.single_review() {
+            return None;
+        }
+        let mut phones = Vec::new();
+        let mut pending = false;
+        for device in state
+            .devices
+            .values()
+            .filter(|d| d.device_id != self.first.device_id)
+        {
+            let id = &device.device_id;
+            if device.platform != "ios" {
+                if device.distillation_pending {
+                    return None;
+                }
+                continue;
+            }
+            let Slot::Live {
+                writer: Some(writer),
+                published,
+                ..
+            } = state.slots.get(id)?
+            else {
+                return None;
+            };
+            let attempt = state.attempt(device)?;
+            if *writer == mac || attempt.legacy || attempt.workspace != self.workspace {
+                return None;
+            }
+            if device.distillation_pending {
+                // A waiting phone at part zero cannot be its own prior proof.
+                let (prior, sources) = attempt.reviewed.as_ref()?;
+                if self.receipt.batches.is_empty()
+                    || pending
+                    || *published != state.publication.generation
+                    || !state.dispatchable(device, self.workspace.as_deref())
+                    || attempt.state != super::initial::State::Fresh
+                    || attempt.profile
+                    || attempt.profile_sender.is_some()
+                    || attempt.eligibility.is_some()
+                    || prior == &device.content_hash
+                    || sources != &device.present_sources
+                {
+                    return None;
+                }
+                pending = true;
+            } else if device.distilled_hash.is_empty()
+                || device.distilled_hash != device.content_hash
+            {
+                return None;
+            }
+            phones.push((id, writer, &device.enabled_sources, &device.present_sources));
+        }
+        if phones.is_empty() {
+            return None;
+        }
+        let mut hash = blake3::Hasher::new_derive_key("tilo context multipart base v1");
+        hash.update(
+            &serde_json::to_vec(&(&observation.revision, &transfer.id, base, primary, phones))
+                .ok()?,
+        );
+        Some(hash.finalize().to_hex().to_string())
     }
 
     // Publication precedes removal of the penultimate batch. A crash in that
@@ -550,6 +675,27 @@ fn overlap(first: &DeviceContextSections, next: &DeviceContextSections) -> bool 
 }
 
 impl PersonServices {
+    pub(super) async fn scan_primary(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+        state: &DeviceContextStore,
+        args: &SyncDeviceContext,
+    ) -> Option<String> {
+        if args.scan_revision.is_none()
+            || args.platform != "macos"
+            || args.transfer.is_none()
+            || !state.devices.values().any(|d| d.platform == "ios")
+        {
+            return None;
+        }
+        self.analysis_host()
+            .ok()?
+            .profile_activation(workspace?, person)
+            .await
+            .ok()
+    }
+
     pub(super) fn uploads_dir(&self, person: &[u8; 32]) -> PathBuf {
         self.device_context_blob_dir(person).join("uploads")
     }
@@ -735,7 +881,7 @@ impl PersonServices {
         workspace: Option<&str>,
         current: &DeviceContextStore,
         args: SyncDeviceContext,
-        observed: Option<&str>,
+        observation: Option<&Observation>,
         signer: Option<[u8; 32]>,
     ) -> Result<Option<Completed>, String> {
         let name = super::blob_name(&args.device_id);
@@ -759,6 +905,7 @@ impl PersonServices {
             .zip(signer)
             .map(|(scope, key)| Writer::new(scope, &key));
         let base = delta_base(current, &args)?;
+        let observed = observation.map(|o| o.revision.as_str());
         check_scan(current, &args, observed, writer)?;
         let mut upload = self.read_upload(person, &name)?;
         check_sender(current, upload.as_ref(), &args.device_id, workspace, signer)?;
@@ -770,23 +917,12 @@ impl PersonServices {
                 if staged.receipt.replay(index, &hash)? {
                     return Ok(None);
                 }
-                if index != staged.receipt.batches.len()
-                    || staged
-                        .first
-                        .transfer
-                        .as_ref()
-                        .is_none_or(|t| t.count != part.count)
-                    || staged.workspace.as_deref() != workspace
-                    || staged.base != base
-                    || staged.first.base_hash != args.base_hash
-                    || staged.first.device_id != args.device_id
-                    || staged.first.platform != args.platform
-                    || staged.first.os_version != args.os_version
-                    || staged.first.device_name != args.device_name
-                    || staged.first.enabled_sources != args.enabled_sources
-                    || overlap(&staged.first.sections, &args.sections)
+                if index != staged.receipt.batches.len() || !staged.same_transfer(workspace, &args)
                 {
                     return Err(OUT_OF_SEQUENCE.to_owned());
+                }
+                if !staged.matches_base(current, base.as_deref(), observation) {
+                    return Err(STALE_BASE.to_owned());
                 }
             } else if part.index == 0 {
                 upload = None;
@@ -815,7 +951,11 @@ impl PersonServices {
             u.first.content_hash = args.content_hash;
             u
         } else {
-            self.begin_upload(person, workspace, signer, base, args)
+            let mut first = self.begin_upload(person, workspace, signer, base, args);
+            if let Some(bound) = first.overlap_base(current, first.base.as_deref(), observation) {
+                first.base = Some(bound);
+            }
+            first
         };
         if update.receipt.batches.len() >= MAX_TRANSFER_BATCHES as usize {
             return Err(OUT_OF_SEQUENCE.to_owned());

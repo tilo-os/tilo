@@ -12,11 +12,11 @@ fn phone() -> Value {
         "sections":{"notes":[{"title":"Phone note","excerpt":PHONE}]}})
 }
 
-fn quick(script: &ScriptedProvider) {
+pub(super) fn quick(script: &ScriptedProvider) {
     script.then(Reply::text(r#"{"callsToAction":[]}"#).costing(1));
 }
 
-async fn finish_intro(owner: &Member) {
+pub(super) async fn finish_intro(owner: &Member) {
     call(
         owner,
         person_day::target(person_day::FINISH_INTRO),
@@ -25,14 +25,19 @@ async fn finish_intro(owner: &Member) {
     .await;
 }
 
-async fn hold(host: &Host, mac: &Mac, owner: &Member) {
+pub(super) async fn hold(host: &Host, mac: &Mac, owner: &Member) {
     let status = mac
         .ask(host, owner, context::DISTILL, json!({"holdIntro":true}))
         .await;
     assert_eq!(status["introHeld"], true);
 }
 
-async fn learned_once(host: &Host, owner: &Member, script: &ScriptedProvider, prior: usize) {
+pub(super) async fn learned_once(
+    host: &Host,
+    owner: &Member,
+    script: &ScriptedProvider,
+    prior: usize,
+) {
     reviewed(host).await;
     let asked = script.asked();
     assert_eq!(asked.len(), prior + 7);
