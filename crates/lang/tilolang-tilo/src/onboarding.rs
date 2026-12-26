@@ -69,7 +69,7 @@ mod tests {
     /// Setup's words promise only what is true: the code comes from Settings on the other
     /// device and is typed here (no link), a host desktop's setup replaces neither the Linux login
     /// nor an online account and claims no signing it does not do, and no typed glyph stands in
-    /// for layout.
+    /// for a leading icon. An arrow inside a Settings path separates menu choices.
     #[test]
     fn setups_words_say_what_is_true() {
         let source = super::FILES[0].1;
@@ -90,7 +90,9 @@ mod tests {
         assert!(host.contains("not all cryptographically signed"));
         for glyph in ['•', '·', '→', '—', '✓', '★'] {
             assert!(
-                !words.iter().any(|line| line.contains(glyph)),
+                !words
+                    .iter()
+                    .any(|line| line.trim_start().starts_with(glyph)),
                 "{glyph:?} used as layout"
             );
         }
