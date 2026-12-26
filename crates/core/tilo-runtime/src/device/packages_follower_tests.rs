@@ -1471,6 +1471,26 @@ fn book(stamp: collab_types::Stamp) -> collab_types::store::wire::Command {
 // from the Store, so the store judges the edit by the actions the app now runs.
 #[test]
 fn a_package_installed_from_its_file_saves_and_its_edit_is_undone() {
+    tilo_test_env::in_own_process(
+        module_path!(),
+        "a_package_installed_from_its_file_saves_and_its_edit_is_undone",
+        || {
+            let process = tilo_clock::testing::OwnProcess::of_a_test_in_its_own_process();
+            install_file_and_undo_edit(process);
+        },
+    );
+}
+
+// The device records whole seconds and the workspace wins a tie.
+// The file installer reads the clock on its own thread.
+fn next_install_second(process: tilo_clock::testing::OwnProcess) -> tilo_clock::testing::WallHold {
+    let later = tilo_clock::wall()
+        .checked_add(std::time::Duration::from_secs(1))
+        .expect("the next second fits the clock");
+    tilo_clock::testing::hold_wall_everywhere(process, later)
+}
+
+fn install_file_and_undo_edit(process: tilo_clock::testing::OwnProcess) {
     use collab_types::store::wire::{Command, Reply};
 
     const APP: &str = "so.tilo.installed-from-a-file";
@@ -1519,25 +1539,26 @@ fn a_package_installed_from_its_file_saves_and_its_edit_is_undone() {
 
     // The person's rebuild, installed here from its file.
     let rebuilt = author_carrying(APP, "1.0.0", Some(SPELLED));
-    let applied = install_file(dir.path(), &cache, &rebuilt);
-    assert!(applied.is_ok(), "the rebuild installs: {applied:?}");
+    {
+        let _clock = next_install_second(process);
+        install_file(dir.path(), &cache, &rebuilt).expect("the rebuild installs");
+    }
     let installed = release_of(APP, "1.0.0", &rebuilt).package;
     assert_ne!(installed, release.package, "the rebuild is another package");
 
     tilo_rt::app()
         .block_on(cache.keep_named(&workspaces, &workspace, &mut super::Fetches::default()))
         .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let started = std::time::Instant::now();
     while running(&workspaces, &workspace, APP).package != installed {
         assert!(
-            std::time::Instant::now() < deadline,
+            started.elapsed() < std::time::Duration::from_secs(60),
             "the workspace moves to the package installed here"
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 
-    let saved = spell("spelled");
-    assert!(saved.is_ok(), "the edit saves: {saved:?}");
+    spell("spelled").expect("the edit saves");
     let history = write(Command::Versions {
         kind: "sheets.book".to_owned(),
         id: "book".to_owned(),
