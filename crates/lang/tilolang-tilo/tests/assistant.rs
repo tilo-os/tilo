@@ -222,6 +222,53 @@ fn setup_tracks_the_destination_without_adding_it_to_the_question() {
 }
 
 #[test]
+fn setup_shows_pending_identity_records_locally_before_an_import() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, false);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    let sent = provider_host(&ada);
+    let starter = button_in(&mut open, "Help me set up Tilo");
+    open.fire(&starter, "press").unwrap();
+    open.poll_patches().unwrap();
+    let question = open.bound_value(&key_of(&open, "ui.RichInput"));
+    let recent = "Review recent changes";
+    assert!(!shown(&mut open).iter().any(|line| line.contains(recent)));
+
+    let publish = |value: &Json| reading(&ada, "session:devices", "so.tilo.device#Devices", value);
+    let mut devices = json!({
+        "signed_in": true,
+        "arriving": [{
+            "device": "02".repeat(32), "label": "Ada’s desktop", "keys": true, "records": 3
+        }]
+    });
+    publish(&devices);
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "receive your keys");
+    assert_shows(&mut open, recent);
+
+    devices["arriving"][0]["keys"] = json!(false);
+    publish(&devices);
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "can’t open some of your records yet");
+    assert_eq!(open.bound_value(&key_of(&open, "ui.RichInput")), question);
+    assert!(sent.calls().is_empty());
+    activate_row(&mut open, recent);
+    assert!(
+        sent.last_args("open-app")
+            .contains(&("app".to_owned(), Value::text("so.tilo.activity")))
+    );
+
+    devices["signed_in"] = json!(false);
+    publish(&devices);
+    open.poll_patches().unwrap();
+    for line in shown(&mut open) {
+        assert!(!line.contains(recent) && !line.contains("your records yet"));
+    }
+    assert_eq!(sent.calls().len(), 1);
+}
+
+#[test]
 fn setup_shortcuts_open_the_chosen_destination_without_a_model_or_a_send() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     models(&ada, false);
