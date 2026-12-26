@@ -268,7 +268,21 @@ final review screen. Either shortcut opens **Settings**. In **Devices and
 access**, choose **Back up**.
 Save the encrypted file on a different drive you can reach after installation.
 Keep the passphrase separately and wait for Tilo to verify the file.
-The backup holds your identity. It doesn't contain your files.
+This backup restores your identity. Save your files separately.
+
+If you signed in while setting up this computer, the final review offers
+**Back up your files**. This opens **Backups**. Opening the app doesn’t
+start a backup.
+
+1. Choose **Set up a backup** or open an existing plan. Choose a different
+   drive or cloud storage that you can reach after installation.
+2. Check **What it keeps**. Make sure the plan includes what you imported.
+3. Choose **Back up now**, wait for it to finish, then choose **Check**.
+   Resolve any errors before installing.
+
+Keep a separate copy of anything still outside Tilo, including files you
+haven’t imported. Keep the original drive until you can open your files
+on the new system.
 
 At first login, choose **Use my existing Tilo identity → Restore from a backup**.
 Open the saved file and enter its passphrase. If you still have a signed-in

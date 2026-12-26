@@ -17,6 +17,7 @@ pub(super) enum DestinationApp {
     Migrations,
     Accounts,
     IdentityBackup,
+    WorkspaceBackups,
 }
 
 impl DestinationApp {
@@ -25,6 +26,7 @@ impl DestinationApp {
             Self::Migrations => "tilo://open#/me/so.tilo.migrate",
             Self::Accounts => "settings://accounts",
             Self::IdentityBackup => "settings://devices_sync",
+            Self::WorkspaceBackups => "tilo://open#/me/so.tilo.backups",
         }
     }
 }
@@ -280,6 +282,9 @@ impl SignIn {
                         DestinationApp::Migrations => "installer-migrate-open-failed",
                         DestinationApp::Accounts => "installer-migrate-accounts-failed",
                         DestinationApp::IdentityBackup => "installer-migrate-backup-failed",
+                        DestinationApp::WorkspaceBackups => {
+                            "installer-review-workspace-backup-failed"
+                        }
                     }));
                     self.status_is_error = true;
                 }
@@ -324,19 +329,28 @@ impl InstallerPreview {
         self.field_values[0].set(String::new());
     }
 
-    /// A new identity belongs to the running host. The install profile carries no key.
-    pub(super) fn review_needs_backup(&self) -> bool {
+    /// The install profile carries neither the host's identity nor its workspace data.
+    pub(super) fn review_offers_backups(&self) -> bool {
         self.live
             && self.journey.page == Page::Review
             && self.journey.destination == Some(Destination::Computer)
             && self.sensitive_handoff_deferred()
             && self.sign_in.signed_in
-            && self.sign_in.arrival == Some(Arrival::New)
+    }
+
+    pub(super) fn review_needs_identity_backup(&self) -> bool {
+        self.review_offers_backups() && self.sign_in.arrival == Some(Arrival::New)
     }
 
     pub(super) fn backup_reminder(&self) -> ui::widget::Column {
-        let row = self.migration_row(DestinationApp::IdentityBackup);
-        self.with_migration_status(layout::related().push(Box::new(row)))
+        let mut rows = layout::related();
+        if self.review_needs_identity_backup() {
+            rows = rows.push(Box::new(self.migration_row(DestinationApp::IdentityBackup)));
+        }
+        rows = rows.push(Box::new(
+            self.migration_row(DestinationApp::WorkspaceBackups),
+        ));
+        self.with_migration_status(rows)
     }
 
     pub(super) fn migrate_content(&self) -> ui::widget::Column {
@@ -385,6 +399,13 @@ impl InstallerPreview {
                 "installer.migrate.backup",
                 InstallerPreviewEffect::OpenIdentityBackupSettings,
             ),
+            DestinationApp::WorkspaceBackups => (
+                Icon::HardDrive,
+                "installer-review-workspace-backup",
+                "installer-review-workspace-backup-help",
+                "installer.review.workspace-backup",
+                InstallerPreviewEffect::OpenWorkspaceBackups,
+            ),
             DestinationApp::Migrations => (
                 Icon::Layers,
                 "installer-migrate-open",
@@ -405,7 +426,7 @@ impl InstallerPreview {
             .two_line_title()
             .emphasized(true)
             .secondary(t(description))
-            .secondary_lines(6)
+            .secondary_lines(4)
             .disclosure()
             .with_enabled(!busy);
         if self.live && !busy {
@@ -461,7 +482,7 @@ impl InstallerPreview {
             .icon(icon)
             .two_line_title()
             .secondary(description)
-            .secondary_lines(5)
+            .secondary_lines(4)
             .emphasized(true)
             .disclosure()
             .on_activate(move || {
@@ -492,7 +513,7 @@ fn device_login_keeps_the_ticket_out_of_arguments_and_refusal_messages() {
 }
 
 #[test]
-fn declined_settings_launch_preserves_login_and_allows_another_choice() {
+fn declined_app_launch_preserves_login_and_allows_another_choice() {
     for (destination, failure) in [
         (
             DestinationApp::Accounts,
@@ -501,6 +522,10 @@ fn declined_settings_launch_preserves_login_and_allows_another_choice() {
         (
             DestinationApp::IdentityBackup,
             "installer-migrate-backup-failed",
+        ),
+        (
+            DestinationApp::WorkspaceBackups,
+            "installer-review-workspace-backup-failed",
         ),
     ] {
         let mut sign_in = SignIn::default();

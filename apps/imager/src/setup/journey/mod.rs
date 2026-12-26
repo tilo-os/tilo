@@ -152,6 +152,9 @@ pub enum InstallerPreviewEffect {
     /// Open Devices in Settings. Only the person can choose to export an encrypted backup.
     #[effect(kind = "outside", returns)]
     OpenIdentityBackupSettings,
+    /// Open Backups for review. The person chooses what to save and where.
+    #[effect(kind = "outside", returns)]
+    OpenWorkspaceBackups,
     /// Set this device's name.
     #[effect(kind = "outside", returns)]
     SetPreviewDeviceName { value: String },
@@ -737,8 +740,9 @@ impl InstallerPreview {
             }
             "open-migrations" | "open-accounts" => page == Page::Migrate && self.live,
             "open-identity-backup-settings" => {
-                (page == Page::Migrate && self.live) || self.review_needs_backup()
+                (page == Page::Migrate && self.live) || self.review_needs_identity_backup()
             }
+            "open-workspace-backups" => self.review_offers_backups(),
             "set-preview-device-name" => page == Page::Devices || page == Page::Machine,
             "check-storage" => page == Page::Storage && self.live,
             "toggle-storage-details" => page == Page::Storage && self.direct_route_enabled(),
@@ -918,6 +922,7 @@ impl InstallerPreview {
                     | InstallerPreviewEffect::OpenMigrations
                     | InstallerPreviewEffect::OpenAccounts
                     | InstallerPreviewEffect::OpenIdentityBackupSettings
+                    | InstallerPreviewEffect::OpenWorkspaceBackups
             )
         {
             return Err("installer-migrate-busy");
@@ -1084,6 +1089,9 @@ impl InstallerPreview {
             InstallerPreviewEffect::OpenAccounts => {
                 self.sign_in.open(migrate::DestinationApp::Accounts)?
             }
+            InstallerPreviewEffect::OpenWorkspaceBackups => self
+                .sign_in
+                .open(migrate::DestinationApp::WorkspaceBackups)?,
             InstallerPreviewEffect::OpenIdentityBackupSettings => {
                 self.sign_in.open(migrate::DestinationApp::IdentityBackup)?
             }
@@ -1996,6 +2004,7 @@ impl InstallerPreview {
             InstallerPreviewEffect::OPEN_MIGRATIONS,
             InstallerPreviewEffect::OPEN_ACCOUNTS,
             InstallerPreviewEffect::OPEN_IDENTITY_BACKUP_SETTINGS,
+            InstallerPreviewEffect::OPEN_WORKSPACE_BACKUPS,
         ] {
             if !self.effect_page_admitted(action.id()) {
                 continue;
