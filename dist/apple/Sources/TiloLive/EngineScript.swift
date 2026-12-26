@@ -482,7 +482,7 @@ public enum EngineScript {
       // it is in (web/native-host.mjs): its asks of the workspace's host as the person on this
       // device. It is kept in this script's own scope and on no global, and only the first of
       // a document is taken, so nothing that runs later puts another in its place.
-      let device, fullReview = false;
+      let device, fullReview = false, legacyReview = false;
       Object.defineProperty(globalThis, 'tiloNativeHost', {value: Object.freeze({
         // What this device is called where its person lets it in: the app's name for it.
         name: %DEVICE%,%SIMULATOR_SAYS%
@@ -490,6 +490,10 @@ public enum EngineScript {
           if (device || !entry || typeof entry.invoke !== 'function') return;
           device = entry;
           fullReview = entry.analysisFullVersion === 3;
+          // The old peer publishes this fixed capability only on an admitted
+          // device. Missing or unfamiliar versions alone prove nothing.
+          legacyReview = Object.isFrozen(entry) && !('analysisFullVersion' in entry) &&
+            Object.getOwnPropertyDescriptor(entry, 'analysisOnceVersion')?.value === 1;
         },
       })});
       // The pass is this engine's own: the engine made it and hands it in with every ask of
@@ -565,6 +569,12 @@ public enum EngineScript {
             return unknown(provider, action);
           }
           if (learning) {
+            // This local result describes only the loaded page. It is never a
+            // decision from the host, a submission result or an origin proof.
+            if (legacyReview && owner && sameSession(owner) && action === 'analysis-offer' &&
+                argument?.version === 3 && Object.keys(argument).length === 1 && hidden == null) {
+              return JSON.stringify({error: {code: 'legacy_analysis_page'}});
+            }
             if (!owner || !fullReview || device.analysisFullVersion !== 3 || argument?.version !== 3) return unknown(provider, action);
             const count = Object.keys(argument).length;
             if (action === 'analysis-offer' ? count !== (originCheck ? 2 : 1) || hidden != null :

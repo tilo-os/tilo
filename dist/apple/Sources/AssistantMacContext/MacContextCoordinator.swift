@@ -1141,7 +1141,14 @@ public final class MacContextCoordinator {
         guard attempted != nil || MacLearningOffer.pending(status) != nil else { return false }
         if let offer = learningOffer, offer.matches(status), Date.now < offer.displayed.expires { return true }
         if learningOffer != nil { discardLearning() }
-        let result = try? await scope.learning(using: engine)
+        let result: FullAnalysisResult?
+        var legacyPage = false
+        do {
+            result = try await scope.learning(using: engine)
+        } catch TiloEngine.Problem.refused(code: "legacy_analysis_page", reason: _) {
+            legacyPage = true
+            result = nil
+        } catch { result = nil }
         guard current == scope, statusRevision == revision else { return true }
         guard await verifyPrimary(), current == scope, statusRevision == revision else {
             if current == scope, statusRevision == revision { unavailable() }
@@ -1149,6 +1156,12 @@ public final class MacContextCoordinator {
         }
         if let attempted {
             acceptLearning(result, status: status, expected: attempted, in: scope)
+            return true
+        }
+        // A v1 page cannot attest to the same host across a navigation.
+        // Preserve the session and its drafts. Check status only reads again.
+        if legacyPage {
+            applyRemoteStatus(status, learning: .legacyPage)
             return true
         }
         // A pre-feature host can only provide the ordinary check or retry.

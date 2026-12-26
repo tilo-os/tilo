@@ -23,6 +23,7 @@ struct MacLearningCard: View {
                 .onDisappear { model.source.cancelMacLearning(review) }
             case .submitting: message(.learnSubmitting, .learnWaiting, busy: true)
             case .consumed: message(.learnConsumedTitle, .learnConsumed)
+            case .legacyPage: message(.learnLegacyTitle, .learnLegacy)
             case .held(let reason):
                 let (heading, detail) = reason.words
                 message(heading, detail)
@@ -31,8 +32,12 @@ struct MacLearningCard: View {
         }
         .font(.small125).lineHeight(.exact(points: 18)).foregroundStyle(Token.ink2).fixedSize(horizontal: false, vertical: true)
         .onChange(of: learning) {
-            guard case .held(let reason) = learning else { return }
-            let (heading, detail) = reason.words
+            let (heading, detail): (AssistantWords, AssistantWords)
+            switch learning {
+            case .held(let reason): (heading, detail) = reason.words
+            case .legacyPage: (heading, detail) = (.learnLegacyTitle, .learnLegacy)
+            default: return
+            }
             AccessibilityNotification.Announcement("\(heading.said). \(detail.said)").post()
         }
     }

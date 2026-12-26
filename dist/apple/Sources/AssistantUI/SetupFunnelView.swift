@@ -131,6 +131,7 @@ private struct SetupStepSurface: View {
     private var showsMacStep: Bool { model.setupBackStep.map { $0 == .macContext } ?? (model.setup == .ready && model.needsMacContextSetup) }
     private var verticalInset: CGFloat {
         #if os(macOS)
+        if showsMacStep, model.macContext.learning == .legacyPage { return 23 }
         // Give the picker room before it scrolls. The enclosing frame still centers a card that fits.
         if let step = model.setupBackStep { return step == .model && !model.models.isEmpty ? 8 : 28 }
         if case .needsModel = model.setup { return 8 }

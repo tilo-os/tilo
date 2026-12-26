@@ -41,5 +41,6 @@ package enum MacAnalysisHold: String, Decodable, Sendable {
 
 package enum MacLearning: Equatable, Sendable {
     case idle, offered(MacLearningReview), submitting, held(MacAnalysisHold), consumed, uncertain
+    case legacyPage
 }
 #endif

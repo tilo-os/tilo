@@ -58,6 +58,10 @@ final class MacOnboardingTests: XCTestCase {
                 try {
                   if (records.full) {
                     \(MacAnalysisPeer.start)
+                  } else if (records.legacy) {
+                    const {analysisFullVersion, ...entry} = device;
+                    entry.analysisOnceVersion = 1;
+                    tiloNativeHost.device(records.mutable ? entry : Object.freeze(entry));
                   } else tiloNativeHost.device(device);
                   location.hash = '#/w/press/so.tilo.chat';
                   Object.assign(document.documentElement.dataset,{arrival:'done',entry:'open'});
@@ -186,6 +190,102 @@ final class MacOnboardingTests: XCTestCase {
         XCTAssertFalse(visit.model.macContext.hasCompletedOnboardingStep)
         XCTAssertTrue(DesktopLayer(model: visit.model).setupRequired)
         try await visit.assertWrites(["create-agent", "set-assignments"])
+    }
+
+    private func paired(_ options: String) throws -> Visit {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set("studio", forKey: "TiloMacContextDeviceId")
+        defaults.set([String(repeating: "7d", count: 32), "Noor", "Press"], forKey: "TiloLivePerson")
+        defaults.set("/w/press", forKey: "TiloLiveRoute")
+        return try open("""
+            {created:true,held:true,stopped:true,failedProfile:true,
+             models:['request','task'].map(kind=>({kind,provider:'p',model:'cedar'})),\(options)}
+            """)
+    }
+
+    func testOnlyAnAdmittedLegacyPageExplainsReopeningAndNeverNavigates() async throws {
+        let visit = try paired("legacy:true")
+        defer { visit.close() }
+        let check = AssistantWords.checkAssistant.said
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        await visit.drive.until("older page") { visit.drive.shows(AssistantWords.learnLegacyTitle.said) }
+        XCTAssertTrue(visit.drive.shows(AssistantWords.learnLegacy.said))
+        XCTAssertNil(defaults.string(forKey: "TiloLiveChosenWorkspace"))
+        visit.engine.loads = { _ in XCTFail("Checking status must not repeat workspace discovery") }
+        let before = try await visit.run("records.own = 'elsewhere'; records.corrected = true; return String(ownReads)")
+        XCTAssertGreaterThan(try XCTUnwrap(Int(before)), 0)
+        visit.model.drafts[.main] = Draft(text: "Keep this draft")
+        visit.drive.press(check, role: "AXButton")
+        await visit.drive.until("unavailable status") { visit.drive.shows(AssistantWords.macUnavailable.said) }
+        XCTAssertFalse(visit.drive.shows(AssistantWords.learnLegacyTitle.said))
+        try await visit.run("records.corrected = false")
+        visit.drive.press(check, role: "AXButton")
+        await visit.drive.until("deliberate read after recovery") { visit.model.macContext.learning == .legacyPage }
+        let after = try await visit.run("return String(ownReads)")
+        XCTAssertEqual(before, after)
+        XCTAssertEqual(visit.model.drafts[.main]?.text, "Keep this draft")
+        XCTAssertEqual(visit.source.person?.workspaceID, "press")
+        let offered = try await visit.run("return String(!!records.askedLegacyPage)")
+        XCTAssertEqual(offered, "false")
+        for label in [approve, AssistantWords.tryAgain.said, AssistantWords.setupMacContinue.said, AssistantWords.setupFinish.said] {
+            XCTAssertFalse(visit.drive.has(label, role: "AXButton"))
+        }
+        try await visit.assertWrites([])
+    }
+
+    func testLegacyStatusPreservesAcknowledgedTurnAndAnswerArrivingDuringCheck() async throws {
+        let visit = try paired("legacy:true,turn:true")
+        defer { visit.close() }
+        let model = visit.model, check = AssistantWords.checkAssistant.said
+        await visit.drive.until("connected") { model.macContext.learning == .legacyPage && model.conversation(.main).isLoaded }
+        visit.engine.loads = { _ in XCTFail("An active turn must keep its page") }
+        model.drafts[.main] = Draft(text: "When is the exhibition?")
+        model.send(in: .main)
+        await visit.drive.until("acknowledged, awaiting answer") {
+            model.sendingTasks.isEmpty && model.sent[.main] == nil && model.waitsForTurn(.main)
+        }
+        model.drafts[.main] = Draft(text: "Unsaved follow-up")
+        try await visit.run("records.empty = true")
+        await visit.source.look()
+        XCTAssertNotNil(visit.source.feeds[.main]?.emptySince)
+        XCTAssertTrue(model.waitsForTurn(.main))
+        try await visit.run("""
+            records.empty = false;
+            window.waiting = new Promise(resolve=>window.checking=resolve);
+            window.pauseStatus = new Promise(resolve=>window.releaseStatus=resolve)
+            """)
+        visit.drive.press(check, role: "AXButton")
+        let paused = try await visit.run("return await Promise.race([window.waiting, new Promise(r=>setTimeout(()=>r('timeout'),1500))])")
+        XCTAssertEqual(paused, "checking")
+        try await visit.run("records.answering=true")
+        await visit.source.look()
+        await visit.drive.until("answer streaming") { model.isWriting(.main) }
+        try await visit.run("window.releaseStatus(); delete window.pauseStatus")
+        await visit.drive.settle()
+        XCTAssertTrue(model.isWriting(.main))
+        XCTAssertEqual(model.drafts[.main]?.text, "Unsaved follow-up")
+        XCTAssertEqual(model.macContext.learning, .legacyPage)
+        try await visit.assertWrites(["send"])
+    }
+
+    func testUnverifiedPageAndOldHostStayGenericAndCapablePageRecoversWithoutNavigation() async throws {
+        let check = AssistantWords.checkAssistant.said
+        for (options, capable) in [("legacy:true,mutable:true", false), ("full:3,oldHost:true", true)] {
+            let visit = try paired(options)
+            defer { visit.close() }
+            await visit.drive.until("ordinary failure") { visit.drive.shows(AssistantWords.macFailedTitle.said) }
+            XCTAssertFalse(visit.drive.shows(AssistantWords.learnLegacyTitle.said))
+            try await visit.assertWrites([])
+            guard capable else { continue }
+            visit.engine.loads = { _ in XCTFail("An admitted page can check again in place") }
+            try await visit.run("records.oldHost = false; records.decision = {state:'held',reason:'changed'}")
+            visit.drive.press(check, role: "AXButton")
+            await visit.drive.until("current refusal") { visit.drive.shows(AssistantWords.learnChangedTitle.said) }
+            try await visit.run("delete records.decision")
+            visit.drive.press(check, role: "AXButton")
+            await visit.drive.until("fresh choice") { visit.drive.has(self.approve, role: "AXButton") }
+            try await visit.assertWrites([])
+        }
     }
 
     func testWritingIntroductionContinuesPollingAfterReviewWatermarkAdvances() async throws {
@@ -940,7 +1040,9 @@ final class MacOnboardingTests: XCTestCase {
       offer.enabledSources = ['calendar'];
       delete offer.notesScope;
     }
-    const device = {person,workspace,analysisFullVersion:records.full,ownWorkspace:async()=>({id:workspace,name:'Press'}),
+    window.ownReads = 0;
+    const device = {person,workspace,analysisFullVersion:records.full,
+      ownWorkspace:async()=>{ ownReads++; return {id:records.own ?? workspace,name:'Press'}; },
       async invoke({provider,address:{resource,action}}, args, options) {
         if (!['list','read','status','summary','analysis-offer'].includes(action)) writes.push(action);
         switch (resource + ' ' + action) {
@@ -958,6 +1060,7 @@ final class MacOnboardingTests: XCTestCase {
           records.intro = 'done'; return done(day());
         case 'assistant.context analysis-offer':
         case 'assistant.context analyze-once': {
+          if (records.legacy) records.askedLegacyPage = true;
           if (records.full !== 3 || records.oldHost || args.version !== 3) return unknown();
           const receipt = done;
           if (action === 'analysis-offer') {
@@ -1015,6 +1118,7 @@ final class MacOnboardingTests: XCTestCase {
           return done(context());
         case 'assistant.context status': {
           reads++;
+          if (window.pauseStatus) { window.checking('checking'); await window.pauseStatus; }
           if (records.corrected) return unknown();
           if (records.firstScan) return done({devices:[],hasContext:false,distillationPending:false,
             briefingReady:false,introHeld:false,lifeSummary:''});
@@ -1051,7 +1155,17 @@ final class MacOnboardingTests: XCTestCase {
         const said = value => ({state:'completed',output:{value}});
         if (action === 'read') {
           if (resource === 'chat.workspace/people/' + person) return said({id:{person},name:'Noor'});
-          if (resource === 'chain:messages') return said({kind:'chat.messages',messages:[]});
+          if (resource === 'chain:messages') {
+            const messages = [];
+            if (records.turn && sent.length && !records.empty) {
+              const channel = args.where.channel;
+              messages.push({id:'m1',value:{channel,ts:1794900000,author:{person},text:sent[0].text,attachments:[]}});
+              if (records.answering) messages.unshift({id:'m2',value:{channel,ts:1794900001,author:{agent:primary.id},
+                text:'Working',attachments:[],parent:'m1',work:{state:{state:{$variant:'working'},since:1794900001},
+                trace:[],stream:null,failure_detail:null}}});
+            }
+            return said({kind:'chat.messages',messages});
+          }
         } else {
           writes.push(action);
           if (resource === 'chat.workspace' && action === 'send') {
