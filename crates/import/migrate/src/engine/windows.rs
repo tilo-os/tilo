@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 
-use super::files::{self, Local, Tree as _};
+use super::files::{self, Local};
 use super::registry::Row;
 use super::state::{Item, Journal, Review};
 use super::{Cx, Here, Lander, Source};
@@ -125,26 +125,13 @@ fn items(folders: Vec<Named>, local: &Local) -> Vec<Item> {
         if items.iter().any(|item| item.key == key) {
             continue;
         }
-        let (count, bytes) = local.files(&key).map_or((0, 0), |(found, _)| {
-            (found.len(), found.iter().map(|entry| entry.size).sum())
+        let mut item = files::folder_item(local, &key, &folder.label, false);
+        item.note = (folder.role == Role::OneDrive).then(|| {
+            "Files OneDrive kept only in the cloud are not on this disk; connecting the \
+             OneDrive account brings them from the cloud"
+                .to_owned()
         });
-        items.push(Item {
-            key,
-            kind: "folder".to_owned(),
-            title: folder.label,
-            count,
-            counts: format!(
-                "files, {}",
-                tilo_formats::sized_source(bytes, tilo_formats::Units::Decimal)
-            ),
-            within: None,
-            chosen: false,
-            note: (folder.role == Role::OneDrive).then(|| {
-                "Files OneDrive kept only in the cloud are not on this disk; connecting the \
-                 OneDrive account brings them from the cloud"
-                    .to_owned()
-            }),
-        });
+        items.push(item);
     }
     items
 }

@@ -169,10 +169,50 @@ fn a_windows_disk_brings_its_folders_and_browser_data_over_offline() {
         "what was not chosen stays"
     );
     browser_data_came_over(&workspace);
-    // Five files (the archive inside Documents with it) and one import each of bookmarks and
-    // history.
+    assert!(!into.join("Documents/Outlook Files/archive.pst").exists());
+    // Four files and one import each of bookmarks and history.
     let landed = with_cx(&place, &here, |cx| Disk.landed(cx, row, &journal).unwrap());
-    assert_eq!(landed, 7, "{journal:#?}");
+    assert_eq!(landed, 6, "{journal:#?}");
+}
+
+#[test]
+fn an_archive_under_documents_has_its_own_choice_even_on_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = dir.path().join("disk");
+    crate::old_system::fixture::write_windows_disk(&disk);
+    let here = dir.path().join("here");
+    let into = dir.path().join("workspace");
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::create_dir_all(&into).unwrap();
+    let place = Place::at(&dir.path().join("state"));
+    let row = registry::named("disk").unwrap();
+    let mut review = with_cx(&place, &here, |cx| {
+        Disk.review(cx, row, disk.to_str()).unwrap()
+    });
+    let documents = disk.join("Users/ada/Documents");
+    let archive = documents.join("Outlook Files").display().to_string();
+    let target = into.join("Documents/Outlook Files/archive.pst");
+    let docs = review
+        .items
+        .iter()
+        .find(|i| i.title == "Documents")
+        .unwrap();
+    assert_eq!(docs.count, 1, "the archive has a separate count");
+    review.choose(&[docs.key.clone()], true, true).unwrap();
+    for _ in 0..2 {
+        landed(&place, &here, &review, &into).unwrap();
+        assert!(into.join("Documents/Taxes/2025.pdf").is_file());
+        assert!(!target.exists());
+    }
+    review.choose(&[archive], true, false).unwrap();
+    let (_, journal) = landed(&place, &here, &review, &into).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"pst");
+    assert_eq!(
+        journal.already_there, 1,
+        "only the earlier document was skipped"
+    );
+    review.choose(&[], true, true).unwrap();
+    assert!(review.chosen().is_empty());
 }
 
 #[test]

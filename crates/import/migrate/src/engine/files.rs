@@ -86,10 +86,8 @@ impl Local {
             self.home.join(key)
         }
     }
-}
 
-impl Tree for Local {
-    fn files(&self, key: &str) -> Result<(Vec<Entry>, Vec<Problem>)> {
+    fn list(&self, key: &str, separate: &BTreeSet<PathBuf>) -> Result<(Vec<Entry>, Vec<Problem>)> {
         let root = self.folder(key);
         // A relative selection keeps its place in the home, even when two
         // redirected folders share a name. Explicit external paths keep the leaf.
@@ -106,8 +104,35 @@ impl Tree for Local {
         };
         let mut found = Vec::new();
         let mut unread = Vec::new();
-        walk_local(&root, &named, &mut found, &mut unread)?;
+        walk_local(&root, &named, separate, &mut found, &mut unread)?;
         Ok((found, unread))
+    }
+}
+
+/// Each folder listed separately in a disk review has its own consent.
+/// Stop at its boundary even when an enclosing folder is selected.
+pub(super) struct DiskFolders {
+    pub local: Local,
+    pub roots: BTreeSet<PathBuf>,
+}
+
+impl Tree for DiskFolders {
+    fn files(&self, key: &str) -> Result<(Vec<Entry>, Vec<Problem>)> {
+        self.local.list(key, &self.roots)
+    }
+
+    fn write_to(&self, entry: &Entry, to: &mut dyn Write) -> Result<()> {
+        self.local.write_to(entry, to)
+    }
+
+    fn local(&self, entry: &Entry) -> Option<PathBuf> {
+        self.local.local(entry)
+    }
+}
+
+impl Tree for Local {
+    fn files(&self, key: &str) -> Result<(Vec<Entry>, Vec<Problem>)> {
+        self.list(key, &BTreeSet::new())
     }
 
     fn write_to(&self, entry: &Entry, to: &mut dyn Write) -> Result<()> {
@@ -129,6 +154,7 @@ impl Tree for Local {
 fn walk_local(
     dir: &Path,
     named: &str,
+    separate: &BTreeSet<PathBuf>,
     found: &mut Vec<Entry>,
     unread: &mut Vec<Problem>,
 ) -> Result<()> {
@@ -183,6 +209,9 @@ fn walk_local(
                 });
                 continue;
             };
+            if !separate.is_empty() && separate.contains(&entry.path()) {
+                continue;
+            }
             let path = format!("{named}/{name}");
             let meta = match entry.metadata() {
                 Ok(meta) => meta,
@@ -274,7 +303,11 @@ pub(crate) fn item(home: &Path, key: &str, title: &str, chosen: bool) -> Item {
     let local = Local {
         home: home.to_path_buf(),
     };
-    let (files, bytes) = local.files(key).map_or((0, 0), |(found, _)| {
+    folder_item(&local, key, title, chosen)
+}
+
+pub(super) fn folder_item(tree: &dyn Tree, key: &str, title: &str, chosen: bool) -> Item {
+    let (files, bytes) = tree.files(key).map_or((0, 0), |(found, _)| {
         (found.len(), found.iter().map(|entry| entry.size).sum())
     });
     Item {
