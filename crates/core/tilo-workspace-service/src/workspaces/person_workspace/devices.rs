@@ -2950,22 +2950,67 @@ impl Devices {
 /// The certificate does not encode, this device holds no copy of the person's workspace, or the
 /// record refused it.
 pub async fn keep(workspaces: &super::Workspaces, cert: &DeviceCert) -> Result<(), String> {
-    let result = super::apply(workspaces, DEVICES, Devices::keeping(cert)?).await;
-    // On entry the index can advance between reading the list and taking
-    // its write turn. A missing document stops the write before the action
-    // runs. Only the joining device waits, never a host admitting a peer.
-    if cert.device_public_key == workspaces.device_cert().device_public_key
-        && let Err(why) = &result
-        && why.ends_with(super::super::resources::NOT_HELD_YET)
-    {
-        let (app, record) = DEVICES;
-        workspaces
-            .resource_document_waiting(&super::workspace_id(workspaces), app, record)
-            .await
-            .map_err(|error| error.to_string())?;
-        return super::apply(workspaces, DEVICES, Devices::keeping(cert)?).await;
+    let own = cert.device_public_key == workspaces.device_cert().device_public_key;
+    let action = Devices::keeping(cert)?;
+    if own && !workspaces.blocked_keys().certified(&cert.device_public_key) {
+        wait_for_member_list(workspaces).await?;
     }
-    result
+    super::apply(workspaces, DEVICES, action).await?;
+    // The host may already have listed us. An unchanged record publishes no
+    // local write to refresh admission before the next action.
+    if own && !workspaces.blocked_keys().certified(&cert.device_public_key) {
+        workspaces.refresh_blocked().await;
+    }
+    Ok(())
+}
+
+/// A member can have the index and an empty Automerge document while the
+/// first change still awaits its keys. Only the store that supplies the
+/// writer's copy can tell us that the change has actually landed.
+async fn wait_for_member_list(workspaces: &super::Workspaces) -> Result<(), String> {
+    use tilo_resource::Resource;
+
+    let person = &workspaces.device_cert().user_public_key;
+    let id = tilo_server_protocol::WorkspaceId::from(collab_types::person_workspace(person));
+    let Ok(mut up) = workspaces.member_up(id) else {
+        return Ok(());
+    };
+    let workspace = id.to_string();
+    let mut writes = workspaces.document_writes();
+    let mut replay = workspaces.inner.replays_moved.subscribe();
+    let mut stops = workspaces.stops_changed();
+    let reading = workspaces
+        .reading_now(&workspace)
+        .await
+        .map_err(|error| error.to_string())?;
+    let (app, record) = DEVICES;
+    let disconnected =
+        || "Reconnect to the device sharing your workspace to finish signing in.".to_owned();
+    loop {
+        let ready = workspaces
+            .read_held_store(&reading.store, |store| {
+                if store.index().get(Devices::KIND, DEVICES.1).is_none() {
+                    return Ok(true);
+                }
+                store
+                    .content_document(Devices::KIND, DEVICES.1)
+                    .map(|doc| doc.is_some_and(|doc| !doc.get_heads().is_empty()))
+                    .map_err(|error| error.to_string())
+            })
+            .await?;
+        if ready {
+            return Ok(());
+        }
+        if *stops.borrow() {
+            return Err(super::super::stopped_before_held());
+        }
+        tokio::select! {
+            _ = stops.changed() => return Err(super::super::stopped_before_held()),
+            _ = up.wait_for(|online| !*online) => return Err(disconnected()),
+            _ = replay.changed() => {}
+            _ = super::super::arrival(None, &mut writes, (&workspace, app, record)) => {}
+        }
+    }
 }
 
 /// Keep `cert`, a device the host admitted into the person's own workspace `workspace`, in the
