@@ -6293,10 +6293,12 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "build/windows-{arch}-tests"
-# Fetches from mirrors, registries and release hosts no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# cargo-xwin uses the target SDK on either Linux builder. An ARM64 test
+# executable need not wait for the ARM worker that boots the OS images.
+requires = ["arch=any"]
+env = { CARGO_NET_OFFLINE = "true", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 run = "bash tools/ci/windows/build.sh tests {arch} /target/windows/sdk/sdk-{arch}.tar.zst /target/windows/{arch}/tests"
-needs = ["build/windows-sdk-{arch}"]
+needs = ["build/windows-sdk-{arch}", "font-seed"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
 outputs = ["/target/windows/{arch}/tests/imager-tests.exe", "/target/windows/{arch}/tests/imager-tests.exe.sha256", "/target/windows/{arch}/tests/font-catalogs/**"]
 default = false
