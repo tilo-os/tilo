@@ -1,0 +1,6 @@
+reason = "Migrations now connects mail with provider approval or IMAP and lets people choose browser data before import. The shared tilolang package measures 204288 bytes against 196608. One 64 KiB step covers both architectures."
+run = "rc1456fbf78"
+
+[apps."so.tilo.migrate"]
+x86_64 = 65536
+aarch64 = 65536
