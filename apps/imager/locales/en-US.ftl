@@ -345,8 +345,9 @@ installer-preview-target-board-conflict = The board and model details do not mat
 installer-preview-target-snapdragon = This laptop needs its own boot files. Skip the generic ARM64 image.
 installer-preview-target-mac-no-disk = There’s no Tilo OS disk for this Mac yet. Keep macOS and your current disk layout. You can use Tilo in your browser.
 installer-preview-target-apple-silicon = This Mac won’t boot the generic ARM64 USB drive. Check the Mac guide for external SSD tests if you already run Linux on this Mac.
-installer-preview-target-export-hint = Keep Windows installed. Scan for driver export instructions or visit tilo.so/docs/install.
-installer-preview-target-guide-hint = Scan or visit tilo.so/docs/install
+installer-preview-target-export-hint = Keep Windows installed.
+installer-preview-target-open-export = Open driver export guide
+installer-preview-target-open-guide = Open installation guide
 
 installer-preview-target-review-named = { $model }. Its drives, startup and protection are checked when it installs, before anything changes.
 

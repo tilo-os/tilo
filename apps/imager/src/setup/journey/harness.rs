@@ -221,12 +221,23 @@ pub(super) fn paint_app(
 /// Check the whole code is scannable and only contains a public guide link.
 pub(super) fn assert_model_guide(root: &mut dyn Widget, suffix: &str) {
     let (viewport, _) = body_scroll_geometry(root).unwrap();
+    let label = if suffix.starts_with("#firmware=") {
+        "installer-preview-target-open-export"
+    } else {
+        "installer-preview-target-open-guide"
+    };
+    let link = control(root, &t(label)).expect("open the guide on this computer");
+    let url = format!("https://tilo.so/docs/install/{suffix}");
+    assert_eq!(
+        link.accessibility().unwrap().value.as_deref(),
+        Some(url.as_str())
+    );
+    assert!(viewport.contains_rect(link.get_rect()));
     let code = tilo_ui_base::widget::find_test_id_mut(root, "installer.target.guide-code")
         .and_then(|w| w.as_any_mut())
         .and_then(|w| w.downcast_mut::<ui::widget::QrWidget>())
         .expect("a guide for the detected hardware");
-    let link = format!("https://tilo.so/docs/install/{suffix}");
-    assert!(code.carries(link.as_bytes()));
+    assert!(code.carries(url.as_bytes()));
     let rect = code.get_rect();
     assert!(
         viewport.contains_rect(rect),
