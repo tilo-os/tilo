@@ -2,10 +2,17 @@ use super::harness::{Walk, body_scroll_geometry, control, inspect_controls, pain
 use super::*;
 use crate::hosting::testing::TestHost;
 
-fn paint_screen(scenario: &str, ids: &[&str], viewport: (u32, u32), theme: Theme, tag: &str) {
+fn paint_screen(
+    scenario: &str,
+    ids: &[&str],
+    viewport: (u32, u32),
+    theme: Theme,
+    tag: &str,
+) -> TestHost {
     let mut app = TestHost::capture_at(Some(scenario), viewport);
     app.harness().set_theme(theme.with_reduce_motion(true));
     paint_app(&mut app, scenario, ids, viewport, tag);
+    app
 }
 
 #[test]
@@ -277,7 +284,15 @@ fn compact_storage_cases(mut check: impl FnMut((u32, u32), Theme, &str)) {
 #[test]
 fn storage_at_compact_widths() {
     compact_storage_cases(|viewport, theme, tag| {
-        paint_screen("installer-storage", STORAGE_CONTROLS, viewport, theme, tag);
+        let mut app = paint_screen("installer-storage", STORAGE_CONTROLS, viewport, theme, tag);
+        open_disk_details(&mut app, viewport);
+        paint_app(
+            &mut app,
+            "installer-storage-details",
+            &["installer.storage.details", "installer.next"],
+            viewport,
+            tag,
+        );
     });
 }
 
@@ -497,7 +512,8 @@ fn storage_at_compact_widths_when_the_minimum_does_not_fit() {
 
 #[test]
 fn disk_details_at_compact_widths() {
-    compact_storage_cases(|viewport, theme, tag| {
+    // Exercise keyboard focus and hit testing even on hosts without a graphics adapter.
+    compact_storage_cases(|viewport, theme, _| {
         let mut app = TestHost::capture_at(Some("installer-storage"), viewport);
         app.harness().set_theme(theme.with_reduce_motion(true));
         app.settle();
@@ -506,13 +522,6 @@ fn disk_details_at_compact_widths() {
         })
         .unwrap();
         let (x, y) = open_disk_details(&mut app, viewport);
-        paint_app(
-            &mut app,
-            "installer-storage-details",
-            &["installer.storage.details", "installer.next"],
-            viewport,
-            tag,
-        );
         // A second click without moving the pointer must collapse the same section.
         app.harness().click_at(x, y);
         app.settle();
