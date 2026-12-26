@@ -36,7 +36,7 @@ pub use page::{
     PackState as CodecsState, Page, Screen as PageScreen, SecretText, Step, TourPage, WordsCheck,
 };
 pub use progress::SECTION as PROGRESS_SECTION;
-use progress::Stage;
+use progress::{Progress, Stage};
 use recovery_key::{RecoveryKeyCopy, import_recovery_words};
 use session::SessionPaths;
 use std::collections::HashSet;
@@ -106,11 +106,11 @@ pub fn setup_unfinished() -> bool {
 pub fn record_first_step(retry_join: bool) -> Result<(), String> {
     progress::record(
         &crate::firstboot::collaboration_identity_paths(),
-        Some(if retry_join {
+        Some(Progress::Step(if retry_join {
             Stage::RetryJoin
         } else {
             Stage::IdentityReady
-        }),
+        })),
     )
     .map_err(|error| error.to_string())
 }
@@ -374,6 +374,8 @@ pub struct Ceremony {
     identity_ready_page: bool,
     /// The paired device holds the public record and goes straight to the desktop.
     joined_device: Option<JoinedDevice>,
+    /// The person used an identity backup or recovery key during this setup.
+    restored: bool,
     /// Settings can reopen the proven backup ceremony for an existing
     /// identity. That is a short modal task, not a second first-login flow.
     portable_backup_only: bool,
@@ -635,6 +637,7 @@ impl Ceremony {
             backup_skip_acknowledged: false,
             identity_ready_page: false,
             joined_device: None,
+            restored: false,
             portable_backup_only: false,
             progress_error: None,
             tour_page: None,
@@ -831,6 +834,7 @@ impl Ceremony {
         self.backup_skip_acknowledged = false;
         self.identity_ready_page = false;
         self.joined_device = None;
+        self.restored = false;
         self.portable_backup_only = true;
         self.progress_error = None;
         // The outcome of identity work another flow started no longer applies.
@@ -863,22 +867,24 @@ impl Ceremony {
         };
         let recorded = progress::recorded(&paths);
         let first_backup = self.after_sign_in && recorded.is_none();
-        let (stage, unreadable) = match recorded {
+        let (stage, restored, unreadable) = match recorded {
             // A person a sign-in has just taken up has no step: their identity is here, so setup
             // offers its backup and the tour rather than asking for an identity this computer
             // already holds.
-            None if self.after_sign_in => (Stage::IdentityReady, None),
+            None if self.after_sign_in => (Stage::IdentityReady, false, None),
             None => return,
-            Some(Ok(stage)) => (stage, None),
+            Some(Ok(Progress::Step(stage))) => (stage, false, None),
+            Some(Ok(Progress::Restored { restored })) => (restored, true, None),
             // A step this build cannot name resumes at the earliest one an
             // identity has, so nothing the person had not finished is skipped.
-            Some(Err(error)) => (Stage::IdentityReady, Some(error)),
+            Some(Err(error)) => (Stage::IdentityReady, false, Some(error)),
         };
         let identity_path = tilo_identity::store::resolve_active_identity(identity_dir)
             .unwrap_or_else(|| identity_dir.join("primary.json"));
         match crate::identity::existing_identity_at(&identity_path) {
             Ok(identity) => {
                 self.flow.resume_created(identity);
+                self.restored = restored;
                 // The founding link is consumed on this boot. If sign-in happened before
                 // the settings service could save a step, keep it now so a power loss on
                 // the backup screen resumes here without that one-use link.
@@ -949,7 +955,14 @@ impl Ceremony {
         let Some(paths) = self.session.identity_paths() else {
             return true;
         };
-        match progress::record(&paths, stage) {
+        let progress = stage.map(|step| {
+            if self.restored {
+                Progress::Restored { restored: step }
+            } else {
+                Progress::Step(step)
+            }
+        });
+        match progress::record(&paths, progress) {
             Ok(()) => {
                 self.progress_error = None;
                 true
@@ -1198,6 +1211,7 @@ impl Ceremony {
                 self.error = None;
                 clear_secret(&self.recovery_words, &self.epoch);
                 self.recovery_check = WordsCheck::Empty;
+                self.restored = true;
                 self.error = self
                     .accept_connected_identity(identity)
                     .err()
@@ -1553,7 +1567,10 @@ impl Ceremony {
         // a person made on this computer offers it too: they join the person
         // they already have instead of keeping the one made here.
         if self.pressed.take(KEY_CHOOSE_NEARBY) && self.identity_idle() {
-            let from_backup = self.flow.screen() == Screen::Done && !self.identity_ready_page;
+            let from_backup = !self.identity_ready_page
+                && !self.restored
+                && !self.recovery_only
+                && !self.portable_backup_only;
             match self.flow.screen() {
                 Screen::Existing => {
                     clear_secret(&self.ticket, &self.epoch);

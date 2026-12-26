@@ -92,6 +92,7 @@ impl Ceremony {
             portable_backup_only: self.portable_backup_only,
             identity_ready_page: self.identity_ready_page,
             joined_device: self.joined_device.clone(),
+            restored: self.restored,
             codec_page: self.codec_page,
             codecs: self.codecs_page(),
             tour_page: self.tour_page,

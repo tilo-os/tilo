@@ -426,6 +426,7 @@ fn setup_type_fields() -> Vec<TypeField> {
         flag("recovery_only"),
         flag("portable_backup_only"),
         flag("joined"),
+        flag("restored"),
         text("joined_label"),
         text("joined_person"),
         int("total_steps"),

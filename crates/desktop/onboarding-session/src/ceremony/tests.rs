@@ -193,12 +193,14 @@ impl Device {
 
     /// The step the person's settings hold for this device.
     fn step(&self) -> Option<Stage> {
-        progress::recorded(&self.paths).map(|step| step.expect("a step this build names"))
+        progress::recorded(&self.paths).map(|step| match step.expect("a step this build names") {
+            Progress::Step(stage) | Progress::Restored { restored: stage } => stage,
+        })
     }
 
     /// Record `stage` as setup on this device does when it reaches it.
     fn reached(&self, stage: Stage) {
-        progress::record(&self.paths, Some(stage)).expect("the step is recorded");
+        progress::record(&self.paths, Some(Progress::Step(stage))).expect("the step is recorded");
     }
 
     /// Keep `value` as this device's step, whatever it holds.
@@ -494,7 +496,7 @@ tilo_test_env::scenario! {
         assert_eq!(ceremony.error(), None);
         assert_eq!(
             progress::recorded(&account.paths),
-            Some(Ok(Stage::ReadyToEnter)),
+            Some(Ok(Progress::Step(Stage::ReadyToEnter))),
             "a restart resumes at the ready screen"
         );
         let page = ceremony.page();
@@ -806,6 +808,7 @@ tilo_test_env::scenario! {
         drop(backup);
 
         let mut ready = device.restarted(&identity_dir);
+        assert_eq!(ready.page().reading(false)["restored"], false);
         assert_eq!(
             ready.page().step(),
             Step::Ready,
@@ -1375,16 +1378,17 @@ tilo_test_env::scenario! {
         let directory = TempDir::new().expect("identity directory");
         let identity_dir = directory.path().join("identity");
         let progress_dir = identity_dir.clone();
+        std::fs::create_dir_all(&progress_dir).unwrap();
         let mut ceremony = Ceremony::with_handlers(
             Box::new(|| Err("create should not run".to_string())),
             Box::new(move |_, _| {
                 Ok(MintedIdentity {
-                    fingerprint: "cd".repeat(32),
+                    fingerprint: write_signing_identity(&progress_dir),
                     path: progress_dir.join("primary.json"),
                 })
             }),
         );
-        ceremony.identity_dir = Some(identity_dir);
+        ceremony.identity_dir = Some(identity_dir.clone());
         let device = Device::new();
         device.runs(&mut ceremony);
 
@@ -1402,6 +1406,24 @@ tilo_test_env::scenario! {
         assert_eq!(device.step(), Some(Stage::IdentityReady));
         assert_eq!(ceremony.page().screen, Screen::Done);
         assert_eq!(ceremony.page().step(), Step::Backup);
+        assert_eq!(ceremony.page().reading(false)["restored"], true);
+        drop(ceremony);
+
+        let mut backup = device.restarted(&identity_dir);
+        assert_eq!(backup.page().step(), Step::Backup);
+        settled(&mut backup, OnboardingEffect::choose("nearby"));
+        assert_eq!(backup.page().step(), Step::Backup);
+        continue_without_backup(&mut backup);
+        drop(backup);
+
+        let mut ready = device.restarted(&identity_dir);
+        assert_eq!(ready.page().step(), Step::Ready);
+        assert_eq!(ready.page().reading(false)["restored"], true);
+        assert_eq!(ready.page().reading(false)["joined"], false);
+        settled(&mut ready, OnboardingEffect::choose("activity"));
+        assert_eq!(ready.take_then_open(), Some(Destination::App("so.tilo.activity")));
+        assert_eq!(ready.take_then_open(), None);
+        assert_eq!(device.step(), None);
     }
 
     phase failed_connect_stays_on_connect_screen_and_shows_error;
@@ -2601,6 +2623,7 @@ tilo_test_env::scenario! {
         let epoch = ceremony.page().epoch;
         act(&mut ceremony, OnboardingEffect::Continue);
         assert_eq!(restored.lock().expect("record").len(), 1);
+        assert_eq!(ceremony.page().reading(false)["restored"], true);
         assert!(ceremony.flow().is_done());
         assert!(
             ceremony.recovery_words.lock().expect("words").is_empty(),
