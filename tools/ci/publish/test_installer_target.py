@@ -100,7 +100,7 @@ class InstallerRelease(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "x86_64"):
                 installer.check(self.pin, self.root)
 
-    def test_os_release_receipts(self):
+    def write_receipts(self):
         for part, tag in [("index", "gen12"), ("aarch64", "gen12-aarch64"), ("x86_64", "gen12-x86_64")]:
             folder = self.root / part
             folder.mkdir()
@@ -109,12 +109,65 @@ class InstallerRelease(unittest.TestCase):
                            sourceRevision=self.pin["source_revision"])
             path = folder / "receipt.json"
             path.write_text(json.dumps(receipt))
+        return path, receipt
+
+    def test_os_release_receipts(self):
+        path, receipt = self.write_receipts()
         self.assertEqual(installer.from_receipts(self.root), self.pin)
         for patch in [dict(existing=True, signed=False), dict(tags=["gen11-x86_64"]),
                       dict(repository="code.tilo.so/tilo/tilo"), dict(sourceRevision="f" * 40)]:
             path.write_text(json.dumps(receipt | patch))
             with self.assertRaises(ValueError):
                 installer.from_receipts(self.root)
+
+    def write_attestation(self, part, *, generation=12, invocation="100"):
+        folder = self.root / part
+        digest = self.pin[part]
+        external = dict(generation=generation)
+        if part == "index":
+            external["children"] = [dict(architecture=a, digest=self.pin[a]) for a in installer.ARCHES]
+        statement = {
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": [{"digest": {"sha256": digest.split(":")[1]}}],
+            "predicate": {
+                "buildDefinition": {
+                    "buildType": "https://tilo.sh/buildtypes/bootc-os/v1",
+                    "externalParameters": external,
+                    "internalParameters": {"expectedReleaseDigest": digest},
+                    "resolvedDependencies": [{"uri": "git+ssh://code.tilo.so/tilo/tilo@" + self.pin["source_revision"]}],
+                },
+                "runDetails": {
+                    "builder": {"id": "https://code.tilo.so/tilo/t/os-release-v1"},
+                    "metadata": {"invocationID": invocation},
+                    "byproducts": [{"name": "independent-rebuild", "uri": "urn:tilo:verification:manifest-digest-equal"}],
+                },
+            },
+        }
+        payload = base64.b64encode(json.dumps(statement).encode()).decode()
+        envelope = json.dumps({"payload": payload}).encode()
+        (folder / "attestation.json").write_bytes(envelope)
+        (folder / "attestation.bundle.json").write_text(json.dumps({
+            "base64Signature": base64.b64encode(envelope).decode(), "rekorBundle": {"part": part},
+        }))
+
+    def test_stage_preserves_existing_selection(self):
+        self.write_receipts()
+        destination = self.root / "candidate"
+        self.write_attestation("index")
+        self.write_attestation("aarch64")
+        for change in [dict(generation=11), dict(invocation="99")]:
+            self.write_attestation("x86_64", **change)
+            with self.assertRaisesRegex(ValueError, "x86_64"):
+                installer.stage(self.root, destination)
+            self.assertFalse(destination.exists())
+
+        self.write_attestation("x86_64")
+        installer.stage(self.root, destination)
+        self.assertEqual(installer.load_pin(destination / "installer-target.json"), self.pin)
+        proofs = installer.read(destination / "installer-target.rekor.json")
+        self.assertCountEqual([proof["part"] for proof in proofs.values()], installer.ARCHES)
+        with self.assertRaisesRegex(ValueError, "new directory"):
+            installer.stage(self.root, destination)
 
 
 if __name__ == "__main__":

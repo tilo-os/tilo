@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
 
@@ -86,6 +87,44 @@ def rekor_proofs(root):
             raise ValueError(f"{arch} log bundle does not contain the signed attestation")
         proofs["sha256:" + hashlib.sha256(envelope).hexdigest()] = bundle["rekorBundle"]
     return proofs
+
+
+def stage(root, destination):
+    """Cross-check the published selection before downloading either OS.
+
+    This reads the statements as metadata. The medium jobs still verify
+    signatures, provenance and offline proofs against the trusted keys.
+    """
+    pin = from_receipts(root)
+    proofs = rekor_proofs(root)
+    verifier = Path(__file__).resolve().parents[3] / "os/dev/windows-direct-provenance.py"
+    check_statement = runpy.run_path(str(verifier))["checked_slsa_attestation"]
+    children = [dict(architecture=arch, digest=pin[arch]) for arch in ARCHES]
+    for part in ("index", *ARCHES):
+        envelope = (root / part / "attestation.json").read_text()
+        try:
+            evidence = check_statement(
+                envelope, pin[part], children if part == "index" else [],
+                "generic-index" if part == "index" else "generic-child")
+        except ValueError as error:
+            raise ValueError(f"{part} attestation differs from publication: {error}") from error
+        if any(evidence[key] != pin[key] for key in ("generation", "source_revision")):
+            raise ValueError(f"{part} attestation has a different release generation or revision")
+        if part == "index":
+            invocation = evidence["invocation_id"]
+        elif evidence["invocation_id"] != invocation:
+            raise ValueError(f"{part} attestation has a different build invocation")
+
+    # Publish both files together only after the full set matches.
+    if destination.exists():
+        raise ValueError(f"choose a new directory for the installer selection: {destination}")
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        pair = Path(tmp) / "selection"
+        pair.mkdir()
+        for path, value in ((PIN, pin), (PROOFS, proofs)):
+            (pair / path.name).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+        pair.rename(destination)
+    return pin
 
 
 def include_rekor_proof(layout, proofs):
@@ -168,11 +207,21 @@ def check(pin, root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "select", "check", "from-receipts", "rekor-proofs"))
+    parser.add_argument("action", choices=("prepare", "select", "check", "from-receipts", "rekor-proofs", "stage"))
     parser.add_argument("root", type=Path)
     parser.add_argument("--arch", choices=ARCHES)
+    parser.add_argument("--run", help="stage the installer selection from this OS publication run")
     args = parser.parse_args()
+    if (args.action == "stage") != bool(args.run):
+        parser.error("stage requires --run and only stage accepts it")
     try:
+        if args.action == "stage":
+            with tempfile.TemporaryDirectory() as tmp:
+                subprocess.run(["t", "outputs", "publish-os-release", "sign-os-release",
+                                "--run", args.run, "--to", tmp], check=True)
+                pin = stage(Path(tmp) / "target/publish/os-release", args.root)
+                print(json.dumps(pin, indent=2, sort_keys=True))
+            raise SystemExit(0)
         if args.action == "rekor-proofs":
             print(json.dumps(rekor_proofs(args.root), indent=2, sort_keys=True))
             raise SystemExit(0)
@@ -188,5 +237,7 @@ if __name__ == "__main__":
             prepare(pin, args.arch, args.root)
         else:
             print(select(pin, args.arch, args.root))
+    except KeyError as exc:
+        parser.error(f"missing release field: {exc}")
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))

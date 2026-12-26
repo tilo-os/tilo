@@ -276,24 +276,27 @@ The live installer and the OS it puts on disk have separate release identities.
 With `tools/ci/publish/installer-target.json` set to `null`, only disposable VM
 testing is possible. The release catalogue refuses these builds before signing.
 
-1. Retrieve the `publish-os-release` outputs from the protected OS release
-   run. In the directory containing `index/`, `aarch64/` and `x86_64/`
-   each subdirectory should contain a signed publication receipt. From the
-   repository root run
-   `python3 -I tools/ci/publish/installer_target.py from-receipts /path/to/os-release`.
-   Review the printed generation, source revision and three digests against
-   the release, then save the object in `installer-target.json`. If a tag
-   already existed, use the original publication receipts. Keep private
-   firmware and board-specific images out of this file.
+1. Use the original protected OS publication run. From the repository
+   root, set `RUN` to its run ID and choose a new staging directory.
 
-   Retrieve the same run's `sign-os-release` outputs. Image signatures
-   carry their Rekor proofs in the registry, but the attached provenance
-   envelopes need their proofs from the signing step. Run
-   `python3 -I tools/ci/publish/installer_target.py rekor-proofs /path/to/signed/os-release`
-   and save the result beside the pin as `installer-target.rekor.json`.
-   Commit both files together. Only public log entries are needed. Each
-   entry is selected by the digest of the signed envelope. A proof from
-   another build cannot satisfy the offline check.
+   ```sh
+   python3 -I tools/ci/publish/installer_target.py stage ../installer-selection --run "$RUN"
+   ```
+
+   This downloads only the outputs of `publish-os-release` and
+   `sign-os-release`. It matches the index and both architectures to the
+   release receipts and checks that the statements agree on the source,
+   generation and build invocation. It stages the two files together without
+   editing the checkout. An existing destination is left alone.
+
+   Review the printed source revision, generation and three digests against
+   the published release. Copy `installer-target.json` and
+   `installer-target.rekor.json` from the staging directory into
+   `tools/ci/publish/` and commit them together. The second file holds the
+   public log proofs for the exact provenance envelopes. Staging compares
+   metadata. The next step verifies the signatures and proofs. Keep private
+   firmware and board-specific images out of this selection.
+
 2. Run `t test medium/target-aarch64 medium/target-x86_64`. Each job verifies
    the index and child signatures, build provenance, generation and revision
    and checks the saved signature and provenance offline with the system's
