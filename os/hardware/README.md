@@ -391,16 +391,37 @@ In your disk writer select the expanded `.img` and verify the destination
 by model and capacity. **Writing erases the whole drive.** Never select
 the internal drive. The `.qcow2` file is for virtual disk tools.
 
-- **Mac** — Start the paired environment with the external drive connected.
-  Keep recovery and the internal disk intact. Return to macOS with the
-  external drive disconnected.
-- **Snapdragon laptop** — Use the one-time boot menu to select the SSD. If firmware
-  refuses it, keep the security settings in place and return to Windows.
-- **Single-board computer** — Power off before swapping cards. Keep the original card
-  for recovery. The development session signs in automatically.
+### Start from the test disk and get back to your system
 
-To return to your system, shut down, remove the test drive and restore
-the original card if you swapped it.
+Before restarting, open the startup guide on your phone. Scan the QR code
+after checking the download on the website, or print the matching URL in
+the shell where you set `board`.
+
+```sh
+printf 'https://tilo.so/docs/install/#startup=%s\n' "$board"
+```
+
+Check that the heading matches your hardware. Choose **Save offline** to
+keep the directions if you lose your connection. The link identifies only
+the model. It carries no proof that the image passed a checksum check.
+
+| Device | Start Tilo once |
+| --- | --- |
+| Apple silicon Mac | Shut down and connect the SSD. Hold the power button until startup options load. Select the Linux installation already paired with this Mac and click **Continue**. |
+| Yoga Slim 7x 83ED | With the laptop off and the SSD connected, press the recessed **Novo** button on the underside. Open **Boot Menu** and select the SSD. |
+| ThinkPad T14s Gen 6 21N1 | Connect the SSD and turn on the laptop. Press **F12** at the Lenovo logo and select the SSD. |
+| Dell XPS 13 9345 | Connect the SSD and turn on the laptop. Press **F12** at the Dell logo and select the SSD. |
+| Single-board computer | Disconnect power before swapping cards. Keep the original card for recovery. Insert the test card and power on. The development session signs in automatically. |
+
+If the SSD is missing or startup fails, leave firmware security settings
+and the permanent boot order alone. If your usual Linux desktop opens on
+a Mac, stop there. Keep the internal drive and Recovery intact.
+
+**To return**, shut down and unplug the SSD. On a Mac, hold the power
+button for startup options again and choose macOS. On a Snapdragon laptop,
+start Windows normally. On a board, disconnect power and put the original
+card back before powering on. If the usual system fails to start, stop.
+Do not erase or reformat any drive.
 
 ## Defining a hardware profile
 
