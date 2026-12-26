@@ -206,6 +206,18 @@ whatever the machine's own locale is, so a check reads the same everywhere.
 given and at the `--dump` size, so a check and a shot show the layout a person reaches by keyboard
 rather than only its first frame.
 
+For a quick visual comparison, use `tilolang shot` with the labels a person presses.
+For example, open the setup guide from the Assistant window at two sizes.
+
+```sh
+tilolang shot apps/tl/assistant --scenario "an assistant window" \
+  --press "Help me set up Tilo" --viewport 320x568 --viewport 920x720
+```
+
+The command compiles the app once and starts from the scenario at each size.
+Repeat `--press` to follow several controls in order. Compare the initial and final
+pictures in light and dark under `apps/tl/assistant/target/shots/<width>x<height>/`.
+
 ## 7. On the platform
 
 The primitives are shared ui-core layout widgets (`Stack`, `Row`, `Grid`, `Split`, `Page`,

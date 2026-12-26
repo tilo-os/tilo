@@ -372,16 +372,64 @@ pub fn read_allow(path: &Path) -> Result<BTreeSet<String>, String> {
 }
 
 /// Check every app of `options`.
-#[allow(
-    clippy::too_many_lines,
-    reason = "validates scenario filter, runs parallel layout checks, and assembles report"
-)]
 pub fn check(options: &Options) -> Result<Report, String> {
     let started = std::time::Instant::now();
     // Every worker below takes a core, so a second check at the same time only slows both: the
     // machine is held for the whole check, the views it opens under the same lock.
     let _machine = machine_lock()?;
     let (apps, allow) = open(options)?;
+    check_opened(options, &apps, &allow, started)
+}
+
+/// Compile the package once for all requested pictures. Keep window state local to each
+/// preview so a compact navigation action never carries over to the desktop capture.
+pub fn pictures(
+    options: &Options,
+    viewports: impl Iterator<Item = ((u32, u32), PathBuf)>,
+) -> Result<Vec<Report>, String> {
+    // The audit exercises transitions across the standard sizes in one pass.
+    // Other windows use the same single-frame path as an interactive preview.
+    let mut audit = options.clone();
+    let mut runs = Vec::new();
+    for ((width, height), shot) in viewports {
+        let dump = Dump::Findings((width, height));
+        if options.presses.is_empty()
+            && SIZES.iter().any(|s| (s.width, s.height) == (width, height))
+        {
+            audit.dumps.push(dump);
+            audit.shots.push(shot);
+        } else {
+            let mut preview = options.clone();
+            preview.dumps.push(dump);
+            preview.shots.push(shot);
+            preview.preview = Some(command::preview_layout(&preview)?);
+            preview.no_opens = true;
+            runs.push(preview);
+        }
+    }
+    if !audit.dumps.is_empty() {
+        runs.push(audit);
+    }
+    for shot in runs.iter().flat_map(|run| &run.shots) {
+        std::fs::create_dir_all(shot).map_err(|e| format!("{}: {e}", shot.display()))?;
+    }
+    let _machine = machine_lock()?;
+    let (apps, allow) = open(options)?;
+    runs.iter()
+        .map(|run| check_opened(run, &apps, &allow, std::time::Instant::now()))
+        .collect()
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "validates scenario filter, runs parallel layout checks, and assembles report"
+)]
+fn check_opened(
+    options: &Options,
+    apps: &[App],
+    allow: &BTreeSet<String>,
+    started: std::time::Instant,
+) -> Result<Report, String> {
     if let Some(only) = options.scenario.as_deref()
         && !apps.iter().any(|app| {
             app.meta
@@ -416,7 +464,7 @@ pub fn check(options: &Options) -> Result<Report, String> {
             preview.join(", ")
         ));
     }
-    let scenes = scenes_of(&apps, options.scenario.as_deref());
+    let scenes = scenes_of(apps, options.scenario.as_deref());
     // A run that checks one scenario of an app is narrowed even when it names no scenario: the
     // one its file declares. The views no layout showed and the allow-list's stale lines are then
     // questions about the whole app, which the run merging its scenarios' reports answers.
@@ -426,7 +474,7 @@ pub fn check(options: &Options) -> Result<Report, String> {
     for scene in &scenes {
         planned.extend(scene.units());
     }
-    let results = run(&apps, &planned, options)?;
+    let results = run(apps, &planned, options)?;
     // A unit that could not lay its scene out is that scene's finding, not the run's: every
     // other scene is still reported, and the report is still written.
     let mut failed: Vec<(usize, String)> = Vec::new();
@@ -447,10 +495,10 @@ pub fn check(options: &Options) -> Result<Report, String> {
     // this: the run merging the scenarios' reports opens those views once for all of them.
     let (mut opened, shown) = if options.no_opens {
         let empty: Vec<Found> = scenes.iter().map(|_| Found::default()).collect();
-        let shown = shown_of(&apps, &scenes, &phase, &empty);
+        let shown = shown_of(apps, &scenes, &phase, &empty);
         (empty, shown)
     } else {
-        let (opened, shown, failures) = run_opens(&apps, &scenes, &phase, options)?;
+        let (opened, shown, failures) = run_opens(apps, &scenes, &phase, options)?;
         failed.extend(failures);
         (opened, shown)
     };
@@ -492,7 +540,7 @@ pub fn check(options: &Options) -> Result<Report, String> {
     let unreached = if narrowed {
         Vec::new()
     } else {
-        unreached_views(&apps, &shown)
+        unreached_views(apps, &shown)
     };
     let mut seen = BTreeSet::new();
     for finding in &mut findings {

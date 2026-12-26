@@ -331,3 +331,60 @@ fn a_package_anywhere_is_pictured_in_light_and_dark_at_each_size() {
         String::from_utf8_lossy(&refused.stderr)
     );
 }
+
+#[test]
+fn shots_follow_the_same_controls_from_a_fresh_window_at_each_size() {
+    let package = package_dir();
+    std::fs::write(
+        package.path().join("app.tl"),
+        r#"app t.cmd "Command"
+type C {
+}
+root C
+default view v for C
+view v(c: C) {
+    state opened: Bool = false
+    if opened {
+        text("Ready to set up")
+    } else {
+        button("Start", on: set(opened, true))
+    }
+}
+"#,
+    )
+    .expect("source");
+    std::fs::write(
+        package.path().join("welcome.scenario.tl"),
+        "/// Open setup.\nscenario \"welcome\" {\n    root C\n}\n",
+    )
+    .expect("scenario");
+    let path = package.path().to_str().expect("a UTF-8 path");
+    let shot = tilolang(&[
+        "shot",
+        "--press",
+        "Start",
+        path,
+        "--viewport",
+        "320x568",
+        "--viewport",
+        "1280x800",
+    ]);
+    assert!(
+        shot.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shot.stderr)
+    );
+    for size in ["320x568", "1280x800"] {
+        let dir = package.path().join("target/shots").join(size);
+        for theme in ["light", "dark"] {
+            let before = std::fs::read(dir.join(format!("cmd-welcome-{theme}.png"))).unwrap();
+            let after =
+                std::fs::read(dir.join(format!("cmd-welcome--then-start-pressed-{theme}.png")))
+                    .unwrap();
+            assert!(
+                before != after,
+                "the press changed the {size} {theme} picture"
+            );
+        }
+    }
+}

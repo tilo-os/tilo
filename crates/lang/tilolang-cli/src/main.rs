@@ -71,12 +71,14 @@ const USAGE: &[(&str, &str)] = &[
         "shot",
         "\
   tilolang shot [DIR] [--search DIR]... [--viewport WxH]... [--scenario NAME] [--theme NAME]...
-                [-o|--output DIR]
+                [--press LABEL]... [-o|--output DIR]
       picture the package in DIR (default: .) as a person sees it: each of its scenarios' windows
       at each --viewport (default 390x844 and 1280x800), in light and dark for each --theme
       (default: stock). Custom sizes preview the staged scenario at 1 to 8192 pixels per side.
       Pictures are written as PNGs to OUTPUT/<W>x<H>/ (default OUTPUT: DIR/target/shots). --scenario
-      pictures that scenario alone. A package anywhere is pictured the same way, its Rust (`rust:`)
+      pictures that scenario alone. --press follows the named controls in order from a fresh
+      window at each size, saving the initial and resulting views.
+      A package anywhere is pictured the same way, its Rust (`rust:`)
       built first as a build builds it.",
     ),
     (
@@ -320,7 +322,8 @@ fn dispatch(verb: &str, argv: Vec<OsString>, help: bool) -> ExitCode {
 /// first argument that is no flag nor a flag's value, else the working directory) holds `.tl`
 /// files. A Rust app's command line reads the same way: no flag of its names a package.
 fn names_package(args: &[String]) -> bool {
-    const VALUE_FLAGS: [&str; 16] = [
+    const VALUE_FLAGS: [&str; 17] = [
+        "--press",
         "--search",
         "-o",
         "--viewport",
@@ -553,7 +556,7 @@ fn shot_command(_args: &[String]) -> Result<(), String> {
 
 #[cfg(feature = "window")]
 fn shot_command(args: &[String]) -> Result<(), String> {
-    use tilolang_cli::layout_check::{self, Dump, SIZES};
+    use tilolang_cli::layout_check;
     let mut dir = PathBuf::from(".");
     let mut options = layout_check::Options::default();
     let mut sizes = Vec::new();
@@ -565,6 +568,7 @@ fn shot_command(args: &[String]) -> Result<(), String> {
             "--scenario" => options.scenario = Some(value(&mut iter, arg)?),
             "--theme" => options.themes.push(value(&mut iter, arg)?),
             "-o" | "--output" => output = Some(PathBuf::from(value(&mut iter, arg)?)),
+            "--press" => options.presses.push(value(&mut iter, arg)?),
             "--viewport" => {
                 let size = value(&mut iter, arg)?;
                 let parsed = size
@@ -587,32 +591,7 @@ fn shot_command(args: &[String]) -> Result<(), String> {
         .map(|(w, h)| output.join(format!("{w}x{h}")))
         .collect();
     options.dirs = vec![dir];
-    // The audit exercises transitions across the standard sizes in one pass.
-    // Other windows use the same single-frame path as an interactive preview.
-    let mut audit = options.clone();
-    let mut runs = Vec::new();
-    for ((width, height), shot) in sizes.into_iter().zip(&shots) {
-        let dump = Dump::Findings((width, height));
-        if SIZES.iter().any(|s| (s.width, s.height) == (width, height)) {
-            audit.dumps.push(dump);
-            audit.shots.push(shot.clone());
-        } else {
-            let mut preview = options.clone();
-            preview.dumps.push(dump);
-            preview.shots.push(shot.clone());
-            preview.preview = Some(layout_check::command::preview_layout(&preview)?);
-            preview.no_opens = true;
-            runs.push(preview);
-        }
-    }
-    if !audit.dumps.is_empty() {
-        runs.push(audit);
-    }
-    for shot in &shots {
-        std::fs::create_dir_all(shot).map_err(|e| format!("{}: {e}", shot.display()))?;
-    }
-    for run in runs {
-        let report = layout_check::check(&run)?;
+    for report in layout_check::pictures(&options, sizes.into_iter().zip(shots.iter().cloned()))? {
         if !report.findings.is_empty() {
             eprint!("{}", layout_check::render(&report));
         }
