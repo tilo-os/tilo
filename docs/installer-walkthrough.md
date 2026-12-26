@@ -551,14 +551,24 @@ next. You can reopen the tour by searching for **Desktop tour**.
 
 ### Copy from an old drive
 
-Open the drive in **Files**, then choose **Bring something in** in
-**Migrations**. Open **Import from a drive** and check **People and access**
-before selecting a profile. People in the destination workspace can see the
-review, including folder and account names, even before you copy anything.
+If you already use Tilo, check for a recent edit in the destination
+workspace first. You may already have the files you need. For just a few
+documents, copy them from the drive in **Files**. If you can’t find
+**Migrations** in an existing workspace, ask its owner to check whether
+the app is available there.
+
+In **Migrations**, choose **Open a drive in Files** and open the drive.
+Return to **Migrations** and choose **Find sources**. If you already see a
+list of sources, open **Import from a drive** directly. If the drive is
+missing, choose **Open Files** there, open the drive and return to **Scan drives**.
+
+Check **People and access** before choosing a profile. The list of profiles
+stays on this device. Choosing one makes its review visible in the workspace,
+including folder and account names, even before you copy anything.
 
 Match the name, operating system and drive to the profile you want. Use
-**Scan drives** if you connected a drive after opening Migrations. Review
-the selected folders and choose any Thunderbird accounts, address books
+**Scan drives** if you connect another drive. Review the selected folders
+and choose any Thunderbird accounts, address books
 or calendars separately. **Bring in** starts the import.
 
 On a Linux drive, Tilo checks the profile’s folder settings for names like
@@ -584,8 +594,9 @@ items left out before erasing the old drive.
 
 ### Connect a mailbox
 
-In **Migrations**, choose **Bring something in → Mail**. Check **Who has
-access?** before you add personal mail to a workspace.
+In **Migrations**, choose **Find sources** if this is your first import.
+Open **Mail** in the list and check **Who has access?** before you add
+personal mail to a workspace.
 
 - For Gmail or Google Workspace, choose **Google**. For Outlook or Microsoft
   365, choose **Microsoft**. Enter the mailbox address and sign in on the
@@ -615,9 +626,12 @@ includes all available categories. Passwords go into the workspace vault.
 Sign-ins can open sites without asking for a password, and some services
 such as Slack can become workspace accounts.
 
-When the import finishes, check the receipt for how many bookmarks, pages
-and signed-in sites came over. Items already in the workspace are counted
-separately.
+After the import, check the counts. Items already in the workspace are
+counted separately. Choose **Bookmarks** to open Browser and try a saved
+link, or **Passwords** to open the vault. If the counts have no arrows,
+open those apps from the desktop. To check which profile you imported,
+expand **Import details**. Keep the original until you’ve checked the
+items you need.
 
 If you imported sign-ins, Tilo can suggest accounts from those sites to
 the workspace. If you also imported passwords, a suggestion can include an

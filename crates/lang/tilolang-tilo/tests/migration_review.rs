@@ -81,3 +81,119 @@ fn looking_again_after_import_reopens_the_choices_on_the_same_page() {
     page.poll_patches().unwrap();
     assert!(!page.tree().of_kind("ui.Checkbox").is_empty());
 }
+
+#[test]
+fn first_import_offers_files_and_accounts_before_scanning() {
+    use crate::fixtures::{Sent, invoker::press, reading_at};
+    use serde_json::{Value as Json, json};
+
+    let device = migrations();
+    let sent = Sent::new();
+    let rt = device.host.runtime();
+    rt.set_foreign_invoker(sent.clone());
+    let mut access: Json =
+        serde_json::from_str(include_str!("fixtures/workspace-access.json")).unwrap();
+    let publish = |value: &Json| {
+        reading_at(
+            &device.host,
+            "workspace/access",
+            "tilo.workspace#Access",
+            value.clone(),
+        );
+    };
+    publish(&access);
+    let mut page = rt
+        .open_view(
+            &ada(),
+            &device.view_id(APP, "migrations"),
+            vec![Value::resource(&device.root(APP))],
+        )
+        .unwrap();
+    page.set_lazy_rows(false).unwrap();
+    page.poll_patches().unwrap();
+    assert!(
+        texts_of(page.tree())
+            .iter()
+            .any(|line| line.contains("Harbour"))
+    );
+    access["governance"]["sole_member"] = json!(true);
+    publish(&access);
+    page.poll_patches().unwrap();
+    assert!(
+        texts_of(page.tree())
+            .iter()
+            .any(|line| line.contains("only member"))
+    );
+    access["known"] = json!(false);
+    publish(&access);
+    page.poll_patches().unwrap();
+    assert!(
+        !texts_of(page.tree())
+            .iter()
+            .any(|line| line.contains("Harbour"))
+    );
+    assert!(sent.all().is_empty());
+    press(&page, "ListRow", "Open a drive in Files");
+    assert_eq!(sent.argument("app"), Value::text("so.tilo.file-explorer"));
+    press(&page, "ListRow", "Connect an account");
+    assert_eq!(sent.argument("link"), Value::text("settings://accounts"));
+    assert_eq!(sent.take().len(), 2);
+}
+
+#[test]
+fn profile_choices_stay_on_the_scanning_device_until_review() {
+    use crate::fixtures::{Sent, invoker::press};
+
+    let base = Workspace::new();
+    let (first, _) = Replica::on_device("ada", "laptop", base.fork(), &[]);
+    let (peer, _) = Replica::on_device("ada", "desktop", base.fork(), &[]);
+    let app = load_migrations(&first.host);
+    load_migrations(&peer.host);
+    first.root(APP);
+    peer.root(APP);
+    let scenario = app
+        .meta
+        .scenarios
+        .iter()
+        .find(|s| s.name == "Choose a home")
+        .unwrap();
+    let InvokeOutcome::Done(source) = first
+        .host
+        .runtime()
+        .invoke_action(&ada(), (scenario.action.as_str(), vec![]))
+        .unwrap()
+    else {
+        panic!("the drive picker opens")
+    };
+    first.commit();
+    first.send_to(&peer);
+    let open = |device: &Replica| {
+        let sent = Sent::new();
+        let rt = device.host.runtime();
+        rt.set_foreign_invoker(sent.clone());
+        let mut page = rt
+            .open_view(
+                &ada(),
+                &device.view_id(APP, "migration_page"),
+                vec![source.clone()],
+            )
+            .unwrap();
+        page.set_lazy_rows(false).unwrap();
+        page.poll_patches().unwrap();
+        assert!(sent.all().is_empty());
+        (page, sent)
+    };
+    let (remote, calls) = open(&peer);
+    assert!(remote.tree().of_kind("ui.ListRow").is_empty());
+    press(&remote, "Button", "Open Files");
+    assert_eq!(calls.argument("app"), Value::text("so.tilo.file-explorer"));
+    assert_eq!(calls.take().len(), 1);
+    let (local, calls) = open(&first);
+    press(&local, "ListRow", "Robin");
+    assert_eq!(calls.called().1, "review");
+    assert_eq!(
+        calls.argument("profile"),
+        Value::some(Value::text("/media/Windows/Users/Robin"))
+    );
+    assert_eq!(calls.take().len(), 1);
+}
