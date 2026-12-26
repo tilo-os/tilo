@@ -523,6 +523,11 @@ If you don’t have an identity yet, choose **Create a new identity**. Save the 
 backup somewhere you can reach if you lose this computer. If you skip this
 step, you can return to **Devices** later.
 
+After linking a device or restoring an identity, **Welcome back** offers
+**Pick up where you left off**. This opens Activity in the current workspace.
+Check for a recent edit from your other device before importing files again.
+Restoring your identity alone doesn’t restore the files in a workspace backup.
+
 On **Make Tilo yours**, choose what you want to do first.
 
 - **Bring your things over** lets you review sources and choose what to copy.
@@ -532,7 +537,8 @@ On **Make Tilo yours**, choose what you want to do first.
   through the workspace. You can skip any account.
 - **Get help from Assistant** lets you choose a model or ask for a setup
   checklist. Try asking how to add another computer.
-- **Choose apps in the Store** opens the catalogue.
+- **Choose apps in the Store** opens the catalogue. After linking or restoring,
+  you can find this option at the end of the tour.
 
 Choose **Continue to desktop** to start on your own, or **Take a tour** to
 learn how to find apps, arrange windows and share a workspace. On small

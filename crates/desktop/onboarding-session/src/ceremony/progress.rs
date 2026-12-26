@@ -42,6 +42,16 @@ pub(super) enum Stage {
     RetryJoin,
 }
 
+/// Keep the old step string for ordinary setup. After recovery, remember only
+/// that the person restored an identity, never the method, file or words.
+/// This affects the welcome screen only, never backup or device authority.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub(super) enum Progress {
+    Step(Stage),
+    Restored { restored: Stage },
+}
+
 /// This device's leaf in [`SECTION`]: its public key, as the device's daemon holds it: the key
 /// it took, in the daemon's own process, and otherwise its answer. A computer whose daemon does
 /// not answer has no leaf.
@@ -56,7 +66,7 @@ pub(super) fn leaf(paths: &IdentityPaths) -> std::io::Result<String> {
 /// this build cannot read is an `Err`: setup is under way, at a step nobody can name. So is a
 /// device that holds a key nobody answers for, its daemon down or refusing: its step cannot be
 /// looked up, and a step that cannot be looked up is never read as setup finished.
-pub(super) fn recorded(paths: &IdentityPaths) -> Option<Result<Stage, String>> {
+pub(super) fn recorded(paths: &IdentityPaths) -> Option<Result<Progress, String>> {
     let leaf = match leaf(paths) {
         Ok(leaf) => leaf,
         Err(error) => {
@@ -77,7 +87,7 @@ pub(super) fn recorded(paths: &IdentityPaths) -> Option<Result<Stage, String>> {
 ///
 /// # Errors
 /// This device's key cannot be read, or the settings refused the write.
-pub(super) fn record(paths: &IdentityPaths, stage: Option<Stage>) -> std::io::Result<()> {
+pub(super) fn record(paths: &IdentityPaths, stage: Option<Progress>) -> std::io::Result<()> {
     let value = match stage {
         Some(stage) => serde_json::to_value(stage).map_err(std::io::Error::other)?,
         None => Value::Null,

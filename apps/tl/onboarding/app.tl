@@ -618,7 +618,11 @@ template view backup_page(
         done_page(s, short, false)
     } else {
         stack(gap: .section) {
-            page_title("Back up your Tilo identity")
+            page_title(
+                if s.restored and not s.backup_form_open and not s.backup_verified {
+                    "Identity restored"
+                } else { "Back up your Tilo identity" },
+            )
             if s.backup_error != "" {
                 ui.Banner("The backup was not saved", message: s.backup_error, kind: .error)
             } else if s.backup_saved != "" or s.backup_verified {
@@ -648,7 +652,11 @@ template view backup_page(
             if not s.backup_verified or s.backup_form_open {
                 if not s.backup_form_open {
                     paragraph(
-                        "If you lose this computer, a backup gets you back into your workspaces.",
+                        if s.restored {
+                            "Keep your recovery method safe. You can make another backup now or later in Devices."
+                        } else {
+                            "If you lose this computer, a backup gets you back into your workspaces."
+                        },
                     )
                 }
                 ui.Section {
@@ -677,7 +685,7 @@ template view backup_page(
                 }
                 if s.backup_form_open {
                     backup_file_form(s, new_passphrase, confirmation)
-                } else if not s.recovery_only and not s.portable_backup_only {
+                } else if not s.restored and not s.recovery_only and not s.portable_backup_only {
                     ui.Section {
                         ui.ListRow(
                             "Already use Tilo?",
@@ -859,9 +867,13 @@ view progress_notice(s: session.Setup) {
     }
 }
 
-/// The hand-off: the identity is ready, or this device joined someone's.
+/// A backup restores an identity. Only a device link has a new device certificate to name.
+fn returning(s: session.Setup) -> Bool {
+    s.joined or s.restored
+}
+
 view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
-    let title = if s.joined { "Welcome back" } else { "Make Tilo yours" }
+    let title = if returning(s) { "Welcome back" } else { "Make Tilo yours" }
     stack(gap: if full_screen and space.height < 38.0 { .related } else { .section }) {
         progress_notice(s)
         stack(gap: .related) {
@@ -976,12 +988,14 @@ view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
                 if s.joined_label != "" and s.joined_person != "" {
                     "{s.joined_label} is now one of {s.joined_person}’s devices."
                 } else { "Device added" }
+            } else if s.restored {
+                "Identity restored. Check recent changes before copying files again."
             } else {
                 "Use one identity to open your workspaces on every Tilo device."
             }
             if not short {
                 ui.Text(subtitle, secondary: true, align: .center)
-            } else if s.joined {
+            } else if returning(s) {
                 paragraph(subtitle)
             }
         }
@@ -998,7 +1012,7 @@ view done_page(s: session.Setup, short: Bool, full_screen: Bool) {
 view setup_choices(s: session.Setup) {
     // The migration engine can offer browsers and accounts even when no old disk was found.
     stack(gap: if space.compact and space.height > 38.0 { .group } else { .none }) {
-        if s.joined {
+        if returning(s) {
             ui.ListRow(
                 "Pick up where you left off",
                 icon: .history,
@@ -1046,7 +1060,7 @@ view setup_choices(s: session.Setup) {
         ) {
             on activate: session.choose(s, option: "assistant")
         }
-        if not s.joined or s.step == "tour" {
+        if not returning(s) or s.step == "tour" {
             ui.ListRow(
                 "Choose apps in the Store",
                 icon: .store,
@@ -1431,6 +1445,12 @@ view backup_footer(s: session.Setup) {
             }
             ui.Button("Continue", role: .primary) {
                 on press: session.continue(s)
+            }
+        }
+    } else if s.restored {
+        actions {
+            ui.Button("Continue", role: .primary) {
+                on press: session.skip(s)
             }
         }
     } else {

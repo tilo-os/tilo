@@ -203,6 +203,8 @@ pub struct Page {
     pub identity_ready_page: bool,
     /// This device joined an identity held elsewhere.
     pub joined_device: Option<JoinedDevice>,
+    /// Setup recovered an existing identity from a file or recovery key.
+    pub restored: bool,
     /// The media formats step shows.
     pub codec_page: bool,
     pub codecs: Codecs,
@@ -326,6 +328,7 @@ impl Page {
             "recovery_only": self.recovery_only,
             "portable_backup_only": self.portable_backup_only,
             "joined": self.joined_device.is_some(),
+            "restored": self.restored,
             "joined_label": joined.label.unwrap_or_default(),
             "joined_person": joined.person.unwrap_or_default(),
             "total_steps": self.total_steps,
