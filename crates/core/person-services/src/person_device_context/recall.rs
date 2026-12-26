@@ -326,11 +326,13 @@ impl PersonServices {
         // a citation. Project the actual Profile record independently of
         // any such text, retaining only inventory already in this view.
         let summary = view.life_summary.as_str();
-        let inventory = summary
-            .split_once("\n\n")
-            .map(|(_, rest)| rest)
-            .filter(|rest| rest.starts_with("Identity & locale: "))
-            .unwrap_or(summary);
+        let inventory = if let Some((heading, body)) = summary.split_once("\n\n")
+            && !heading.starts_with("Identity & locale: ")
+        {
+            body
+        } else {
+            summary
+        };
         if inventory.starts_with("Identity & locale: ") {
             let evidence = if device.distillation_pending {
                 self.review_sections(person, state, device)
@@ -351,7 +353,11 @@ impl PersonServices {
             }
             let start = summary.len().saturating_sub(inventory.len());
             let rendered = identity.fallback_summary();
-            if !original.is_empty() && inventory.starts_with(&original) {
+            if !original.is_empty()
+                && inventory
+                    .strip_prefix(&original)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('\n'))
+            {
                 view.life_summary
                     .replace_range(start..start.saturating_add(original.len()), &rendered);
             } else {

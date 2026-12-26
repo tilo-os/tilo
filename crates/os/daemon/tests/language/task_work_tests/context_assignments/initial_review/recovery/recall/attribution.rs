@@ -8,6 +8,8 @@ pub(super) fn add_goals_and_members(company: &mut Value) {
         ("Update Atlas", json!(["src:profile", "src:file-001"])),
         ("Publish Atlas", json!(["[src:file-001]", "[src:profile]"])),
         ("Bind Atlas", json!(["[src:profile]", "[src:file-001]"])),
+        ("Index Atlas", json!(["[src:file-001, src:profile]"])),
+        ("Map Atlas", json!(["[src:profile, src:file-001]"])),
         ("Print Atlas", json!(["src:profile"])),
     ] {
         company["companyGoals"].as_array_mut().unwrap().push(json!({
@@ -17,6 +19,10 @@ pub(super) fn add_goals_and_members(company: &mut Value) {
             "name":format!("{title} Lead"), "role":JOB,"sourceRefs":refs
         }));
     }
+    // A second, independently cited owner of the very same goal remains.
+    company["companyGoals"].as_array_mut().unwrap().push(json!({
+        "title":"Ship Atlas","humanOwner":INDEPENDENT,"sourceRefs":["src:file-001"]
+    }));
 }
 
 pub(super) async fn goals(host: &Host, mac: &Mac, owner: &Member) -> String {
@@ -29,6 +35,18 @@ pub(super) async fn goals(host: &Host, mac: &Mac, owner: &Member) -> String {
     )
     .await;
     assert!(graph.to_string().contains(INDEPENDENT), "{graph}");
+    let owner_edges = signed(
+        host,
+        mac,
+        owner,
+        knowledge::target(knowledge::GRAPH),
+        json!({"entity":"Ship Atlas","hops":1}),
+    )
+    .await;
+    assert!(
+        owner_edges.to_string().contains(INDEPENDENT),
+        "{owner_edges}"
+    );
     let atlas = signed(
         host,
         mac,
@@ -37,7 +55,7 @@ pub(super) async fn goals(host: &Host, mac: &Mac, owner: &Member) -> String {
         json!({"query":"Ship Atlas","includeSuperseded":true,"maxBytes":32768}),
     )
     .await;
-    format!("{graph}{atlas}")
+    format!("{graph}{owner_edges}{atlas}")
 }
 
 #[test]

@@ -1365,28 +1365,51 @@ impl DeterministicAudit {
         })
     }
 
+    // A report may group several raw pointers inside one bracket pair.
+    // Preserve all of them for the row-level decision. Only expand a list
+    // of issued pointers, never use prose to supply a missing reference.
+    fn report_refs(&self, explicit: &[String], evidence: &str) -> Vec<String> {
+        if !explicit.iter().any(|r| r.contains(',')) {
+            return self.extract_valid_refs(explicit, evidence);
+        }
+        let mut refs = Vec::new();
+        for entry in explicit {
+            if let Some(list) = entry
+                .trim()
+                .strip_prefix('[')
+                .and_then(|r| r.strip_suffix(']'))
+                && list.split(',').all(|r| self.is_valid_ref(r))
+            {
+                refs.extend(list.split(',').map(str::to_owned));
+            } else {
+                refs.push(entry.clone());
+            }
+        }
+        self.extract_valid_refs(&refs, evidence)
+    }
+
     /// Audit Stage 2 Sorted Universe records immediately after Stage 2 so downstream Stages 3-5
     /// never mistake unbacked Stage 2 hypotheses for verified primary evidence.
     pub(super) fn audit_stage2_sort(&self, sort: &mut Stage2SortSummaryRecord) {
         for ent in &mut sort.entities {
-            let refs = self.extract_valid_refs(&ent.source_refs, &ent.evidence);
+            let refs = self.report_refs(&ent.source_refs, &ent.evidence);
             ent.provenance = provenance_label(&refs);
             ent.source_refs = refs;
         }
         for person in &mut sort.sorted_people {
-            let refs = self.extract_valid_refs(&person.source_refs, &person.evidence);
+            let refs = self.report_refs(&person.source_refs, &person.evidence);
             person.provenance = provenance_label(&refs);
             person.source_refs = refs;
         }
         for proj in &mut sort.sorted_projects {
             let text = format!("{} {}", proj.summary, proj.reason);
-            let refs = self.extract_valid_refs(&proj.source_refs, &text);
+            let refs = self.report_refs(&proj.source_refs, &text);
             proj.provenance = provenance_label(&refs);
             proj.source_refs = refs;
         }
         for goal in &mut sort.sorted_goals {
             let text = format!("{} {}", goal.source, goal.evidence);
-            let refs = self.extract_valid_refs(&goal.source_refs, &text);
+            let refs = self.report_refs(&goal.source_refs, &text);
             goal.provenance = provenance_label(&refs);
             goal.source_refs = refs;
         }
@@ -1395,7 +1418,7 @@ impl DeterministicAudit {
     /// Audit Stage 3 Company Blueprint records & typed relations immediately after Stage 3 before
     /// handing off to Stage 4 (CEO) and Stage 5 (Chairman).
     pub(super) fn audit_stage3_company(&self, company: &mut CompanyBlueprintRecord) {
-        let prof_refs = self.extract_valid_refs(
+        let prof_refs = self.report_refs(
             &company.company_profile.source_refs,
             &company.company_profile.mission_and_product,
         );
@@ -1403,27 +1426,27 @@ impl DeterministicAudit {
         company.company_profile.source_refs = prof_refs;
 
         for goal in &mut company.company_goals {
-            let refs = self.extract_valid_refs(&goal.source_refs, &goal.evidence);
+            let refs = self.report_refs(&goal.source_refs, &goal.evidence);
             goal.provenance = provenance_label(&refs);
             goal.source_refs = refs;
         }
         for member in &mut company.org_members {
-            let refs = self.extract_valid_refs(&member.source_refs, &member.evidence);
+            let refs = self.report_refs(&member.source_refs, &member.evidence);
             member.provenance = provenance_label(&refs);
             member.source_refs = refs;
         }
         for wf in &mut company.operating_workflows {
-            let refs = self.extract_valid_refs(&wf.source_refs, &wf.evidence);
+            let refs = self.report_refs(&wf.source_refs, &wf.evidence);
             wf.provenance = provenance_label(&refs);
             wf.source_refs = refs;
         }
         for agent in &mut company.proposed_agents {
-            let refs = self.extract_valid_refs(&agent.source_refs, &agent.evidence);
+            let refs = self.report_refs(&agent.source_refs, &agent.evidence);
             agent.provenance = provenance_label(&refs);
             agent.source_refs = refs;
         }
         company.org_gaps.retain_mut(|gap| {
-            let refs = self.extract_valid_refs(&gap.source_refs, &gap.evidence);
+            let refs = self.report_refs(&gap.source_refs, &gap.evidence);
             if self
                 .matches_closed(&refs, &gap.title, &gap.evidence)
                 .is_some()
