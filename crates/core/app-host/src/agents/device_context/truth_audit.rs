@@ -1365,97 +1365,108 @@ impl DeterministicAudit {
         })
     }
 
-    // A report may group several raw pointers inside one bracket pair.
-    // Preserve all of them for the row-level decision. Only expand a list
-    // of issued pointers, never use prose to supply a missing reference.
-    fn report_refs(&self, explicit: &[String], evidence: &str) -> Vec<String> {
-        if !explicit.iter().any(|r| r.contains(',')) {
-            return self.extract_valid_refs(explicit, evidence);
+    // A report can put several pointers inside one bracket pair. Check
+    // them as a set before losing any of the row's dependencies. A mixed
+    // row with a stale pointer cannot be attributed to the remainder.
+    fn audit_report_row(
+        &self,
+        refs: &mut Vec<String>,
+        provenance: &mut String,
+        resolve: impl FnOnce(&[String]) -> Vec<String>,
+    ) -> bool {
+        let explicit: Vec<_> = refs
+            .iter()
+            .flat_map(|entry| entry.trim().trim_matches(['[', ']']).split(','))
+            .map(str::to_owned)
+            .collect();
+        if explicit.len() > 1 && explicit.iter().any(|id| !self.is_valid_ref(id)) {
+            return false;
         }
-        let mut refs = Vec::new();
-        for entry in explicit {
-            if let Some(list) = entry
-                .trim()
-                .strip_prefix('[')
-                .and_then(|r| r.strip_suffix(']'))
-                && list.split(',').all(|r| self.is_valid_ref(r))
-            {
-                refs.extend(list.split(',').map(str::to_owned));
-            } else {
-                refs.push(entry.clone());
-            }
+        let checked = resolve(&explicit);
+        // A malformed group must not lose a real dependency either.
+        // Scanning can reject the row, never authorize a citation in prose.
+        if refs
+            .iter()
+            .flat_map(|entry| scan_src_tokens(entry))
+            .any(|id| self.valid_refs.contains_key(&id) && !checked.contains(&id))
+        {
+            return false;
         }
-        self.extract_valid_refs(&refs, evidence)
+        *provenance = provenance_label(&checked);
+        *refs = checked;
+        true
     }
 
     /// Audit Stage 2 Sorted Universe records immediately after Stage 2 so downstream Stages 3-5
     /// never mistake unbacked Stage 2 hypotheses for verified primary evidence.
     pub(super) fn audit_stage2_sort(&self, sort: &mut Stage2SortSummaryRecord) {
-        for ent in &mut sort.entities {
-            let refs = self.report_refs(&ent.source_refs, &ent.evidence);
-            ent.provenance = provenance_label(&refs);
-            ent.source_refs = refs;
-        }
-        for person in &mut sort.sorted_people {
-            let refs = self.report_refs(&person.source_refs, &person.evidence);
-            person.provenance = provenance_label(&refs);
-            person.source_refs = refs;
-        }
-        for proj in &mut sort.sorted_projects {
+        // The classifier also cites evidence inline, including when a
+        // single guessed pointer has no match in this scan.
+        sort.entities.retain_mut(|ent| {
+            self.audit_report_row(&mut ent.source_refs, &mut ent.provenance, |refs| {
+                self.extract_valid_refs(refs, &ent.evidence)
+            })
+        });
+        sort.sorted_people.retain_mut(|person| {
+            self.audit_report_row(&mut person.source_refs, &mut person.provenance, |refs| {
+                self.extract_valid_refs(refs, &person.evidence)
+            })
+        });
+        sort.sorted_projects.retain_mut(|proj| {
             let text = format!("{} {}", proj.summary, proj.reason);
-            let refs = self.report_refs(&proj.source_refs, &text);
-            proj.provenance = provenance_label(&refs);
-            proj.source_refs = refs;
-        }
-        for goal in &mut sort.sorted_goals {
+            self.audit_report_row(&mut proj.source_refs, &mut proj.provenance, |refs| {
+                self.extract_valid_refs(refs, &text)
+            })
+        });
+        sort.sorted_goals.retain_mut(|goal| {
             let text = format!("{} {}", goal.source, goal.evidence);
-            let refs = self.report_refs(&goal.source_refs, &text);
-            goal.provenance = provenance_label(&refs);
-            goal.source_refs = refs;
-        }
+            self.audit_report_row(&mut goal.source_refs, &mut goal.provenance, |refs| {
+                self.extract_valid_refs(refs, &text)
+            })
+        });
     }
 
     /// Audit Stage 3 Company Blueprint records & typed relations immediately after Stage 3 before
     /// handing off to Stage 4 (CEO) and Stage 5 (Chairman).
     pub(super) fn audit_stage3_company(&self, company: &mut CompanyBlueprintRecord) {
-        let prof_refs = self.report_refs(
-            &company.company_profile.source_refs,
-            &company.company_profile.mission_and_product,
-        );
-        company.company_profile.provenance = provenance_label(&prof_refs);
-        company.company_profile.source_refs = prof_refs;
-
-        for goal in &mut company.company_goals {
-            let refs = self.report_refs(&goal.source_refs, &goal.evidence);
-            goal.provenance = provenance_label(&refs);
-            goal.source_refs = refs;
+        // A blueprint's explicit selection takes precedence over any
+        // incidental citations in a copied passage, just as for its edges.
+        let audit = |refs: &mut _, evidence: &str, provenance: &mut _| {
+            self.audit_report_row(refs, provenance, |ids| self.relation_refs(ids, evidence))
+        };
+        let profile = &mut company.company_profile;
+        if !audit(
+            &mut profile.source_refs,
+            &profile.mission_and_product,
+            &mut profile.provenance,
+        ) {
+            *profile = tilo_actions::remote::person_device_context::CompanyProfileRecord::default();
         }
-        for member in &mut company.org_members {
-            let refs = self.report_refs(&member.source_refs, &member.evidence);
-            member.provenance = provenance_label(&refs);
-            member.source_refs = refs;
-        }
-        for wf in &mut company.operating_workflows {
-            let refs = self.report_refs(&wf.source_refs, &wf.evidence);
-            wf.provenance = provenance_label(&refs);
-            wf.source_refs = refs;
-        }
-        for agent in &mut company.proposed_agents {
-            let refs = self.report_refs(&agent.source_refs, &agent.evidence);
-            agent.provenance = provenance_label(&refs);
-            agent.source_refs = refs;
-        }
+        company
+            .company_goals
+            .retain_mut(|goal| audit(&mut goal.source_refs, &goal.evidence, &mut goal.provenance));
+        company.org_members.retain_mut(|member| {
+            audit(
+                &mut member.source_refs,
+                &member.evidence,
+                &mut member.provenance,
+            )
+        });
+        company
+            .operating_workflows
+            .retain_mut(|wf| audit(&mut wf.source_refs, &wf.evidence, &mut wf.provenance));
+        company.proposed_agents.retain_mut(|agent| {
+            audit(
+                &mut agent.source_refs,
+                &agent.evidence,
+                &mut agent.provenance,
+            )
+        });
         company.org_gaps.retain_mut(|gap| {
-            let refs = self.report_refs(&gap.source_refs, &gap.evidence);
-            if self
-                .matches_closed(&refs, &gap.title, &gap.evidence)
-                .is_some()
-            {
-                return false;
-            }
-            gap.provenance = provenance_label(&refs);
-            gap.source_refs = refs;
-            true
+            audit(&mut gap.source_refs, &gap.evidence, &mut gap.provenance)
+                && self
+                    .matches_closed(&gap.source_refs, &gap.title, &gap.evidence)
+                    .is_none()
         });
         self.audit_relations(&mut company.relations);
     }
@@ -1938,6 +1949,51 @@ mod tests {
 
     use super::*;
     use crate::agents::device_context::{CallToAction, DistilledBlockerInput};
+
+    #[test]
+    fn a_report_cannot_reassign_a_mixed_row_or_expand_an_explicit_selection() {
+        use tilo_actions::remote::person_device_context::CompanyGoalRecord;
+
+        let audit = DeterministicAudit::analyze(&DeviceContextSections {
+            profile: Some(ProfileData::default()),
+            files: Some(vec![FileProjectItem::default()]),
+            ..Default::default()
+        });
+        let goal = |title: &str, refs: &[&str], evidence: &str| CompanyGoalRecord {
+            title: title.into(),
+            source_refs: refs.iter().map(|r| (*r).to_owned()).collect(),
+            evidence: evidence.into(),
+            ..Default::default()
+        };
+        let mut report = CompanyBlueprintRecord {
+            company_goals: vec![
+                goal("Stale first", &["[src:file-999, src:profile]"], ""),
+                goal(
+                    "Stale last",
+                    &["[src:profile, src:file-999]"],
+                    "See [src:file-001]",
+                ),
+                goal("Separate", &["src:file-999", "src:profile"], ""),
+                goal("Malformed", &["[src:file-001 src:profile]"], ""),
+                goal("Unverified", &["src:file-999"], "See [src:file-001]"),
+                goal("File", &["src:file-001"], "Sample [src:profile]"),
+                goal("Inline", &[], "See [src:profile]"),
+                goal("Both", &["[ src:file-001, src:profile ]"], ""),
+            ],
+            ..Default::default()
+        };
+        audit.audit_stage3_company(&mut report);
+        let rows = &report.company_goals;
+        assert_eq!(
+            rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
+            ["Unverified", "File", "Inline", "Both"]
+        );
+        assert!(rows[0].source_refs.is_empty());
+        assert_eq!(rows[0].provenance, "inferred");
+        assert_eq!(rows[1].source_refs, ["src:file-001"]);
+        assert_eq!(rows[2].source_refs, ["src:profile"]);
+        assert_eq!(rows[3].source_refs, ["src:file-001", "src:profile"]);
+    }
 
     #[test]
     fn a_marker_copied_from_a_note_cannot_expand_an_explicit_selection() {

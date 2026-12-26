@@ -823,6 +823,8 @@ fn personal_draft(withdraw: bool) {
             for field in [NAME, NICK, GIT] {
                 assert!(!prompt.contains(field), "withdrawn {field} in draft");
             }
+        } else {
+            assert!(prompt.contains("Ship Atlas") && prompt.contains(INDEPENDENT));
         }
         close(owner).await;
     });
@@ -835,6 +837,19 @@ fn a_classified_role_without_a_final_finding_is_not_employment_evidence() {
         with_reports(&script, false);
         mac.ask(&host, &owner, context::SYNC, profile(true)).await;
         reviewed(&host).await;
+        // Planning and critique still receive the selected raw Profile
+        // and the independent goal, without the unsafe report owners.
+        let asked = script.asked();
+        assert_eq!(asked.len(), 7);
+        for call in &asked[5..] {
+            let input = words(&call.request, Role::User);
+            assert!(
+                input.contains(JOB) && input.contains("Ship Atlas") && input.contains(INDEPENDENT)
+            );
+            for marker in ["East Harbor", "West Harbor", "East Ridge", "West Ridge"] {
+                assert!(!input.contains(marker), "mixed report owner {marker}");
+            }
+        }
         call(
             &owner,
             person_day::target(person_day::FINISH_INTRO),
@@ -846,6 +861,16 @@ fn a_classified_role_without_a_final_finding_is_not_employment_evidence() {
             assert!(view.reports.to_string().contains(INDEPENDENT));
             assert!(view.user.contains(INDEPENDENT) && view.system.contains(PROJECT));
         }
-        absent(&views, &[COMPANY, JOB]);
+        absent(
+            &views,
+            &[
+                COMPANY,
+                JOB,
+                "East Harbor",
+                "West Harbor",
+                "East Ridge",
+                "West Ridge",
+            ],
+        );
     });
 }

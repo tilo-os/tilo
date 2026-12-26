@@ -23,6 +23,19 @@ pub(super) fn add_goals_and_members(company: &mut Value) {
     company["companyGoals"].as_array_mut().unwrap().push(json!({
         "title":"Ship Atlas","humanOwner":INDEPENDENT,"sourceRefs":["src:file-001"]
     }));
+    // Both orders cite the Profile. A copied file citation in the
+    // explanation cannot independently support either ownership edge.
+    for (group, side) in [
+        ("[src:file-999, src:profile]", "East"),
+        ("[src:profile, src:file-999]", "West"),
+    ] {
+        for (area, evidence) in [("Harbor", ""), ("Ridge", "See [src:file-001]")] {
+            company["companyGoals"].as_array_mut().unwrap().push(json!({
+                "title":"Ship Atlas","humanOwner":format!("{side} {area} {JOB}"),
+                "sourceRefs":[group],"evidence":evidence
+            }));
+        }
+    }
 }
 
 pub(super) async fn goals(host: &Host, mac: &Mac, owner: &Member) -> String {
