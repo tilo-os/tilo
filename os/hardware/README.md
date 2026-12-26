@@ -654,16 +654,16 @@ A processor name alone cannot select the right panel, storage or firmware.
 
 | Laptop | Profile |
 | --- | --- |
-| ASUS Vivobook S 15 (S5507QA) | `x1e80100-asus-vivobook-s15` |
-| ASUS Zenbook A14 (UX3407RA) | `x1e80100-asus-zenbook-a14` |
-| Dell Inspiron 14 Plus 7441 | `x1e80100-dell-inspiron-14-plus-7441` |
-| Dell Latitude 7455 | `x1e80100-dell-latitude-7455` |
-| HP EliteBook Ultra G1q | `x1e80100-hp-elitebook-ultra-g1q` |
-| HP OmniBook X 14-fe0 | `x1e80100-hp-omnibook-x14` |
-| Medion SPRCHRGD 14 S1 | `x1e80100-medion-sprchrgd-14-s1` |
-| Microsoft Surface Laptop 7, 13.8″ | `x1e80100-microsoft-romulus13` |
-| Microsoft Surface Laptop 7, 15″ | `x1e80100-microsoft-romulus15` |
-| Microsoft Surface Pro 11, OLED only | `x1e80100-microsoft-denali-oled` |
+| ASUS Vivobook S 15 (S5507QA) | [`x1e80100-asus-vivobook-s15`](https://tilo.so/docs/install/#firmware=x1e80100-asus-vivobook-s15) |
+| ASUS Zenbook A14 (UX3407RA) | [`x1e80100-asus-zenbook-a14`](https://tilo.so/docs/install/#firmware=x1e80100-asus-zenbook-a14) |
+| Dell Inspiron 14 Plus 7441 | [`x1e80100-dell-inspiron-14-plus-7441`](https://tilo.so/docs/install/#firmware=x1e80100-dell-inspiron-14-plus-7441) |
+| Dell Latitude 7455 | [`x1e80100-dell-latitude-7455`](https://tilo.so/docs/install/#firmware=x1e80100-dell-latitude-7455) |
+| HP EliteBook Ultra G1q | [`x1e80100-hp-elitebook-ultra-g1q`](https://tilo.so/docs/install/#firmware=x1e80100-hp-elitebook-ultra-g1q) |
+| HP OmniBook X 14-fe0 | [`x1e80100-hp-omnibook-x14`](https://tilo.so/docs/install/#firmware=x1e80100-hp-omnibook-x14) |
+| Medion SPRCHRGD 14 S1 | [`x1e80100-medion-sprchrgd-14-s1`](https://tilo.so/docs/install/#firmware=x1e80100-medion-sprchrgd-14-s1) |
+| Microsoft Surface Laptop 7, 13.8″ | [`x1e80100-microsoft-romulus13`](https://tilo.so/docs/install/#firmware=x1e80100-microsoft-romulus13) |
+| Microsoft Surface Laptop 7, 15″ | [`x1e80100-microsoft-romulus15`](https://tilo.so/docs/install/#firmware=x1e80100-microsoft-romulus15) |
+| Microsoft Surface Pro 11, OLED only | [`x1e80100-microsoft-denali-oled`](https://tilo.so/docs/install/#firmware=x1e80100-microsoft-denali-oled) |
 
 The 7.2.10 kernel carries these device trees. The two Surface Laptop sizes
 share firmware filenames but need different trees. The Surface Pro OLED

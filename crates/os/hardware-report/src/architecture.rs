@@ -3,23 +3,167 @@
 // Linux reports the root compatible string. A report from another OS
 // may preserve that board ID without the SoC or a processor name.
 pub(super) fn snapdragon_x_board(board: &str) -> Option<(&'static str, &'static str)> {
-    Some(match board {
-        "lenovo,thinkpad-t14s-lcd" => ("Lenovo", "ThinkPad T14s Gen 6 LCD"),
-        "lenovo,thinkpad-t14s-oled" => ("Lenovo", "ThinkPad T14s Gen 6 OLED"),
-        "lenovo,yoga-slim7x" => ("Lenovo", "Yoga Slim 7x"),
-        "asus,vivobook-s15" => ("ASUS", "Vivobook S 15"),
-        "asus,zenbook-a14-ux3407ra" => ("ASUS", "Zenbook A14 UX3407RA"),
-        "dell,inspiron-14-plus-7441" => ("Dell", "Inspiron 14 Plus 7441"),
-        "dell,latitude-7455" => ("Dell", "Latitude 7455"),
-        "dell,xps13-9345" => ("Dell", "XPS 13 9345"),
-        "hp,elitebook-ultra-g1q" => ("HP", "EliteBook Ultra G1q"),
-        "hp,omnibook-x14" => ("HP", "OmniBook X 14-fe0"),
-        "medion,sprchrgd14s1" => ("Medion", "SPRCHRGD 14 S1"),
-        "microsoft,denali-oled" => ("Microsoft", "Surface Pro 11 OLED"),
-        "microsoft,romulus13" => ("Microsoft", "Surface Laptop 7 13.8-inch"),
-        "microsoft,romulus15" => ("Microsoft", "Surface Laptop 7 15-inch"),
-        _ => return None,
-    })
+    match board {
+        "lenovo,thinkpad-t14s-lcd" => Some(("Lenovo", "ThinkPad T14s Gen 6 LCD")),
+        "lenovo,thinkpad-t14s-oled" => Some(("Lenovo", "ThinkPad T14s Gen 6 OLED")),
+        "lenovo,yoga-slim7x" => Some(("Lenovo", "Yoga Slim 7x")),
+        "dell,xps13-9345" => Some(("Dell", "XPS 13 9345")),
+        _ => EXPORT_MODELS
+            .iter()
+            .find(|entry| entry.board == board)
+            .map(|entry| (entry.vendor, entry.model)),
+    }
+}
+
+// A firmware export guide never names a public disk. Keep its profile independent
+// of the Linux compatible (e.g. Zenbook and Medion spell them differently).
+struct ExportModel {
+    board: &'static str,
+    vendor: &'static str,
+    model: &'static str,
+    profile: &'static str,
+}
+
+const EXPORT_MODELS: &[ExportModel] = &[
+    ExportModel {
+        board: "asus,vivobook-s15",
+        vendor: "ASUS",
+        model: "Vivobook S 15",
+        profile: "x1e80100-asus-vivobook-s15",
+    },
+    ExportModel {
+        board: "asus,zenbook-a14-ux3407ra",
+        vendor: "ASUS",
+        model: "Zenbook A14 UX3407RA",
+        profile: "x1e80100-asus-zenbook-a14",
+    },
+    ExportModel {
+        board: "dell,inspiron-14-plus-7441",
+        vendor: "Dell",
+        model: "Inspiron 14 Plus 7441",
+        profile: "x1e80100-dell-inspiron-14-plus-7441",
+    },
+    ExportModel {
+        board: "dell,latitude-7455",
+        vendor: "Dell",
+        model: "Latitude 7455",
+        profile: "x1e80100-dell-latitude-7455",
+    },
+    ExportModel {
+        board: "hp,elitebook-ultra-g1q",
+        vendor: "HP",
+        model: "EliteBook Ultra G1q",
+        profile: "x1e80100-hp-elitebook-ultra-g1q",
+    },
+    ExportModel {
+        board: "hp,omnibook-x14",
+        vendor: "HP",
+        model: "OmniBook X 14-fe0",
+        profile: "x1e80100-hp-omnibook-x14",
+    },
+    ExportModel {
+        board: "medion,sprchrgd14s1",
+        vendor: "Medion",
+        model: "SPRCHRGD 14 S1",
+        profile: "x1e80100-medion-sprchrgd-14-s1",
+    },
+    ExportModel {
+        board: "microsoft,denali-oled",
+        vendor: "Microsoft",
+        model: "Surface Pro 11 OLED",
+        profile: "x1e80100-microsoft-denali-oled",
+    },
+    ExportModel {
+        board: "microsoft,romulus13",
+        vendor: "Microsoft",
+        model: "Surface Laptop 7 13.8-inch",
+        profile: "x1e80100-microsoft-romulus13",
+    },
+    ExportModel {
+        board: "microsoft,romulus15",
+        vendor: "Microsoft",
+        model: "Surface Laptop 7 15-inch",
+        profile: "x1e80100-microsoft-romulus15",
+    },
+];
+
+impl super::SupportReport {
+    /// Public documentation key for a laptop that needs a private Windows driver export.
+    /// This does not authorize writing media or collecting firmware.
+    #[must_use]
+    pub fn firmware_guide(&self) -> Option<&'static str> {
+        let id = &self.identity;
+        if self.architecture.as_deref() != Some("aarch64")
+            || !names_snapdragon_x(id.variant.as_deref()?)
+        {
+            return None;
+        }
+        let vendor = id.manufacturer.as_deref()?.trim().to_ascii_lowercase();
+        let vendor = match vendor.as_str() {
+            "dell inc." => "dell",
+            "asustek computer inc." => "asus",
+            "microsoft corporation" => "microsoft",
+            other => other,
+        };
+        let name = id.model.as_deref()?.trim().to_ascii_lowercase();
+        let product = name
+            .strip_prefix(vendor)
+            .and_then(|s| s.strip_prefix(' '))
+            .unwrap_or(&name);
+        let board = id.board.as_deref().filter(|b| b.contains(','));
+        let sku = id.sku.as_deref().unwrap_or_default().to_ascii_lowercase();
+        let mut matches = EXPORT_MODELS.iter().filter(|entry| {
+            vendor.eq_ignore_ascii_case(entry.vendor) && entry.matches(product, board, &sku)
+        });
+        let entry = matches.next()?;
+        if matches.next().is_some() || board.is_some_and(|b| b != entry.board) {
+            return None;
+        }
+        Some(entry.profile)
+    }
+}
+
+impl ExportModel {
+    fn matches(&self, product: &str, board: Option<&str>, sku: &str) -> bool {
+        // Linux reports the exact product from the device tree. A Windows
+        // family alone identifies neither an ASUS processor nor a Surface panel.
+        let exact = self.model.eq_ignore_ascii_case(product);
+        let has_code = |code| {
+            product
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .any(|word| word == code)
+        };
+        match self.board {
+            "asus,vivobook-s15" => has_code("s5507qa") || (exact && board == Some(self.board)),
+            "asus,zenbook-a14-ux3407ra" => has_code("ux3407ra"),
+            "hp,elitebook-ultra-g1q" => {
+                exact || product == "elitebook ultra g1q 14 inch notebook pc"
+            }
+            "hp,omnibook-x14" => exact || product == "omnibook x 14-fe0xxx",
+            "microsoft,romulus13" | "microsoft,romulus15" => {
+                if sku.is_empty() {
+                    return exact && board == Some(self.board);
+                }
+                surface_laptop_board(sku) == Some(self.board)
+                    && (exact
+                        || matches!(product, "surface laptop 7" | "surface laptop, 7th edition"))
+            }
+            "microsoft,denali-oled" => exact && board == Some(self.board) && sku.is_empty(),
+            _ => exact,
+        }
+    }
+}
+
+fn surface_laptop_board(sku: &str) -> Option<&'static str> {
+    match sku {
+        "surface_laptop_7th_edition_2036" | "surface_laptop_7th_edition_for_business_2036" => {
+            Some("microsoft,romulus13")
+        }
+        "surface_laptop_7th_edition_2037" | "surface_laptop_7th_edition_for_business_2037" => {
+            Some("microsoft,romulus15")
+        }
+        _ => None,
+    }
 }
 
 /// A Snapdragon X processor or a board that requires its own boot files.
@@ -31,13 +175,10 @@ pub fn names_snapdragon_x(text: &str) -> bool {
     // Only complete system SKUs rule out generic media without a CPU name.
     // https://learn.microsoft.com/surface/surface-system-sku-reference
     if snapdragon_x_board(name.trim()).is_some()
+        || surface_laptop_board(name.trim()).is_some()
         || matches!(
             name.trim(),
-            "surface_laptop_7th_edition_2036"
-                | "surface_laptop_7th_edition_2037"
-                | "surface_laptop_7th_edition_for_business_2036"
-                | "surface_laptop_7th_edition_for_business_2037"
-                | "surface_pro_11th_edition_2076"
+            "surface_pro_11th_edition_2076"
                 | "surface_pro_11th_edition_for_business_2085"
                 | "surface_pro_with_5g_11th_edition_2077"
                 | "surface_pro_with_5g_11th_edition_2078"
