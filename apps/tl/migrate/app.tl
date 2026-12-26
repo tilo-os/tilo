@@ -1102,10 +1102,8 @@ view accounts_to_connect(suggestions: List<Item>, editing: State<Option<Item>>) 
         .sort_by(hint -> hint.key)
         .flat_map(hint -> hint.items.take(1))
     let selected = mail.find(x -> editing == .some(x))
-    // Keep one call site for the draft and pending sign-in.
-    let shown = if let current = selected {
-        [current] + mail.filter(x -> x != current)
-    } else { mail }
+    // Keep the same form mounted until the person finishes or cancels approval.
+    let shown = if let current = selected { [current] } else { mail }
     stack(gap: .related) {
         if selected == .none {
             text("Connect accounts", role: .heading)
@@ -1201,7 +1199,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
     let review = set(pending, "").then(set(checked, false)).then(set(open, "")).then(set(code, ""))
     let clear = review.then(set(editing, .none)).then(set(problem, "")).then(set(typed, ""))
     let close = if pending != "" {
-        clear.then(accounts.cancel_sign_in(signIn: pending))
+        accounts.cancel_sign_in(signIn: pending).then(clear)
     } else { clear }
     let provider = mail_provider(x)
     let address = if active { typed.trim() } else { x.note.trim() }
@@ -1243,7 +1241,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
             }
         } else if provider != "" and not active {
             ui.ListRow(mail_title, secondary: x.note, icon: .mail, mark: .chevron_right) {
-                on activate: close.then(set(typed, x.note)).then(set(editing, .some(x)))
+                on activate: set(typed, x.note).then(set(editing, .some(x)))
             }
         } else if active {
             if pending == "" {
@@ -1319,20 +1317,15 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
             }
         } else if active and pending != "" and can_sign_in {
             if open != "" {
-                ui.Link(
-                    open,
-                    label: "Sign in on {x.title}'s page",
-                    icon: .arrow_up_right,
-                    role: .label,
-                )
+                ui.Link(open, label: "Sign in on {x.title}'s page")
             }
             if code != "" {
-                text(code, role: .caption, secondary: true)
+                text(code, role: .heading)
             }
             if checked {
                 text("Still waiting for approval in your browser.", secondary: true)
             }
-            ui.Button("Check sign-in", icon: .refresh) {
+            ui.Button("Check sign-in", icon: .refresh, role: .primary) {
                 on press: {
                     let status = accounts.check_mail_sign_in(signIn: pending)
                     if status.waiting {

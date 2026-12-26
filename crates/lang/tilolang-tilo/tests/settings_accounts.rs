@@ -996,6 +996,7 @@ fn migration_signs_in_only_the_mailbox_chosen() {
     assert_eq!(view.tree().of_kind("ui.TextInput").len(), 1);
     type_into(&mut view, "Email address", "ada@work.example");
     assert!(service.calls().is_empty());
+    press(&mut view, "Cancel");
 
     let google = control(&view, "ui.ListRow", "title", "Add Google mail");
     view.fire(&google, "activate").unwrap();
@@ -1012,17 +1013,23 @@ fn migration_signs_in_only_the_mailbox_chosen() {
     press(&mut view, "Sign in with Google");
     control(&view, "ui.Link", "label", "Sign in on Google's page");
     assert_eq!(service.calls(), ["begin_sign_in"]);
-    // The person can change provider, but cannot rescan the source underneath
-    // an outstanding authorization or open an unrelated account suggestion.
+    // Keep the current approval reachable until the service confirms cancellation.
     assert!(
         view.tree()
             .of_kind("ui.Button")
             .iter()
             .all(|button| { button.props.get("label") != Some(&Value::text("Import details")) })
     );
-    assert!(view.tree().of_kind("ui.ListRow").iter().all(|row| {
-        row.props.get("title") != Some(&Value::text("Calendars and cloud storage"))
-    }));
+    assert!(view.tree().of_kind("ui.ListRow").is_empty());
+    service.refusing.set(true);
+    let cancel = control(&view, "ui.Button", "label", "Cancel sign-in");
+    let _refused = view.press(&cancel);
+    view.poll_patches().unwrap();
+    control(&view, "ui.Link", "label", "Sign in on Google's page");
+    assert!(view.tree().of_kind("ui.ListRow").is_empty());
+
+    service.refusing.set(false);
+    press(&mut view, "Cancel sign-in");
     let microsoft = control(&view, "ui.ListRow", "title", "Add Microsoft mail");
     view.fire(&microsoft, "activate").unwrap();
     view.poll_patches().unwrap();
@@ -1030,7 +1037,11 @@ fn migration_signs_in_only_the_mailbox_chosen() {
     assert_eq!(view.bound_value(&address), Some(Value::text("")));
     assert_eq!(
         service.calls(),
-        ["begin_sign_in", "cancel_sign_in sign-in-1"]
+        [
+            "begin_sign_in",
+            "cancel_sign_in sign-in-1",
+            "cancel_sign_in sign-in-1"
+        ]
     );
     type_into(&mut view, "Email address", "ada@work.example");
     press(&mut view, "Sign in with Microsoft");
@@ -1040,6 +1051,7 @@ fn migration_signs_in_only_the_mailbox_chosen() {
         service.calls(),
         [
             "begin_sign_in",
+            "cancel_sign_in sign-in-1",
             "cancel_sign_in sign-in-1",
             "begin_sign_in",
             "cancel_sign_in sign-in-2"
