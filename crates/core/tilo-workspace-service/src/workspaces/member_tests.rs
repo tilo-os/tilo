@@ -2221,7 +2221,11 @@ async fn a_write_made_while_the_serving_device_is_away_is_kept_and_reaches_it_la
         ("value", "written-while-away"),
     )
     .await;
-    copies.set_member_link(workspace_id, false);
+    // A dial started before the host changed can finish after the new link was
+    // installed. Only the new host can make this copy ready to publish again.
+    let previous = copies.member_connection(workspace_id).unwrap();
+    let replacement = copies.install_member_link(workspace_id, &previous.direct);
+    let ready = copies.member_up(workspace_id).unwrap();
 
     let written = tokio::time::timeout(
         std::time::Duration::from_secs(5),
@@ -2247,7 +2251,12 @@ async fn a_write_made_while_the_serving_device_is_away_is_kept_and_reaches_it_la
         "the write reads back here at once"
     );
 
-    copies.set_member_link(workspace_id, true);
+    copies.member_link_reached(workspace_id, &previous.up);
+    assert!(
+        !*ready.borrow(),
+        "the previous dial cannot open the new link"
+    );
+    copies.member_link_reached(workspace_id, &replacement);
     tilo_test_env::within(
         "the write reaches the serving device once the link is back",
         async {
