@@ -340,6 +340,7 @@ a 16 GiB disk. Set `board` to the profile in the matching table.
 - [Orange Pi 3B](#orange-pi-3b). Check the v1.1 or v2.1 marking on the board.
 - [Hardkernel ODROID-M1S](#hardkernel-odroid-m1s). Check for the S on the board.
 - [PINE64 Quartz64 Model A and Model B](#pine64-quartz64). Check the model letter before writing a card.
+- [SOQuartz and Radxa CM3](#soquartz-and-radxa-cm3). Match both the module and the carrier.
 - [Radxa ROCK 3C, ZERO 3E and ZERO 3W](#radxa-rock-3c-zero-3e-and-zero-3w). Check the letters printed on the board.
 - [Orange Pi 5, Radxa ROCK 5, NanoPi R6C and R6S, NanoPC-T6, ODROID-M2 and ArmSoM Sige7](#rockchip-rk3588-family).
   Match the suffix exactly. The Orange Pi 5B and ROCK 5B+ are different boards.
@@ -1076,6 +1077,33 @@ Physical boot and recovery are unverified. Test HDMI, a USB keyboard and
 wired Ethernet first. For serial diagnostics use UART2 at 1500000 8N1.
 Check a cold start and recovery with the original media before relying on
 the board.
+
+## SOQuartz and Radxa CM3
+
+Read the markings on both boards. The small module holds the processor.
+The larger carrier has the ports and microSD slot. The two combinations
+below use the same RK3566 chip but require different boot files.
+
+| Module | Carrier | Development disk | Kernel tree under `rockchip/` |
+| --- | --- | --- | --- |
+| PINE64 SOQuartz | Raspberry Pi Compute Module 4 IO Board | [`soquartz-cm4`](https://tilo.so/docs/install/#disk=soquartz-cm4) | `rk3566-soquartz-cm4.dtb` |
+| Radxa CM3 | Radxa CM3 IO | [`radxa-cm3-io`](https://tilo.so/docs/install/#disk=radxa-cm3-io) | `rk3566-radxa-cm3-io.dtb` |
+
+If you have a SOQuartz Blade or Model A carrier, a Raspberry Pi module,
+or a Radxa CM3S, stop here. Choose the exact combination before writing
+a card. See the [SOQuartz carrier notes](https://wiki.pine64.org/wiki/SOQuartz_Software_Releases)
+and [Radxa CM3 kit guide](https://docs.radxa.com/en/som/cm/cm3/other-os/android/install-os)
+for help identifying the hardware.
+
+[Write the matching disk](#download-a-development-disk) to a spare
+microSD card of at least 32 GB. With power disconnected, insert it in
+the carrier and connect HDMI and a USB keyboard. Keep the original card
+and leave eMMC intact. If the usual system starts or the screen stays
+blank, power off, remove the test card and restore your original boot
+media. Check the module and carrier again before trying another boot.
+
+These images are for development. Physical boot, display, input, networking
+and recovery still need testing on each combination.
 
 ## Radxa ROCK 3C, ZERO 3E and ZERO 3W
 
