@@ -1,0 +1,105 @@
+{
+  "known": true,
+  "workspaces": [
+    {
+      "id": "ws-1",
+      "name": "Harbour",
+      "grants": [
+        {
+          "id": "grant-1",
+          "section": "Files",
+          "holder": "Ada",
+          "allows": "Read and change it",
+          "expiry": "until it is taken back",
+          "granted_by": "Bo",
+          "app": "so.tilo.files",
+          "path": "/home/ada/harbour/plans",
+          "workspace": "ws-1",
+          "holder_kind": "person",
+          "granted_by_name": "Bo",
+          "granted_by_kind": "person",
+          "granted_by_you": false,
+          "device": false,
+          "can_revoke": true
+        }
+      ]
+    }
+  ],
+  "outside": [],
+  "shares": [],
+  "governance": {
+    "workspace": "ws-1",
+    "name": "Harbour",
+    "you": "ada",
+    "owner": "bo",
+    "can_govern": true,
+    "can_administer": true,
+    "can_rename": true,
+    "can_invite": true,
+    "can_grant": true,
+    "can_transfer": true,
+    "subjects": [
+      {"key": "member:bo", "label": "Bo"},
+      {"key": "member:cy", "label": "Cy"},
+      {"key": "app:so.tilo.notes", "label": "Notes"}
+    ],
+    "permissions": [
+      {"key": "network", "label": "Reach the network"},
+      {"key": "read-files", "label": "Read the workspace's files"},
+      {"key": "edit-files", "label": "Change the workspace's files"},
+      {"key": "drives", "label": "Let an app drive one of your devices"}
+    ],
+    "expiries": [
+      {"key": "always", "label": "Always"},
+      {"key": "until", "label": "Until"}
+    ],
+    "sole_member": false,
+    "holders": [
+      {"device": "aa11", "name": "Kitchen NAS", "reads": true, "cloud": false},
+      {"device": "bb22", "name": "tilo.sh", "reads": true, "cloud": true}
+    ],
+    "leavable": true,
+    "deletable": false,
+    "custom_roles": [{"id": "planner", "name": "Planner"}],
+    "roles": [
+      {"id": "viewer", "name": "Viewer"},
+      {"id": "commenter", "name": "Commenter"},
+      {"id": "editor", "name": "Editor"},
+      {"id": "moderator", "name": "Moderator"}
+    ],
+    "people": [
+      {"person": "bo", "name": "Bo", "role": "owner", "role_name": "Owner",
+       "owner": true, "administrator": false, "you": false,
+       "can_change": false, "can_remove": false},
+      {"person": "ada", "name": "Ada", "role": "editor", "role_name": "Editor",
+       "owner": false, "administrator": false, "you": true,
+       "can_change": false, "can_remove": false},
+      {"person": "cy", "name": "Cy", "role": "viewer", "role_name": "Viewer",
+       "owner": false, "administrator": false, "you": false,
+       "can_change": true, "can_remove": true, "custom_roles": ["planner"]}
+    ]
+  },
+  "defaults": [
+    {"resource": "ext:pdf", "label": "PDF", "workspace": "Tilo Viewer", "yours": "Tilo Viewer"}
+  ],
+  "documents": [
+    {"app": "so.tilo.notes", "document": "board",
+     "rules": [{"recipient": "everyone", "access": "view"}]}
+  ],
+  "emoji": {
+    "can_add": true,
+    "emoji": [
+      {"name": "party", "picture": "", "added_by": "ada", "mine": true, "can_remove": true}
+    ]
+  },
+  "agent_answers": [
+    {"agent": "a1", "person": "ada", "app": "so.tilo.mail",
+     "read": "allow", "change": "ask", "outside": "deny",
+     "read_explicit": true, "change_explicit": true, "outside_explicit": true,
+     "read_narrowed": false, "change_narrowed": false, "outside_narrowed": false,
+     "read_choices": ["allow", "ask", "deny"],
+     "change_choices": ["allow", "ask", "deny"],
+     "outside_choices": ["allow", "ask", "deny"]}
+  ],
+  "agent_exceptions": []
+}
