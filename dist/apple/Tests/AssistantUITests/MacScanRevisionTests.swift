@@ -54,13 +54,19 @@ final class MacScanRevisionTests: XCTestCase {
             const done = value => ({output:{value}});
             const device = {async invoke({provider,address:{resource,action}}, args) {
               if (provider !== 'so.tilo.assistant' || resource !== 'assistant.context') return unknown();
-              if (action === 'status' && args === null) return done({...empty, scanRevision:records.revision});
-              if (action === 'distill' && args.holdIntro === true && Object.keys(args).length === 1)
+              if (action === 'status' && args === null) return done({...(records.inventory ?? empty), scanRevision:records.revision});
+              if (action === 'distill' && args.holdIntro === true && Object.keys(args).length === 1) {
+                if (records.inventory) {
+                  records.inventory.introHeld = true;
+                  return done(records.inventory);
+                }
                 return done({...empty,introHeld:true,scanRevision:'c'.repeat(64)});
+              }
               if (action === 'analysis-offer' && args.checkNoteOrigin === 'appleNotes' && !records.denyOrigin)
                 return done({state:'noteOriginSupported',version:3,noteOrigin:'appleNotes'});
               if (action !== 'sync') return unknown();
               records.sent.push(args);
+              if (records.acknowledge) return done(records.acknowledge(args));
               if (records.lost) return unknown();
               if (records.change) records.revision = 'd'.repeat(64);
               if (records.retire) records.retired = true;
@@ -229,6 +235,176 @@ final class MacScanRevisionTests: XCTestCase {
         XCTAssertEqual(calls, "sync,observe:sync,sync,observe:sync")
         let parts = try await sent()
         XCTAssertEqual(parts.map { $0["scanRevision"] }, [.string(revision), .string(revision)])
+    }
+
+    // The phone's profile changes from Europe/Berlin to Europe/Paris. Only
+    // the opaque bases cross owner status. A first Mac scan has no row yet.
+    private func phoneUpdate(existingMac: Bool = false, afterPrefix change: String = "") async throws {
+        try await run("""
+            const prior = (deviceId, platform, hash, sources) => ({
+              deviceId, platform, deviceName:deviceId, osVersion:'26', updatedAtMs:1700000000000,
+              contentHash:hash, distilledHash:hash, distilledAtMs:1700000000100, distilledFactsCount:2,
+              distillationPending:false, enabledSources:sources, presentSources:sources, itemCounts:{}, lifeSummary:'Studio'
+            })
+            const phone = prior('iphone-main','ios','1'.repeat(64),['profile'])
+            const mac = prior('studio','macos','2'.repeat(64),['notes','reminders'])
+            records.inventory = {devices:\(existingMac ? "[mac,phone]" : "[phone]"), hasContext:true, lifeSummary:'Studio', briefingReady:true,
+              introHeld:false, distillationPending:false}
+            const pending = (device, hash) => ({...device,contentHash:hash,distilledHash:'',updatedAtMs:1700000001000,
+              distilledAtMs:0,distilledFactsCount:0,distillationPending:true,lifeSummary:''})
+            records.publishPhone = () => {
+              const next = pending(phone,'3'.repeat(64))
+              const current = {...records.inventory,devices:\(existingMac ? "[next,{...mac}]" : "[next]"),briefingReady:false,
+                distillationPending:true,distillationStage:'queued'}
+              \(change)
+              records.inventory = current
+            }
+            records.acknowledge = args => {
+              if (args.transfer.index === 0) {
+                const sealed = records.inventory
+                records.publishPhone()
+                return sealed
+              }
+              if (records.refuseFinal) throw Error('claim started')
+              const uploaded = pending(mac,'4'.repeat(64))
+              records.inventory = {...records.inventory,devices:[uploaded,records.inventory.devices[0]],
+                briefingReady:false,distillationPending:true,distillationStage:'queued'}
+              records.revision = 'b'.repeat(64)
+              if (records.loseFinal) throw Error('reply lost')
+              return records.inventory
+            }
+            records.observeSync = true
+            """)
+    }
+
+    func testPendingPhoneAfterSealedPrefixDoesNotStrandMacScan() async throws {
+        try await open(["reminders", "notes"], roster: true)
+        try await phoneUpdate()
+        let original = payload(notes: true, large: true)
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in original }
+        } catch {
+            let calls = try await run("return wire.join(',')")
+            XCTFail("Transfer stopped after \(calls) with \(error)")
+            return
+        }
+        let parts = try await sent()
+        XCTAssertEqual(parts.map { $0["scanRevision"] }, [.string(revision), .string(revision)])
+        XCTAssertEqual(parts.first?["transfer"]?["id"], parts.last?["transfer"]?["id"])
+        XCTAssertEqual(parts.last?["sections"]?["notes"]?[0]?["origin"], "appleNotes")
+        XCTAssertTrue(coordinator.currentState.distillationPending)
+        let calls = try await run("return wire.filter(a => a.endsWith('sync') || ['analysis-offer','distill','analyze-once'].includes(a)).join(',')")
+        XCTAssertEqual(calls, "analysis-offer,distill,sync,observe:sync,sync,observe:sync")
+    }
+
+    func testPhoneCannotOpenTheFirstBatchOrConcealOtherChanges() async throws {
+        try await open(["reminders", "notes"])
+        let original = payload(notes: true, large: true)
+        try await phoneUpdate()
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in
+                try await self.run("records.publishPhone()")
+                return original
+            }
+            XCTFail("Opened a scan over pending work")
+        } catch {}
+        let before = try await sent()
+        XCTAssertTrue(before.isEmpty)
+
+        for change in [
+            "current.devices[1].contentHash = '5'.repeat(64)",
+            "current.devices[1].enabledSources = ['reminders']",
+            "current.devices.pop()",
+            "current.devices[1] = pending(mac,'5'.repeat(64))",
+            "next.platform = 'macos'",
+            "next.deviceId = 'somebody-else'",
+            "next.enabledSources.push('notes')",
+            "next.contentHash = phone.contentHash",
+            "delete next.distillationPending",
+            "current.introHeld = false",
+            "current.retryId = 'different-review'",
+            "current.distillationStage = 'extract'",
+            "current.distillationStage = 'failed'",
+            "current.briefingReady = true",
+            "records.revision = 'd'.repeat(64)",
+            "delete records.revision",
+            "beforeWithdrawal"
+        ] {
+            try await run("records.sent = []; records.revision = '\(revision)'")
+            if change == "beforeWithdrawal" { try await run("delete records.revision") }
+            try await phoneUpdate(existingMac: true, afterPrefix: change == "beforeWithdrawal" ? "" : change)
+            do {
+                try await coordinator.scanAndSyncNow { _, _, _ in original }
+                XCTFail(change)
+            } catch {}
+            let writes = try await sent()
+            XCTAssertEqual(writes.map { $0["contentHash"] }, ["uploading"], change)
+        }
+    }
+
+    func testAlreadySettledPhoneCanChangeWithoutChangingTheMacBase() async throws {
+        try await open(["reminders", "notes"])
+        try await phoneUpdate(afterPrefix: """
+            next.distillationPending = false
+            next.distilledHash = next.contentHash
+            next.distilledAtMs = next.updatedAtMs + 100
+            current.briefingReady = true
+            current.distillationPending = false
+            current.distillationStage = 'ready'
+            """)
+        let original = payload(notes: true, large: true)
+        try await coordinator.scanAndSyncNow { _, _, _ in original }
+        let writes = try await sent()
+        XCTAssertEqual(writes.map { $0["contentHash"] }, ["uploading", .string(original.contentHash)])
+    }
+
+    func testPrimaryPauseVetoesContinuationEvenWithOnlyAPhoneChange() async throws {
+        try await open(["reminders", "notes"], roster: true)
+        try await phoneUpdate(afterPrefix: "records.primaryState = 'paused'")
+        let original = payload(notes: true, large: true)
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in original }
+            XCTFail("Retired primary submitted the final batch")
+        } catch {}
+        XCTAssertNil(source?.assistant)
+        let writes = try await sent()
+        XCTAssertEqual(writes.map { $0["contentHash"] }, ["uploading"])
+    }
+
+    func testPhoneClaimRefusalNeverResendsOrReportsAMacCommit() async throws {
+        try await open(["reminders", "notes"])
+        try await phoneUpdate()
+        try await run("records.refuseFinal = true")
+        let original = payload(notes: true, large: true)
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in original }
+            XCTFail("Accepted an unverified outcome")
+        } catch {}
+        XCTAssertNotNil(coordinator.currentState.lastError)
+        await coordinator.refreshRemoteStatus()
+        let calls = try await run("return wire.filter(a => a === 'sync' || a === 'analyze-once').join(',')")
+        XCTAssertEqual(calls, "sync,sync")
+        let current = try await run("return records.inventory.devices.map(d => d.deviceId).join(',')")
+        XCTAssertEqual(current, "iphone-main")
+    }
+
+    func testLostFinalReplyCanObserveTheCommitWithoutRepeatingIt() async throws {
+        try await open(["reminders", "notes"])
+        try await phoneUpdate()
+        try await run("records.loseFinal = true")
+        let original = payload(notes: true, large: true)
+        do {
+            try await coordinator.scanAndSyncNow { _, _, _ in original }
+            XCTFail("Accepted a lost reply")
+        } catch {}
+        XCTAssertNotNil(coordinator.currentState.lastError)
+        await coordinator.refreshRemoteStatus()
+        XCTAssertTrue(coordinator.currentState.distillationPending)
+        XCTAssertFalse(coordinator.currentState.isBriefingReady)
+        let calls = try await run("return wire.filter(a => a === 'sync' || a === 'analyze-once').join(',')")
+        XCTAssertEqual(calls, "sync,sync")
+        let current = try await run("return records.inventory.devices.find(d => d.deviceId === 'studio').contentHash")
+        XCTAssertEqual(current, String(repeating: "4", count: 64))
     }
 
     func testEarlierV3PageCanReadStatusAndSendOnlyLegacyUnrevisedNotes() async throws {
