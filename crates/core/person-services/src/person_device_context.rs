@@ -645,6 +645,20 @@ fn caller_may_device_context(who: &PersonCaller, action: &str) -> bool {
     }
 }
 
+fn scan_argument(request: &InvokeRequest) -> Result<SyncDeviceContext, ActionCallError> {
+    if request
+        .argument
+        .as_object()
+        .and_then(|a| a.get("scanRevision"))
+        .is_some_and(Value::is_null)
+    {
+        return Err(ActionCallError::invalid_request(
+            uploads::STALE_SCAN.to_owned(),
+        ));
+    }
+    argument(request, "scraped device context payload")
+}
+
 fn check_section_size<T: Serialize>(value: Option<&T>) -> Result<(), String> {
     if let Some(value) = value
         && serde_json::to_vec(value).map_err(|e| e.to_string())?.len() > MAX_SECTION_JSON_BYTES
@@ -2752,23 +2766,10 @@ impl PersonServices {
                 )
             }
             person_device_context::SYNC => {
-                if request
-                    .argument
-                    .as_object()
-                    .and_then(|a| a.get("scanRevision"))
-                    .is_some_and(Value::is_null)
-                {
-                    return Err(ActionCallError::invalid_request(
-                        uploads::STALE_SCAN.to_owned(),
-                    ));
-                }
                 // Keep the staged and merged scan buffers out of the
                 // shared action future used by status and other small calls.
-                let upload = self.sync_from_device(
-                    (person, workspace),
-                    argument(request, "scraped device context payload")?,
-                    invocation,
-                );
+                let upload =
+                    self.sync_from_device((person, workspace), scan_argument(request)?, invocation);
                 answer(&Box::pin(upload).await)
             }
             person_device_context::CLEAR => answer(
