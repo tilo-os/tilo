@@ -14,7 +14,7 @@ use ui::window_targets::TargetAction;
 
 use crate::common::{BTN_LEFT, KEY_ESCAPE, click, headless, key, type_text, until};
 
-const INTRO: &str = "Set up your Tilo identity";
+const INTRO: &str = "Welcome to Tilo";
 const EXISTING: &str = "Use your existing identity";
 const PROTECT: &str = "Protect your Tilo identity";
 const CREATE_NEW: &str = "Create a new identity";

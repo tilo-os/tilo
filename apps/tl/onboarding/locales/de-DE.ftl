@@ -111,9 +111,9 @@ d-4orropjt = Zurück-Taste
     .w-back = Zurück
 
 d-ca3dhula = Einführungsseite
-    .w-set-up-your-tilo-identity = Identität einrichten
+    .w-welcome-to-tilo = Willkommen bei Tilo
     .w-you-are-already-signed-in-to = Du bist bereits an diesem Computer angemeldet. Die Einrichtung von Tilo ersetzt weder deine Linux-Anmeldung noch legt sie ein Online-Konto an. Noch sind nicht alle Änderungen in Apps kryptografisch signiert.
-    .w-one-identity-opens-your-workspaces-on = Eine Identität für deine Arbeitsbereiche auf allen Geräten und auf tilo.sh.
+    .w-your-workspaces-keep-files-apps-and = Deine Arbeitsbereiche verbinden Dateien, Apps und Gespräche. Nutze dieselbe Identität auf allen Geräten und auf tilo.sh.
 
 d-bfliok7z = Seite der bestehenden Identität
     .w-bring-your-identity-back-to-this = Hol deine Identität auf diesen Computer zurück
@@ -139,6 +139,8 @@ d-gzhvgjjm = Formate-Seite
     .w-play-more-video-and-audio-formats = Mehr Video- und Audioformate abspielen
     .w-downloaded-to-this-device-from-the = Wird von den Herausgebern der Formate auf dieses Gerät geladen. Du kannst es in den Einstellungen wieder ausschalten.
     .w-installing-more-formats = Weitere Formate werden installiert
+
+d-udppzvu3 = Geräte im Arbeitsbereich
 
 d-msne3et3 = Abschlussseite
     .w-welcome-back = Willkommen zurück
