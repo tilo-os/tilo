@@ -8455,6 +8455,19 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# Dispatch on a reviewed OS tag so publication can reuse the native builds,
+# disk installs and independent rebuilds within the release cache. The two
+# rehearsal receipts use disposable keys and stay separate from publication.
+[[check]]
+name = "os-release-rehearse"
+on = ["dispatch"]
+needs = [
+    "os-release-rehearsal-aarch64", "os-release-rehearsal-x86_64",
+    "os-release-reproduce-aarch64", "os-release-reproduce-x86_64",
+]
+requires = ["arch=any"]
+run = "cat /target/publish/os-release/aarch64/rehearsal/release/receipt.json /target/publish/os-release/x86_64/rehearsal/release/receipt.json"
+
 [[check]]
 name = "os-release"
 # Join the two native archives and their provenance offline.

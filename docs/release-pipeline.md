@@ -430,6 +430,19 @@ public transparency records. It leaves registry tags untouched. For a
 rehearsal with disposable keys, use the two `os-release-rehearsal-{arch}`
 checks instead.
 
+For a reviewed tag, rehearse both generic images and their independent
+rebuilds in one run before publishing that same tag.
+
+```sh
+t dispatch os-release-rehearse --repo tilo --ref tag:TAG
+```
+
+This prints two rehearsal receipts. It uses disposable keys and leaves the
+registry unchanged. A trusted tag dispatch puts the shared builds in the
+stable cache, where publication can reuse them. Production signing and the
+boot test of the signed disk still run separately. For work before tagging,
+use `t test` with the targets below.
+
 When qualifying both generic images and all four Snapdragon targets, request
 the rehearsals and independent rebuilds together. From the candidate commit
 in Bash, run
