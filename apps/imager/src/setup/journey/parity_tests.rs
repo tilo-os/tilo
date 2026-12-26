@@ -333,6 +333,12 @@ fn setup_without_the_cli_leaves_identity_for_first_login_even_after_a_review_edi
     }]);
     assert_eq!(app.read()["page"], "devices");
     app.act([Effect::ContinuePreview]);
+    assert_refused(
+        &mut app,
+        &Effect::OpenWorkspaceBackups,
+        "wrong_page",
+        &t("installer-preview-wrong-page"),
+    );
     assert_shows(&mut app, &[t("installer-preview-deferred-handoff")]);
     app.act([
         Effect::EditPreview {
@@ -576,6 +582,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
             "choose-preview",
             "continue-preview",
             "edit-preview",
+            "open-workspace-backups",
             "prepare-direct-installation",
             "prepare-usb",
             "read-preview",
@@ -589,6 +596,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
             t("installer-preview-review-intro"),
             t("installer-review-setup"),
             t("installer-preview-restore-handoff"),
+            t("installer-review-workspace-backup"),
             t("installer-preview-prepare-direct"),
         ],
     );
@@ -1086,7 +1094,7 @@ fn leaving_device_linking_discards_the_code_on_back_and_later() {
 }
 
 #[test]
-fn review_offers_identity_backup_without_reopening_the_import_flow() {
+fn review_separates_identity_and_workspace_backups_without_reopening_imports() {
     let mut app = harness::Walk::at(Page::Migrate, (320, 800), Theme::light());
     app.edit(|preview| {
         use_guided_linux_host(preview);
@@ -1108,6 +1116,8 @@ fn review_offers_identity_backup_without_reopening_the_import_flow() {
             t("installer-migrate-backup"),
             t("installer-review-backup-help"),
             t("installer-review-restore-backup"),
+            t("installer-review-workspace-backup"),
+            t("installer-review-workspace-backup-help"),
         ],
     );
     let actions = offered(&mut app, InstallerPreviewEffect::OPERATION);
@@ -1116,6 +1126,7 @@ fn review_offers_identity_backup_without_reopening_the_import_flow() {
             .iter()
             .any(|id| id == "open-identity-backup-settings")
     );
+    assert!(actions.iter().any(|id| id == "open-workspace-backups"));
     for action in [
         InstallerPreviewEffect::OpenAccounts,
         InstallerPreviewEffect::OpenMigrations,

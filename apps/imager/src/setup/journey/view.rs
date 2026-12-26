@@ -250,7 +250,7 @@ impl InstallerPreview {
                 }
             }
             Page::Review => {
-                if self.review_needs_backup() {
+                if self.review_offers_backups() {
                     body = body.push(Box::new(self.backup_reminder()));
                 }
                 let computer_usb_fallback =
@@ -356,7 +356,7 @@ impl InstallerPreview {
                     setup = setup.push(Box::new(
                         Text::new(&t(if plan_server {
                             "installer-preview-deferred-handoff-server"
-                        } else if self.review_needs_backup() {
+                        } else if self.review_needs_identity_backup() {
                             "installer-review-restore-backup"
                         } else if self.sign_in.signed_in {
                             "installer-preview-restore-handoff"
