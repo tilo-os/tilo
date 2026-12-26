@@ -65,6 +65,7 @@ enum MacAnalysisPeer {
         const creation = target.provider === 'tilo.workspace' && action === 'create' &&
           resource === 'workspace.permissions:' + workspace + '/agents';
         const reply = await device.invoke(creation ? {address:{resource:'chat.agent',action:'create-agent'}} : target, args);
+        if (reply.rejected) return JSON.stringify({Receipt:{invocation,status:{Rejected:{error:reply.rejected}}}});
         if (action === 'analysis-offer' && args?.checkNoteOrigin) {
           if (records.retireDuringProbe) records.retired = true;
           if (records.probeTimeout) {
