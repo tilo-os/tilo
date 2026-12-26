@@ -195,7 +195,11 @@ impl PersonServices {
             // Never replace the cached book or save a projected view.
             let project =
                 || isolation::project(&guard.book, &sources.independent, sources.isolated);
-            let mut visible = project();
+            let mut visible = if sources.isolated {
+                project()
+            } else {
+                isolation::filter_sources(&guard.book, &sources.independent, false)
+            };
             let mut index = KnowledgeIndex::build(&visible);
             for (device, sections, ts) in
                 self.replacement_seeds(person, workspace, &sources.independent, sources.isolated)
@@ -216,6 +220,10 @@ impl PersonServices {
                     index = KnowledgeIndex::build(&visible);
                     break;
                 }
+            }
+            if !sources.isolated {
+                isolation::prune(&mut visible, &sources.independent, false);
+                index.rebuild(&visible);
             }
             if let Some(dossier) = dossier {
                 let projection = DistillationProjection {

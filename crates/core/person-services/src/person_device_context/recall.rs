@@ -69,7 +69,15 @@ impl ProfileDecisions {
         use tilo_actions::remote::person_device_context::{
             CompanyProfileRecord, DistilledRelationItem,
         };
-        let independent = |refs: &[String]| !refs.iter().any(|id| id == "src:profile");
+        // Check the whole audited row before graph mastering collapses its
+        // citations. Only inspect reference fields, never titles or evidence.
+        let independent = |refs: &[String]| {
+            !refs.iter().any(|id| {
+                super::open_loops::scan_src_tokens(id)
+                    .iter()
+                    .any(|id| id == "src:profile")
+            })
+        };
         let company = |name: &str| self.roles.values().any(|r| r.organization == name);
         let member = |name: &str, role: &str, org: &str| {
             self.roles.values().any(|r| {
@@ -100,8 +108,18 @@ impl ProfileDecisions {
             sort.sorted_people.retain(|p| {
                 independent(&p.source_refs) || member(&p.name, &p.verified_role, &p.entity)
             });
+            sort.sorted_projects.retain(|p| independent(&p.source_refs));
+            sort.sorted_goals.retain(|g| independent(&g.source_refs));
         }
         if let Some(co) = &mut book.company_blueprint {
+            // Profile verifies employment. It cannot establish ownership
+            // of a goal or assign a human to a workflow. Mixed references
+            // have no field-level attribution for such a claim.
+            co.company_goals.retain(|g| independent(&g.source_refs));
+            co.operating_workflows
+                .retain(|w| independent(&w.source_refs));
+            co.proposed_agents.retain(|a| independent(&a.source_refs));
+            co.org_gaps.retain(|g| independent(&g.source_refs));
             let profile = &mut co.company_profile;
             co.org_members
                 .retain(|p| independent(&p.source_refs) || member(&p.name, &p.role, &profile.name));
@@ -111,6 +129,15 @@ impl ProfileDecisions {
             co.relations.retain(relation);
         }
         if let Some(ex) = &mut book.executive_dossier {
+            ex.ownership_debate.retain(|d| independent(&d.source_refs));
+            ex.chairman_brief.retain(|b| independent(&b.source_refs));
+            ex.decisions.retain(|d| independent(&d.source_refs));
+            ex.meeting_briefs.retain(|b| independent(&b.source_refs));
+            ex.delegations.retain(|d| independent(&d.source_refs));
+            ex.source_conflicts.retain(|c| {
+                independent(std::slice::from_ref(&c.source_ref_a))
+                    && independent(std::slice::from_ref(&c.source_ref_b))
+            });
             ex.relations.retain(relation);
             ex.stakeholders
                 .retain(|p| independent(&p.source_refs) || member(&p.name, &p.role_or_org, ""));

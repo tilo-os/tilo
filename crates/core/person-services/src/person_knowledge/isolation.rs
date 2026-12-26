@@ -124,6 +124,17 @@ pub(super) fn project(
     {
         return book.clone();
     }
+    let mut view = filter_sources(book, independent, isolated);
+    prune(&mut view, independent, isolated);
+    view
+}
+
+pub(super) fn filter_sources(
+    book: &KnowledgeBook,
+    independent: &[ContextSource],
+    isolated: bool,
+) -> KnowledgeBook {
+    let visible = |reference: &str, by: &str| visible(reference, by, independent, isolated);
     let mut view = book.clone();
     view.events.retain(|e| visible(&e.source_ref, &e.by));
     view.concepts.retain(|_, c| visible(&c.source_ref, &c.by));
@@ -177,11 +188,18 @@ pub(super) fn project(
         }
         true
     });
+    view.claims.retain(|_, c| visible(&c.source_ref, &c.by));
+    view
+}
+
+// Prune only once the visible endpoints are known. An ordinary Profile
+// replacement can restore the same person, with independent incoming and
+// outgoing edges. Isolation must prune before any replacement is applied.
+pub(super) fn prune(view: &mut KnowledgeBook, independent: &[ContextSource], isolated: bool) {
     view.merged_into
         .retain(|_, id| !isolated && view.entities.contains_key(id));
     view.claims.retain(|_, c| {
-        visible(&c.source_ref, &c.by)
-            && view.entities.contains_key(&c.subject_id)
+        view.entities.contains_key(&c.subject_id)
             && c.object_entity_id
                 .as_ref()
                 .is_none_or(|id| view.entities.contains_key(id))
@@ -200,7 +218,9 @@ pub(super) fn project(
         (!isolated || !c.claim_ids.is_empty())
             && c.claim_ids.iter().all(|id| claims.contains(id))
             && (!isolated || !c.source_refs.is_empty())
-            && c.source_refs.iter().all(|r| visible(r, ""))
+            && c.source_refs
+                .iter()
+                .all(|r| visible(r, "", independent, isolated))
             && (c.subject_id.is_empty() || view.entities.contains_key(&c.subject_id))
     });
     view.updated_at_ms = view
@@ -212,7 +232,6 @@ pub(super) fn project(
         .chain(view.events.iter().map(|e| e.recorded_at_ms))
         .max()
         .unwrap_or_default();
-    view
 }
 
 impl super::PersonServices {

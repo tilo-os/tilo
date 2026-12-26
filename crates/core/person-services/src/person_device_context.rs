@@ -1323,28 +1323,33 @@ impl PersonServices {
         >,
     ) -> Result<(), String> {
         let write = self.device_distillation_write(person, pending).await?;
-        let (s2, co, ex) = self.mutate_open_loops(&write, true, |b, _| {
+        let mut reports = self.mutate_open_loops(&write, true, |b, _| {
             b.reconcile_executive_intelligence(
                 sorted_universe,
                 company_blueprint,
                 executive_dossier,
             );
             Ok((
-                (
-                    b.sorted_universe.clone(),
-                    b.company_blueprint.clone(),
-                    b.executive_dossier.clone(),
-                ),
+                OpenLoopsBook {
+                    sorted_universe: b.sorted_universe.clone(),
+                    company_blueprint: b.company_blueprint.clone(),
+                    executive_dossier: b.executive_dossier.clone(),
+                    ..Default::default()
+                },
                 true,
             ))
         })?;
+        // A durable graph row keeps only one citation. Store independent
+        // evidence here and add current Profile facts at read time, where
+        // the Learned decision and originating device can still be checked.
+        ProfileDecisions::default().project_reports(&mut reports);
         if let Err(error) = self.project_distillation_into_knowledge(
             person,
             workspace,
             &crate::person_knowledge::DistillationProjection {
-                sorted_universe: s2.as_ref(),
-                company_blueprint: co.as_ref(),
-                executive_dossier: ex.as_ref(),
+                sorted_universe: reports.sorted_universe.as_ref(),
+                company_blueprint: reports.company_blueprint.as_ref(),
+                executive_dossier: reports.executive_dossier.as_ref(),
                 ..crate::person_knowledge::DistillationProjection::default()
             },
         ) {
