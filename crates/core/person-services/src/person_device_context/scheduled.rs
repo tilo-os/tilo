@@ -126,7 +126,7 @@ struct Dispatch {
 
 pub(super) enum Claim {
     Scheduled(String),
-    Upload(Attempt),
+    Upload(Box<Attempt>),
 }
 
 impl std::fmt::Debug for ReviewDispatch {
@@ -365,6 +365,7 @@ impl ReviewDispatch {
                 }
                 match &dispatch.claim {
                     Claim::Upload(upload) => {
+                        let upload = upload.as_ref();
                         // A missing attempt is an ambiguous legacy upload.
                         // Both a fresh dispatch and a retry require positive proof.
                         if upload.state != State::Fresh && !upload.state.requested() {

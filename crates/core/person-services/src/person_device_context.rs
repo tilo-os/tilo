@@ -1519,7 +1519,7 @@ impl PersonServices {
             workspace,
             &chosen.device_id,
             &revision,
-            scheduled::Claim::Upload(attempt),
+            scheduled::Claim::Upload(Box::new(attempt)),
             profile,
             first_profile,
         );
