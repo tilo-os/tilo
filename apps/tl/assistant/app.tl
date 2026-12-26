@@ -2197,8 +2197,27 @@ view setup_tools(close: Action) {
             }
         }
         stack(gap: .none) {
-            ui.ListRow("Identity and devices", icon: .monitor_smartphone, mark: .arrow_up_right) {
+            let listed = device.devices
+            let signed_in = unreadable(listed) == .none and listed.signed_in
+            let progress = if signed_in and listed.arriving.any(source -> source.keys) {
+                std.say("Keep your other device online to receive your keys.")
+            } else if signed_in and listed.arriving.any(source -> source.records > 0) {
+                std.say("This device can’t open some of your records yet.")
+            } else { "" }
+            ui.ListRow(
+                "Identity and devices",
+                icon: .monitor_smartphone,
+                secondary: progress,
+                secondary_lines: 4,
+                mark: .arrow_up_right,
+            ) {
                 on activate: session.open_settings(link: "settings://devices_sync")
+            }
+            if signed_in
+                and (not listed.arriving.is_empty() or listed.devices.any(one -> not one.local)) {
+                ui.ListRow("Review recent changes", icon: .history, mark: .arrow_up_right) {
+                    on activate: session.open_app(app: "so.tilo.activity")
+                }
             }
             // Keep the destination in the local guide, never in the question sent to a model.
             let access = workspace.access

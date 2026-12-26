@@ -535,8 +535,11 @@ On **Make Tilo yours**, choose what you want to do first.
   workspace and who has access before importing personal files.
 - **Connect your accounts** keeps mail, calendars or cloud storage available
   through the workspace. You can skip any account.
-- **Get help from Assistant** lets you choose a model or ask for a setup
-  checklist. Try asking how to add another computer.
+- **Get help from Assistant** opens a guide you can use without a model.
+  If you linked another device, choose **Review recent changes** to see
+  what’s already in this workspace before copying files. If Tilo is waiting
+  for keys, keep your other device online and open **Identity and devices**
+  for details. The suggested question stays in the draft until you send it.
 - **Choose apps in the Store** opens the catalogue. After linking or restoring,
   you can find this option at the end of the tour.
 
