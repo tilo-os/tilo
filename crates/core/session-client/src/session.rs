@@ -4845,13 +4845,13 @@ async fn dialed_again(
     receipt.await.ok().flatten()
 }
 
-fn private_review(message: &tilo_actions::remote::RemoteActionMessage) -> bool {
+fn single_send(message: &tilo_actions::remote::RemoteActionMessage) -> bool {
     matches!(message, tilo_actions::remote::RemoteActionMessage::Invoke(request)
-        if tilo_actions::remote::person_initiative::is_snapshot(&request.target))
+        if tilo_session_actions::requires_single_send(request))
 }
 
-/// A closed actions link gets one fresh dial. Private reviews belong to the connection
-/// that took them, so send them once without making a retry copy.
+/// A closed actions link gets one fresh dial. Private reviews and full Mac
+/// scans belong to the connection that took them. Keep no retry copy.
 async fn ask_with_redial<L, Reply>(
     link: L,
     message: tilo_actions::remote::RemoteActionMessage,
@@ -4861,7 +4861,7 @@ async fn ask_with_redial<L, Reply>(
 where
     Reply: Future<Output = Result<Vec<u8>, tilo_server_protocol::refusal::Refusal>>,
 {
-    if private_review(&message) {
+    if single_send(&message) {
         // A device link alone cannot stand in for the signed owner invocation.
         if let tilo_actions::remote::RemoteActionMessage::Invoke(request) = &message
             && request.target.provider == tilo_actions::remote::person_device_context::PROVIDER
@@ -4901,9 +4901,9 @@ async fn ask_signing(
     message: tilo_actions::remote::RemoteActionMessage,
 ) -> Result<Vec<u8>, tilo_server_protocol::refusal::Refusal> {
     let device = cert.device_public_key;
-    // The workspace invocation is already signed. A private review can never be a
+    // The workspace invocation is already signed. A single-send request cannot be a
     // governance change to sign again, even if the answering host asks it to be.
-    if private_review(&message) {
+    if single_send(&message) {
         return ask_action(link, signer, device, workspace, to, message).await;
     }
     let frame = ask_action(

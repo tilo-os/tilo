@@ -54,6 +54,45 @@ const ASKED_AGAIN_AT_MOST: u8 = 3;
 /// its host right now. A connection that comes back carries what waited for it.
 pub const NOT_CONNECTED: &str = "not connected to the host";
 
+/// One live decision covers exactly one send. Both the session's reconnect
+/// queue and the actions link's redial must decide this before making a copy.
+#[must_use]
+pub fn requires_single_send(request: &InvokeRequest) -> bool {
+    use tilo_actions::remote::{
+        InvokeArgument, person_device_context as context, person_initiative,
+    };
+
+    if person_initiative::is_snapshot(&request.target) {
+        return true;
+    }
+    let target = &request.target;
+    if target.provider != context::PROVIDER
+        || target.address.resource != context::RESOURCE
+        || target.address.action != context::SYNC
+    {
+        return false;
+    }
+    let InvokeArgument::Json(fields) = &request.argument else {
+        return false;
+    };
+    // A Mac full scan sets clearDisabled only on the first batch. Before
+    // withdrawal even the final batch has no scanRevision. A later unbased
+    // Mac part is indistinguishable from that continuation on the wire.
+    fields.get("platform").is_some_and(|p| p == "macos")
+        && fields
+            .get("baseHash")
+            .is_none_or(serde_json::Value::is_null)
+        && (fields.contains_key("scanRevision")
+            || fields
+                .get("clearDisabled")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            || fields
+                .get("transfer")
+                .and_then(|part| part.get("index")?.as_u64())
+                .is_some_and(|i| i > 0))
+}
+
 /// Whether a refused request is asked again instead of answered: the session
 /// could not carry it, or the host was not ready for it, and nothing ran, so
 /// the same request works once a connection that is the device's carries it.
@@ -1287,7 +1326,7 @@ impl ActionProvider for SessionActions {
         request: InvokeRequest,
     ) -> Pending<Answered<InvocationReceipt>> {
         let invocation = request.invocation;
-        let private = tilo_actions::remote::person_initiative::is_snapshot(&request.target);
+        let private = requires_single_send(&request);
         let (answer, answered) = pending();
         let message = RemoteActionMessage::Invoke(request);
         self.0
