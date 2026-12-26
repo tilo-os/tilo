@@ -179,6 +179,51 @@ def check_surface(system: Path, profile: str) -> None:
     raise ValueError(f"Windows didn’t identify this computer as {expected}. Check the model in System Information.")
 
 
+# The same firmware filenames occur on different laptops. Check the computer
+# running the collector before touching the Driver Store or a manual export.
+# Only these public labels, never raw firmware strings, appear in errors.
+WINDOWS_MODELS = {
+    "x1e80100-asus-vivobook-s15": ("ASUS", "S5507QA"),
+    "x1e80100-asus-zenbook-a14": ("ASUS", "UX3407RA"),
+    "x1e80100-dell-inspiron-14-plus-7441": ("Dell", "Inspiron 14 Plus 7441"),
+    "x1e80100-dell-latitude-7455": ("Dell", "Latitude 7455"),
+    "x1e80100-hp-elitebook-ultra-g1q": ("HP", "EliteBook Ultra G1q"),
+    "x1e80100-hp-omnibook-x14": ("HP", "OmniBook X 14-fe0"),
+    "x1e80100-medion-sprchrgd-14-s1": ("Medion", "SPRCHRGD 14 S1"),
+}
+
+
+def check_laptop(system: Path, profile: str) -> None:
+    if profile in SURFACES:
+        check_surface(system, profile)
+        return
+    query = ("$cs = Get-CimInstance -ClassName Win32_ComputerSystem "
+             "-Property Manufacturer,Model -ErrorAction Stop; $cs.Manufacturer; $cs.Model")
+    fields = windows_query(system, query, "identify this laptop", 15).splitlines()
+    if len(fields) != 2 or profile not in WINDOWS_MODELS:
+        raise ValueError("Check the laptop manufacturer and model in System Information.")
+    vendor, model = (" ".join(field.split()) for field in fields)
+    vendor = {"asustek computer inc.": "asus", "dell inc.": "dell"}.get(vendor, vendor)
+    model = model.removeprefix(vendor + " ")
+    if vendor == "hp":
+        model = {
+            "elitebook ultra g1q 14 inch notebook pc": "elitebook ultra g1q",
+            "omnibook x 14-fe0xxx": "omnibook x 14-fe0",
+        }.get(model, model)
+    # ASUS repeats its model number after an underscore. Match a complete
+    # code, and refuse conflicting codes rather than guessing from order.
+    codes = re.split(r"[^a-z0-9-]+", model) if vendor == "asus" else [model]
+    matches = [key for key, (brand, product) in WINDOWS_MODELS.items()
+               if brand.lower() == vendor and product.lower() in codes]
+    if matches == [profile]:
+        return
+    expected = " ".join(WINDOWS_MODELS[profile])
+    if len(matches) == 1:
+        actual = " ".join(WINDOWS_MODELS[matches[0]])
+        raise ValueError(f"This collector is for {expected}. Choose {actual} in the installation guide.")
+    raise ValueError(f"Windows didn’t identify this computer as {expected}. Check the model in System Information.")
+
+
 def installed_packages(system: Path, root: Path) -> list[Path]:
     # FileRepository also keeps packages for rollback. Only follow INFs bound
     # to present devices, never a guess based on the newest directory or file.
@@ -217,11 +262,10 @@ def collect(profile: str, names: tuple[str, ...]):
         system = Path(os.environ["SystemRoot"]) / "System32"
         # A driver export cannot resolve an identity mismatch. Don't suggest
         # --source on this error or let it bypass the check on the laptop.
-        if profile in SURFACES:
-            try:
-                check_surface(system, profile)
-            except (ValueError, OSError) as error:
-                parser.exit(1, f"{error}\nNo firmware was copied.\n")
+        try:
+            check_laptop(system, profile)
+        except (ValueError, OSError) as error:
+            parser.exit(1, f"{error}\nNo firmware was copied.\n")
     try:
         sources = args.source
         if not sources:
