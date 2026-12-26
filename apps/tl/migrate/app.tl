@@ -483,6 +483,10 @@ action connect(g: Migration, url: Text = "", login: Text = "", secret: Text = ""
 ) {
     require g.asks_url == "" or url.trim() != "" "Type the server's address"
     require g.asks_login == "" or login.trim() != "" "Type the name you sign in with"
+    require secret != "" or g.source != "mail" and g.source != "imap" "Enter your mail password."
+    if g.refused != "" {
+        g.refused = ""
+    }
     engine.connect(
         source: g.source,
         url: if url.trim() == "" { .none } else { .some(url.trim()) },
@@ -601,7 +605,13 @@ view migration_page(g: Migration) {
     } else { [] }
     let connecting = suggestions.any(x -> editing == .some(x))
     std.document(g) {
-        if g.source == "disk" and (g.state == .offered or switching) {
+        if (g.source == "mail" or g.source == "imap")
+            and g.state == .offered
+            and g.unavailable == ""
+            and g.connects
+            and g.asks_url == "" {
+            mail_start(g, editing)
+        } else if g.source == "disk" and (g.state == .offered or switching) {
             let destination = if let gov = workspace.access.governance { gov.name } else { "" }
             if drives.device == g.device and not drives.homes.is_empty() {
                 stack(gap: .related) {
@@ -700,6 +710,97 @@ view migration_page(g: Migration) {
                     on press: set(switching, true)
                 }
             }
+        }
+    }
+}
+
+/// Offer the same provider approval as a browser suggestion without storing a
+/// suggestion or an address in the workspace just to show the picker.
+view mail_start(g: Migration, editing: State<Option<Item>>) {
+    state manual: Bool = false
+    state login: Text = ""
+    state password: Text = ""
+    if let choice = editing {
+        account_to_connect(choice, editing)
+    } else {
+        let destination = if let gov = workspace.access.governance { gov.name } else { "" }
+        stack(gap: .tight) {
+            text(if manual { "IMAP mailbox" } else { "Connect mail" }, role: .title)
+            row(gap: .related, align: .center, wrap: true) {
+                text(
+                    if destination == "" { "This workspace" } else { destination },
+                    secondary: true,
+                )
+                ui.Link("settings://workspace", label: "Who has access?")
+            }
+        }
+        if manual {
+            let mailbox = accounts.accounts.accounts.find(
+                a -> a.kind == .mail
+                    and login.trim() != ""
+                    and a.address.lower() == login.trim().lower(),
+            )
+            let close = set(password, "").then(set(login, "")).then(set(manual, false))
+            if mailbox == .none {
+                text("Connecting starts mail sync for this workspace.", secondary: true)
+            }
+            form {
+                field("Email address") {
+                    ui.TextInput(bind: login, placeholder: g.asks_login, autofocus: true)
+                }
+                if mailbox == .none {
+                    field("Password", help: "Saved in the workspace vault.") {
+                        ui.Labelled("Password") {
+                            ui.TextInput(bind: password, secret: true, placeholder: "Mail password")
+                        }
+                    }
+                }
+            }
+            if let account = mailbox {
+                mailbox_row(account)
+                ui.Button("Done", role: .plain) {
+                    on press: close
+                }
+            } else {
+                if g.refused != "" {
+                    ui.Banner("Mail isn’t connected", message: g.refused, kind: .warning)
+                }
+                row(gap: .related, wrap: true) {
+                    ui.Button("Connect mail", role: .primary) {
+                        on press: connect(g, login: login, secret: password).then(set(password, ""))
+                    }
+                    ui.Button("Cancel", role: .plain) {
+                        on press: close
+                    }
+                }
+            }
+        } else {
+            stack(gap: .tight) {
+                for choice in [
+                    Item(key: "mail/google", kind: "account-to-connect", title: "Google"),
+                    Item(key: "mail/microsoft", kind: "account-to-connect", title: "Microsoft"),
+                ] {
+                    ui.ListRow(
+                        choice.title,
+                        secondary: if choice.key == "mail/google" {
+                            "Gmail and Google Workspace"
+                        } else { "Outlook and Microsoft 365" },
+                        icon: .mail,
+                        mark: .chevron_right,
+                    ) {
+                        on activate: set(editing, .some(choice))
+                    }
+                }
+                ui.ListRow(
+                    "Other mail account",
+                    secondary: "IMAP with a password",
+                    icon: .mail,
+                    mark: .chevron_right,
+                ) {
+                    on activate: set(manual, true)
+                }
+            }
+            ui.Link("settings://accounts", label: "Manage accounts")
         }
     }
 }
@@ -1186,6 +1287,35 @@ action start_mail_sign_in(x: Item, address: Text) -> Result<accounts.SignInStep,
     )
 }
 
+view mailbox_row(a: accounts.AccountView) {
+    let ready = a.enabled
+        and a.services.mail
+        and not a.paused
+        and (a.status == .connected or a.status == .syncing)
+    ui.ListRow(
+        if not a.enabled or not a.services.mail {
+            "Mail is turned off"
+        } else if a.paused {
+            "Mail sync paused"
+        } else if ready {
+            "Open Mail"
+        } else if a.status == .needs-reconnect {
+            "Sign in again in Settings"
+        } else if a.status == .error {
+            "Mail couldn’t sync"
+        } else if a.status == .waiting { "Waiting for a connection" } else { "Manage mail" },
+        secondary: a.address,
+        icon: if ready { .mail } else { .settings },
+        mark: .arrow_up_right,
+    ) {
+        on activate: if ready {
+            session.open_app(app: "so.tilo.mail")
+        } else {
+            session.open_settings(link: "settings://accounts")
+        }
+    }
+}
+
 /// The browser can identify a provider without knowing the mailbox. An account with the
 /// same provider alone cannot tell us whether this is already the workspace's mail.
 view account_to_connect(x: Item, editing: State<Option<Item>>) {
@@ -1210,34 +1340,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
     stack(gap: .related) {
         if not can_sign_in {
             if let a = mailbox {
-                let ready = a.enabled
-                    and a.services.mail
-                    and not a.paused
-                    and (a.status == .connected or a.status == .syncing)
-                ui.ListRow(
-                    if not a.enabled or not a.services.mail {
-                        "Mail is turned off"
-                    } else if a.paused {
-                        "Mail sync paused"
-                    } else if ready {
-                        "Open Mail"
-                    } else if a.status == .needs-reconnect {
-                        "Sign in again in Settings"
-                    } else if a.status == .error {
-                        "Mail couldn’t sync"
-                    } else if a.status == .waiting {
-                        "Waiting for a connection"
-                    } else { "Manage mail" },
-                    secondary: a.address,
-                    icon: if ready { .mail } else { .settings },
-                    mark: .arrow_up_right,
-                ) {
-                    on activate: if ready {
-                        session.open_app(app: "so.tilo.mail")
-                    } else {
-                        session.open_settings(link: "settings://accounts")
-                    }
-                }
+                mailbox_row(a)
             }
         } else if provider != "" and not active {
             ui.ListRow(mail_title, secondary: x.note, icon: .mail, mark: .chevron_right) {

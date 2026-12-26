@@ -147,7 +147,7 @@ pub const SOURCES: &[Row] = &[
     Row {
         key: "mail",
         aliases: &["imap"],
-        title: "A mail account on its server (IMAP)",
+        title: "Mail",
         engine: Engine::Service,
         connect: Some("--login you@example.com"),
         resources: &["mail/mail.mailbox"],
