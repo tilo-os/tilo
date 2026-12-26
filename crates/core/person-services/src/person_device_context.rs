@@ -2656,15 +2656,14 @@ impl PersonServices {
                         uploads::STALE_SCAN.to_owned(),
                     ));
                 }
-                answer(
-                    &self
-                        .sync_from_device(
-                            (person, workspace),
-                            argument(request, "scraped device context payload")?,
-                            invocation,
-                        )
-                        .await,
-                )
+                // Keep the staged and merged scan buffers out of the
+                // shared action future used by status and other small calls.
+                let upload = self.sync_from_device(
+                    (person, workspace),
+                    argument(request, "scraped device context payload")?,
+                    invocation,
+                );
+                answer(&Box::pin(upload).await)
             }
             person_device_context::CLEAR => answer(
                 &self
