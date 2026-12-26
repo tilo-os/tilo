@@ -245,6 +245,24 @@ chmod +x "$dir/tilolang"
 
         self.assertEqual((self.root / "fetched").read_text().splitlines(), ["app-surfaces-tool-x86_64"])
 
+    def test_download_survives_app_edits_but_not_changed_compiler_inputs(self):
+        self.offer_kept_compiler("Linux", "x86_64")
+        self.cargo_saying("exit 1\n")
+        for package in ("one", "two"):
+            self.stage_package(f"apps/tl/{package}")
+            result = self.run_hook()
+            self.assertEqual(0, result.returncode, result.stderr)
+            (self.root / "used-kept").unlink()
+        fetched = self.root / "fetched"
+        self.assertEqual(len(fetched.read_text().splitlines()), 1)
+        source = self.root / "vendor/parser/keywords.txt"
+        source.parent.mkdir(parents=True)
+        source.write_text("updated\n")
+        self.git("add", "vendor")
+        result = self.run_hook()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(len(fetched.read_text().splitlines()), 2)
+
     def test_session_compiler_when_the_catalogue_compiler_is_unavailable(self):
         self.offer_kept_compiler("Linux", "x86_64")
         (self.root / "no-catalogue").touch()

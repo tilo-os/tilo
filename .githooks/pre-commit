@@ -74,11 +74,26 @@ note() { printf '  %s\n' "$*" >&2; }
 
 # Formatting and catalogue generation need no window. Prefer main's smaller
 # catalogue compiler, then the full session compiler. Both must match the
-# staged compiler inputs. Keep the download private to this invocation so
-# another worktree cannot replace the binary while the hook is using it.
+# staged compiler inputs. Run a private copy so a concurrent commit can
+# evict a download without replacing the compiler under a running hook.
 kept_tilolang() {
-  local check binary dir="$staged_check_dir/compiler" stamp=$1
+  local binary stamp=$1
   [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || return 1
+  local cache="$tl_target/downloads/tilolang-$stamp"
+  if [ -n "$stamp" ] && [ -x "$cache" ] &&
+     cp "$cache" "$staged_check_dir/tilolang" 2>/dev/null; then
+    printf '%s\n' "$staged_check_dir/tilolang"
+    return 0
+  fi
+  binary=$(fetch_tilolang "$stamp") || return 1
+  if [ -n "$stamp" ]; then
+    remember_tilolang "$binary" "$cache" 2>/dev/null || true
+  fi
+  printf '%s\n' "$binary"
+}
+
+fetch_tilolang() {
+  local check binary dir="$staged_check_dir/compiler" stamp=$1
   [ -x "$root/dist/dev/kept-builds.sh" ] || return 1
   command -v t >/dev/null 2>&1 || return 1
   for check in app-surfaces-tool-x86_64 session-cli; do
@@ -101,6 +116,20 @@ kept_tilolang() {
   t outputs app-surfaces-tool-x86_64 --to "$dir/current" >/dev/null 2>&1 || return 1
   [ -x "$binary" ] || return 1
   printf '%s\n' "$binary"
+}
+
+# Publish only a complete executable, even when TMPDIR is on another volume.
+# Cache misses and write failures leave this invocation's download usable.
+remember_tilolang() {
+  local dir="${2%/*}" tmp
+  mkdir -p "$dir" || return 1
+  tmp=$(mktemp "$dir/.incoming.XXXXXXXX") || return 1
+  if ! cp -p "$1" "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  rm -f "$dir"/tilolang-*
+  mv -f "$tmp" "$2" || rm -f "$tmp"
 }
 
 # Every crate on disk must be a workspace member (`check-workspace-complete.sh`),
@@ -643,7 +672,7 @@ except ValueError:
       tl_build_target="${tl_target:-$root/target}/tilolang-hook"
       if [ -n "$tl_target" ]; then tl_target=$tl_build_target; fi
       # The compiler embeds platform interfaces from outside the Rust tree.
-      tl_inputs=(crates Cargo.toml Cargo.lock .cargo apps/tl/session/surface.json apps/tl/migrate-engine/surface.json)
+      tl_inputs=(crates vendor Cargo.toml Cargo.lock .cargo apps/tl/session/surface.json apps/tl/migrate-engine/surface.json)
       tl_stamp=""
       if [ -n "$tl_target" ]; then
         # Cargo reads the working tree. Only reuse a build if those inputs
