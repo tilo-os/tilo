@@ -224,6 +224,15 @@ pub struct Ticket {
     pub secret: [u8; 32],
 }
 
+/// Why a code pasted into device setup cannot add this computer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeviceCodeError {
+    /// The text does not contain a complete ticket.
+    Invalid,
+    /// This code asks an existing device for approval.
+    Approval,
+}
+
 /// Why a string is not a ticket.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NotATicket {
@@ -544,6 +553,23 @@ impl Ticket {
             .ok_or(NotATicket::Other)?;
         let bytes = hex::decode(rest).map_err(|_| NotATicket::Damaged)?;
         postcard::from_bytes(&bytes).map_err(|_| NotATicket::Damaged)
+    }
+
+    /// Read the code from Settings or the whole line printed by `tilo device add`.
+    /// Only the literal command prefix is recognized. No shell is involved.
+    ///
+    /// # Errors
+    /// Reject malformed codes and requests to approve a browser or agent locally.
+    pub fn parse_device_code(text: &str) -> Result<Self, DeviceCodeError> {
+        let text = text.trim();
+        let code = text.strip_prefix("tilo login ").unwrap_or(text);
+        // Like `tilo login -`, accept line wrapping introduced by the clipboard.
+        let compact = zeroize::Zeroizing::new(code.split_whitespace().collect::<String>());
+        let ticket = Self::parse(&compact).map_err(|_| DeviceCodeError::Invalid)?;
+        match ticket.direction {
+            Direction::Login => Ok(ticket),
+            Direction::SignIn => Err(DeviceCodeError::Approval),
+        }
     }
 
     /// Whether `text` looks like a ticket rather than another thing `tilo login` takes.
@@ -1088,6 +1114,28 @@ mod tests {
             })))
             .certificate([1; 32], 5),
             Err(TabCertError::Workspace)
+        );
+    }
+
+    #[test]
+    fn device_setup_accepts_the_printed_line_but_never_an_approval_request() {
+        let device = ticket();
+        let text = device.encode();
+        for input in [
+            text.clone(),
+            format!("  tilo login {text}\n"),
+            text.replacen("tilo1", "tilo1\n", 1),
+        ] {
+            assert_eq!(Ticket::parse_device_code(&input).as_ref(), Ok(&device));
+        }
+        let approval = Ticket::in_direction(Direction::SignIn, device.issuer).encode();
+        assert_eq!(
+            Ticket::parse_device_code(&approval),
+            Err(DeviceCodeError::Approval)
+        );
+        assert_eq!(
+            Ticket::parse_device_code(&format!("tilo login {text} --agent other")),
+            Err(DeviceCodeError::Invalid)
         );
     }
 

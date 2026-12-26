@@ -7,6 +7,7 @@
 use std::process::Command;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
+use tilo_device_identity::login::{DeviceCodeError, Ticket};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::*;
@@ -189,9 +190,13 @@ impl SignIn {
                 if ticket.is_empty() {
                     return Err("installer-migrate-ticket-required");
                 }
+                let code = Ticket::parse_device_code(ticket).map_err(|error| match error {
+                    DeviceCodeError::Invalid => "installer-migrate-ticket-invalid",
+                    DeviceCodeError::Approval => "installer-migrate-ticket-approval",
+                })?;
                 (
                     "installer-migrate-signing-in",
-                    Some(Zeroizing::new(ticket.to_owned())),
+                    Some(Zeroizing::new(code.encode())),
                 )
             }
         };
@@ -492,6 +497,32 @@ impl InstallerPreview {
                         choice: key.to_owned(),
                     });
             })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn device_login_rejects_approval_and_incomplete_codes_before_launch() {
+    use tilo_device_identity::login::{Direction, Reached};
+    let approval = Ticket::in_direction(
+        Direction::SignIn,
+        Reached {
+            endpoint: [7; 32],
+            relay: None,
+            direct: vec![],
+        },
+    )
+    .encode();
+    let mut sign_in = SignIn::default();
+    assert!(sign_in.choose("returning"));
+    for (input, error) in [
+        ("tilo1unfinished", "installer-migrate-ticket-invalid"),
+        (approval.as_str(), "installer-migrate-ticket-approval"),
+    ] {
+        sign_in.set_ticket(input.into());
+        assert_eq!(sign_in.start(std::path::Path::new("")), Err(error));
+        assert!(!sign_in.busy());
+        assert!(!sign_in.projection().to_string().contains(input));
     }
 }
 

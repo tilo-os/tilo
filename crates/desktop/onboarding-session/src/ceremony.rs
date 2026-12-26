@@ -1151,10 +1151,8 @@ impl Ceremony {
             self.nearby_failure = None;
             return;
         }
-        // Accept the whole line printed by `tilo device add` as well as the code.
-        let ticket = line.strip_prefix("tilo login ").unwrap_or(line).trim();
         match crate::nearby::NearbyJoin::start(
-            ticket,
+            line,
             identity_dir,
             &system.paths,
             &self.session.device_label,

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::t;
 use tilo_device_identity::IdentityPaths;
-use tilo_device_identity::login::{Place, Ticket};
+use tilo_device_identity::login::{DeviceCodeError, Place, Ticket};
 
 use crate::identity::MintedIdentity;
 
@@ -36,6 +36,8 @@ const DAEMON_START_WITHIN: Duration = Duration::from_secs(15);
 pub enum NearbyFailure {
     /// The code is not one this computer can use: mistyped, or not a ticket.
     Wrong,
+    /// This code asks a signed-in device to approve a browser or agent.
+    Approval,
     /// The code was already spent.
     Used,
     /// The code is past its ten minutes.
@@ -54,6 +56,10 @@ pub enum NearbyFailure {
 
 fn cause_keys(cause: NearbyFailure) -> (&'static str, &'static str) {
     match cause {
+        NearbyFailure::Approval => (
+            "onboarding-nearby-approval-title",
+            "onboarding-nearby-approval",
+        ),
         NearbyFailure::Wrong => ("onboarding-nearby-wrong-title", "onboarding-nearby-wrong"),
         NearbyFailure::Used => ("onboarding-nearby-used-title", "onboarding-nearby-used"),
         NearbyFailure::Expired => (
@@ -188,7 +194,10 @@ impl Drop for NearbyJoin {
 }
 
 fn parse_ticket(code: &str) -> Result<Ticket, NearbyFailure> {
-    Ticket::parse(code).map_err(|_| NearbyFailure::Wrong)
+    Ticket::parse_device_code(code).map_err(|error| match error {
+        DeviceCodeError::Invalid => NearbyFailure::Wrong,
+        DeviceCodeError::Approval => NearbyFailure::Approval,
+    })
 }
 
 /// Redeem `ticket` on this computer's daemon and take the certificate it files
@@ -422,6 +431,7 @@ pub(crate) mod tests {
         let general = NearbyFailure::Unknown.title();
         let specific = [
             NearbyFailure::Wrong,
+            NearbyFailure::Approval,
             NearbyFailure::Used,
             NearbyFailure::Expired,
             NearbyFailure::Unreached,
