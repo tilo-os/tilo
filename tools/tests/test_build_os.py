@@ -5,6 +5,7 @@ it reads; tools/ci/signin-e2e-builder.sh takes its image and medium from it."""
 import json
 import platform
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -123,6 +124,45 @@ class BuildOsTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("unsupported hardware profile: missing-board", result.stderr)
             self.assertFalse(target.exists())
+
+    def test_private_export_only_reaches_the_selected_board(self):
+        board = "x1e80100-dell-latitude-7455"
+        profile = json.loads((ROOT / f"os/hardware/profiles/{board}.json").read_text())
+        with tempfile.TemporaryDirectory(prefix="private export ") as directory:
+            root = Path(directory)
+            drivers = root / "drivers"
+            drivers.mkdir()
+            for name in profile["firmware"]:
+                (drivers / name).write_bytes(name.encode())
+            subprocess.run([sys.executable, "os/dev/stage_board_firmware.py", board, drivers,
+                            "--output-dir", root], cwd=ROOT, check=True)
+            export = root / board
+
+            # Plan the native ARM64 steps on either CI architecture. No containers run.
+            def plan(*targets, target=root / "build"):
+                return subprocess.run(
+                    ["bash", "-c", 'uname() { echo aarch64; }; export -f uname; exec bash "$@"',
+                     "arm64", "tools/ci/build-os.sh", "--dry-run", "--target", target,
+                     "--firmware-dir", export, *targets],
+                    cwd=ROOT, text=True, capture_output=True,
+                )
+
+            for kind in ("board", "board-usb"):
+                result = plan(kind, board)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                mounts = [line for line in result.stderr.splitlines() if str(export) in line]
+                self.assertEqual(len(mounts), 1)
+                self.assertIn(f"{export}:/src/os/hardware/firmware/{board}:ro", mounts[0])
+                self.assertIn("os-image.sh board", mounts[0])
+            self.assertNotEqual(plan("board", board, "image").returncode, 0)
+            self.assertNotEqual(plan("board", board, target=root).returncode, 0)
+            other = plan("board-usb", "x1e80100-dell-inspiron-14-plus-7441")
+            self.assertIn("another hardware profile", other.stderr)
+            (export / "qcvss8380.mbn").write_bytes(b"changed")
+            changed = plan("board-usb", board)
+            self.assertNotEqual(changed.returncode, 0)
+            self.assertIn("SHA-256", changed.stderr)
+            self.assertNotIn("podman run", changed.stderr)
 
     def test_a_local_kernel_reaches_every_layer_that_installs_one(self):
         board = board_for(ARCH)

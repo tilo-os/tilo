@@ -43,7 +43,7 @@ QUIET_CRASH_RECORD = {"schema_version": 2, "system_firmware": [],
 
 class HardwareProfileTest(unittest.TestCase):
     def test_export_to_initramfs_for_local_snapdragon_profiles(self):
-        # The builder resolves staged files relative to its checkout.
+        # Check both the private host folder and the layout seen by the board assembler.
         publish = self.work / "tools/ci/publish"
         publish.mkdir(parents=True)
         for script in ("board-firmware.sh", "build-lib.sh"):
@@ -64,8 +64,10 @@ class HardwareProfileTest(unittest.TestCase):
                 collector = stage_board_firmware.make_collector(path.stem, self.work)
                 subprocess.run([sys.executable, "-I", collector, "--source", export.parent],
                                cwd=export, check=True)
+                collected = self.work / path.stem
+                subprocess.run([*command, collected], check=True)
                 staged = firmware_root / path.stem
-                (self.work / path.stem).rename(staged)
+                collected.rename(staged)
                 subprocess.run(command, check=True)
                 self.assertEqual({p.name for p in staged.iterdir()}, {"manifest.json", *profile["firmware"]})
                 (self.kernel / "dtb" / profile["devicetree"]).write_bytes(self.dtb.read_bytes())

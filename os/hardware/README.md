@@ -754,9 +754,11 @@ If a required file is missing or two packages disagree, it stops.
 
 On success, the collector writes the selected firmware and `manifest.json`
 beside it in a folder named after the profile. Nothing is uploaded.
-Copy **only that folder** into
-`os/hardware/firmware/` on the builder. Keep an existing folder separate.
-The builder verifies the profile and SHA-256 hashes before using the files.
+On the builder, put **only that folder** beside the Tilo checkout in a
+private directory. For example, if the checkout is `~/private/tilo`, put
+the Latitude folder at `~/private/x1e80100-dell-latitude-7455`. Keep both
+outside synced folders. The builder verifies the profile and SHA-256 hashes
+before compiling. Only the board assembly step mounts the folder, read-only.
 
 To continue on Linux, choose **Copy setup link** under **Collect firmware
 on Windows**. The link carries just the model profile. Transfer the folder
@@ -798,7 +800,7 @@ It cannot check an export against the installed drivers. If you're
 unsure which folders match, stop before building an image.
 
 If you already have a private export on the builder, skip the collector
-and run `python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" /path/to/export`.
+and run `python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" /path/to/export --output-dir ..`.
 
 ### Build a private external SSD image
 
@@ -811,7 +813,8 @@ directory for verification and unpacking. Otherwise set
 
 ```sh
 build=$(mktemp -d "../build-${TILO_HARDWARE_PROFILE:?choose a laptop profile}.XXXXXXXX") &&
-  bash tools/ci/build-os.sh --target "$build" board-usb "$TILO_HARDWARE_PROFILE" &&
+  bash tools/ci/build-os.sh --target "$build" --firmware-dir "../$TILO_HARDWARE_PROFILE" \
+    board-usb "$TILO_HARDWARE_PROFILE" &&
   realpath "$build/publish/os-board-usb/$TILO_HARDWARE_PROFILE"
 ```
 

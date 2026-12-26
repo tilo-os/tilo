@@ -9,7 +9,7 @@ case ${1:?usage: board-firmware.sh BOARD} in
     # Local driver exports stay on their originating builder. Never fetch a
     # substitute or pass unrelated files from the export to the build context.
     python3 -B "$repo_root/os/dev/prepare-hardware-profile.py" --check-export \
-      --profile "$1" --firmware-dir "$repo_root/os/hardware/firmware/$1" ;;
+      --profile "$1" --firmware-dir "${2:-$repo_root/os/hardware/firmware/$1}" ;;
   lenovo-83ed)
     python3 "$repo_root/os/dev/hardware-firmware-artifact.py" import \
       --reference "$(publication TILO_LENOVO_FIRMWARE_REF)" \

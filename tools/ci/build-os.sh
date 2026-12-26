@@ -3,7 +3,7 @@
 # the OS image, the installer medium built from it, the development image over it and a board's
 # sealed image over that, each with what it needs, in order.
 #
-#   build-os.sh --target DIR [--jobs N] [--dry-run] WHAT...
+#   build-os.sh --target DIR [--firmware-dir DIR] [--jobs N] [--dry-run] WHAT...
 #
 #   image        the OS image, into DIR/os/<arch>/image (oci/ and digest)
 #   tilo-vm      the host's tilo-vm, which boots media and guests, into DIR/tilo-vm-bin/tilo-vm
@@ -17,6 +17,9 @@
 #   board-usb BOARD  Snapdragon X development disk for an external SSD, with
 #                verified boot files and checksums, into DIR/publish/os-board-usb/BOARD.
 #                Needs loop devices, qemu-img, mcopy, sfdisk and zstd.
+#
+# --firmware-dir DIR supplies one Snapdragon collector folder outside the checkout
+# and build directory. Only the selected board step mounts the export, read-only.
 #
 # --kernel-ref REF and --kernel-trust signed|unsigned hand every layer the kernel to install from
 # and how far to trust it, instead of letting the layers resolve the pinned one
@@ -68,9 +71,11 @@ cd "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 
 usage() { sed -n '6p' "$0" | sed 's/^# \?//' >&2; exit 2; }
 target='' jobs='' dry_run=0 kernel_ref='' kernel_trust='' kernel_layout='' wanted=()
+firmware_dir='' firmware_args=()
 while (($#)); do
   case $1 in
     --target) target=${2:?}; shift 2 ;;
+    --firmware-dir) firmware_dir=${2:?}; shift 2 ;;
     --jobs) jobs=${2:?}; shift 2 ;;
     --kernel-ref) kernel_ref=${2:?}; shift 2 ;;
     --kernel-trust) kernel_trust=${2:?}; shift 2 ;;
@@ -113,13 +118,30 @@ case $arch in
 esac
 # Check every requested board before even the first image starts. A board
 # may follow other targets and shares their native compiler and RPM snapshot.
+if [[ -n $firmware_dir ]]; then
+  [[ ${#wanted[@]} == 1 && ${wanted[0]} =~ ^board(-usb)?:x1e80100- ]] ||
+    { echo "--firmware-dir needs one Snapdragon driver export target" >&2; exit 2; }
+fi
 for what in "${wanted[@]}"; do
   [[ $what == board:* || $what == board-usb:* ]] || continue
   board=${what#*:}
   board_arch=$(python3 -I os/dev/hardware_profile.py --architecture "$board") || exit 2
   [[ $board_arch == "$arch" ]] || { echo "the $board image builds on $board_arch, not on $arch" >&2; exit 2; }
   if [[ $board == x1e80100-* ]]; then
-    bash tools/ci/publish/board-firmware.sh "$board"
+    bash tools/ci/publish/board-firmware.sh "$board" "$firmware_dir"
+    if [[ -n $firmware_dir ]]; then
+      firmware_dir=$(realpath -e -- "$firmware_dir")
+      build_dir=$(realpath -m -- "$target")
+      [[ $firmware_dir != *:* && $firmware_dir/ != "$(pwd -P)/"* &&
+         $firmware_dir/ != "$build_dir/"* && $build_dir/ != "$firmware_dir/"* ]] ||
+        { echo "Use a firmware folder outside the checkout and build directory, with no colon in its path" >&2; exit 2; }
+      # Never shadow an older export or mount through a symlink in the checkout.
+      mount_dir=os/hardware/firmware/$board
+      [[ $(realpath -m -- "$mount_dir") == "$(pwd -P)/$mount_dir" &&
+         ( ! -e $mount_dir || ( -d $mount_dir && -z $(ls -A -- "$mount_dir") ) ) ]] ||
+        { echo "Move the existing $mount_dir aside before using --firmware-dir" >&2; exit 2; }
+      firmware_args=(-v "$firmware_dir:/src/os/hardware/firmware/$board:ro")
+    fi
   fi
   if [[ $what == board-usb:* ]]; then
     tree=$(python3 -I os/dev/hardware_profile.py --devicetree "$board")
@@ -235,7 +257,7 @@ assembler() {
   container "oci:$os/assembler/oci:tilo" "$kernel_prep$1" \
     -v "$target/podman-store:/var/lib/containers" \
     -v "$storage_conf:/run/tilo/storage.conf:ro" -e CONTAINERS_STORAGE_CONF=/run/tilo/storage.conf \
-    "${kernel_args[@]}"
+    "${kernel_args[@]}" "${@:2}"
 }
 
 # A step in a mirrored image (buildah, skopeo): its store and scratch in DIR, not in the
@@ -426,14 +448,14 @@ build_dev_image() {
 build_board() {
   local board=$1
   say "the $board image"
-  assembler "bash tools/ci/publish/os-image.sh board $board /target/publish/os-dev/$arch /target/publish/os-board/$board"
+  assembler "bash tools/ci/publish/os-image.sh board $board /target/publish/os-dev/$arch /target/publish/os-board/$board" "${firmware_args[@]}"
 }
 
 build_board_usb() {
   local board=$1
   local disks=os/$arch/board-disks/$board
   say "the $board external disk"
-  assembler "bash tools/ci/publish/os-image.sh board-disk $board /target/publish/os-dev/$arch /target/$disks"
+  assembler "bash tools/ci/publish/os-image.sh board-disk $board /target/publish/os-dev/$arch /target/$disks" "${firmware_args[@]}"
   # The disk can contain private OEM files. Keep conversion on the builder's
   # scratch disk and check the installed tree against the original kernel layer.
   (umask 077
