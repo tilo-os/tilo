@@ -2,8 +2,7 @@
 //! consumed by the first full scan, never by a timer or an update. Once the
 //! first batch is sealed, the remaining batches need no process-local hint.
 use super::{
-    DeviceContextRuntime, DeviceContextStore, MAX_DEVICES, ONBOARDING_HOLD_TTL_MS, PersonServices,
-    initial::State,
+    DeviceContextStore, MAX_DEVICES, ONBOARDING_HOLD_TTL_MS, PersonServices, initial::State,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,14 +17,32 @@ pub(super) struct Requester {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(super) struct Selection {
     pub signer: [u8; 32],
+    // The deadline identifies the request we bound while it was live.
+    // It isn't a deadline for finishing this same signed transfer.
     until: Option<i64>,
 }
 
 impl Selection {
     pub(super) fn selected(self) -> bool {
-        self.until
-            .is_some_and(|until| DeviceContextRuntime::now_ms() < until)
+        self.until.is_some()
     }
+
+    pub(super) fn for_scan(self, device: &str, single: bool) -> FullScan<'_> {
+        FullScan {
+            device,
+            selection: self,
+            single,
+        }
+    }
+}
+
+/// Multipart scans already consumed their request at the first successful
+/// seal. Their completion must leave any later request alone.
+#[derive(Clone, Copy)]
+pub(super) struct FullScan<'a> {
+    pub device: &'a str,
+    pub selection: Selection,
+    pub single: bool,
 }
 
 impl PersonServices {
@@ -73,6 +90,7 @@ impl PersonServices {
         person: &[u8; 32],
         state: &DeviceContextStore,
         device: &super::DeviceSummary,
+        signer: [u8; 32],
     ) -> Result<(), String> {
         let mut next = state.clone();
         let attempt = next
@@ -82,6 +100,7 @@ impl PersonServices {
             .ok_or(super::ERR_STALE_ANALYSIS)?;
         if !attempt.profile {
             attempt.profile = true;
+            attempt.profile_sender = Some(signer);
             // Retire any pre-handoff worker and its local refusal cache.
             attempt.id = uuid::Uuid::new_v4().to_string();
             self.write_context_metadata(person, state, next)?;
@@ -106,7 +125,8 @@ impl PersonServices {
             .ok()?;
         let state = self.load_device_context_store(person).ok()?;
         let device = state.devices.get(&pending.device_id)?;
-        self.select_fresh_profile(person, &state, device).ok()?;
+        self.select_fresh_profile(person, &state, device, self.device_cert().device_public_key)
+            .ok()?;
         drop(guard);
         self.person_pending_device_distillation(person, workspace)
             .await
@@ -138,7 +158,7 @@ impl PersonServices {
                 return Err("More than one scan is waiting for review.".to_owned());
             }
             waiting = false;
-            self.select_fresh_profile(person, state, device)?;
+            self.select_fresh_profile(person, state, device, signer)?;
         }
         self.inner.device_context_runtime.with(person, |e, now| {
             e.profile_requests.retain(|_, until| *until > now);

@@ -165,6 +165,14 @@ impl DeviceContextStore {
         // bytes have no completed revision and are not a valid delta base.
         self.devices
             .retain(|_, device| device.content_hash != person_device_context::PARTIAL_UPLOAD_HASH);
+        // Older hosts could apply a workspace-wide hold to a phone or a
+        // delta. Normalize before dispatch or any consent transition can
+        // copy that flag to a retry. Sent attempts keep their actual depth.
+        for attempt in self.upload_attempts.values_mut() {
+            if attempt.state == initial::State::Fresh && attempt.profile_sender.is_none() {
+                attempt.profile = false;
+            }
+        }
         Ok(())
     }
 
@@ -930,15 +938,14 @@ impl PersonServices {
 
     /// A sync, provider change or owner retry can arrive while a prior call
     /// holds the device. Recheck unclaimed work after releasing it.
-    pub fn wake_newer_device_context(&self, person: &[u8; 32], device: &str, version: &str) {
+    pub fn wake_newer_device_context(&self, person: &[u8; 32], finished: Option<&ReviewDispatch>) {
         if self.load_device_context_store(person).is_ok_and(|state| {
             state.devices.values().any(|next| {
                 next.distillation_pending
                     && state.attempt(next).is_some_and(|a| {
                         a.state == initial::State::Requested
                             || (a.state == initial::State::Fresh
-                                && (next.device_id != device
-                                    || state.input_version(next) != version))
+                                && finished.is_none_or(|prior| !prior.owns(a)))
                     })
             })
         }) {
@@ -2149,9 +2156,16 @@ impl PersonServices {
         workspace: Option<&str>,
         inherited: Option<&str>,
         retagged: Option<&str>,
-        selection: Option<(&str, selection::Selection)>,
+        scan: Option<selection::FullScan<'_>>,
     ) -> Result<bool, String> {
+        let finish_collection = || {
+            if let Some(full) = scan.filter(|s| s.single) {
+                self.consume_selection(person, workspace, full.selection);
+            }
+        };
         if *current == next {
+            // A successful empty scan also ends collection.
+            finish_collection();
             return Ok(false);
         }
         // Persist presentation changes without losing dispatch history.
@@ -2204,8 +2218,10 @@ impl PersonServices {
             }
         }
         current.retire_review(&mut next, changed);
-        next.carry_uploads(current, workspace, inherited, retagged, selection);
+        next.carry_uploads(current, workspace, inherited, retagged, scan);
         let published = self.write_context_metadata(person, current, next)?;
+        // Cleanup can still fail. The committed choice is already spent.
+        finish_collection();
         if current.withdrawn_at != published.withdrawn_at {
             // Erase retired evidence eagerly. The metadata check on every read
             // protects the interval after publication and survives failed cleanup.
@@ -2331,14 +2347,8 @@ impl PersonServices {
         else {
             return self.device_status(person);
         };
-        // Multipart scans consume the request when the first part is sealed.
-        // Even a successfully completed empty scan ends collection.
-        let single = scan.selection.filter(|_| scan.args.transfer.is_none());
         self.commit_device_scan(&guard, workspace, current, scan)
             .await?;
-        if let Some(selection) = single {
-            self.consume_selection(person, workspace, selection);
-        }
         drop(guard);
         self.device_status(person)
     }
@@ -2436,7 +2446,8 @@ impl PersonServices {
             workspace,
             inherited,
             retagged,
-            scan.selection.map(|s| (id.as_str(), s)),
+            scan.selection
+                .map(|s| s.for_scan(id, args.transfer.is_none())),
         )? && !held;
         accounts::sealed_blob::remove(&self.uploads_dir(person), &blob_name(id))?;
         if changed

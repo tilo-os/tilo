@@ -3,7 +3,8 @@
 use super::{
     DeviceContextStatus, DeviceContextStore, DeviceContextWrite, DeviceSummary, ERR_META_TOO_LARGE,
     ERR_STALE_ANALYSIS, MAX_META_STORE_BYTES, PendingDeviceDistillation, PersonServices,
-    ReviewEligibility, selection::Selection,
+    ReviewEligibility,
+    selection::{FullScan, Selection},
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,12 @@ pub(super) enum State {
 }
 
 impl Attempt {
+    fn bind_scan(&mut self, workspace: Option<&str>, scan: Option<Selection>) {
+        let scan = scan.filter(|_| self.workspace.as_deref() == workspace);
+        self.profile = scan.is_some_and(Selection::selected);
+        self.profile_sender = scan.map(|s| s.signer);
+    }
+
     fn replace_receipt(
         &mut self,
         workspace: Option<&str>,
@@ -60,10 +67,7 @@ impl Attempt {
             // Retire the earlier worker even when the evidence hash is
             // identical. A later hold must match the new signed receipt.
             self.id = uuid::Uuid::new_v4().to_string();
-            self.profile = false;
-            self.profile_sender = scan
-                .filter(|_| self.workspace.as_deref() == workspace)
-                .map(|s| s.signer);
+            self.bind_scan(workspace, scan);
         } else if replaced && matches!(self.state, State::FailedProfile(_)) {
             self.state = State::Sent;
         }
@@ -253,7 +257,7 @@ impl DeviceContextStore {
         workspace: Option<&str>,
         inherited: Option<&str>,
         retagged: Option<&str>,
-        selection: Option<(&str, Selection)>,
+        full: Option<FullScan<'_>>,
     ) {
         let changed = self.publication.generation != old.publication.generation;
         if changed {
@@ -276,9 +280,11 @@ impl DeviceContextStore {
             let replaced = old.receipts.get(id) != self.receipts.get(id);
             let unchanged =
                 prior == Some(device) && !replaced && self.slots.get(id) == old.slots.get(id);
-            let scan = selection
-                .filter(|(target, _)| *target == id)
-                .map(|(_, s)| s);
+            // A new signed full transfer may replace a waiting delta
+            // without changing a single byte of the merged sections.
+            let scan = full
+                .filter(|s| s.device == id && replaced && self.receipts.contains_key(id))
+                .map(|s| s.selection);
             let mut next = Attempt::new(workspace);
             if let Some(d) = prior.filter(|d| old.isolated(d) && same && !replaced) {
                 // Recheck the complete receipt under current consent before
@@ -340,11 +346,10 @@ impl DeviceContextStore {
                 }
             } else {
                 next.state = State::Fresh;
-                if let Some(scan) = scan {
-                    next.profile = scan.selected();
-                    next.profile_sender = Some(scan.signer);
-                }
                 next.reviewed = old.reviewed_input(prior, device, workspace);
+            }
+            if next.state == State::Fresh && scan.is_some() {
+                next.bind_scan(workspace, scan);
             }
             self.upload_attempts
                 .insert(self.input_version(device), next);

@@ -2380,8 +2380,9 @@ impl ServerAgents {
             };
             let (host, workspace) = (self.clone(), workspace.to_owned());
             tokio::spawn(async move {
-                let device = pending.device_id.clone();
-                let version = pending.record_hash.clone();
+                // A late owner choice can replace the attempt without
+                // changing either the device or its evidence revision.
+                let dispatch = pending.dispatch.clone();
                 Box::pin(host.run_device_context_distillation(
                     workspace,
                     workspace_id,
@@ -2392,7 +2393,7 @@ impl ServerAgents {
                 .await;
                 drop(guard);
                 PersonServices::of(&host.workspaces)
-                    .wake_newer_device_context(&keeper, &device, &version);
+                    .wake_newer_device_context(&keeper, dispatch.as_ref());
             });
         }
     }

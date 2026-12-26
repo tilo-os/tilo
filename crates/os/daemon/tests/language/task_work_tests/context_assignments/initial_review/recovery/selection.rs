@@ -1,4 +1,5 @@
 //! Two independently signed devices publishing context for one owner.
+mod lifetime;
 use super::super::{profile::words, reviewed};
 use super::before_dispatch::agent;
 use super::*;
