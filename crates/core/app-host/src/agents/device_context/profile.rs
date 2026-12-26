@@ -315,6 +315,10 @@ impl Profile<'_> {
             .ask::<DistillOutput>(PLAN, &plan_prompt(instructions), evidence.clone())
             .await?
             .ok_or(AnalysisHold::Incomplete)?;
+        // Validate each answer before normalization. If the plan is used
+        // as a fallback, its rejected selections must stay rejected. A
+        // second pass would mistake cleared references for inline-only evidence.
+        let draft_references_valid = audit.review_references_valid(&draft);
         audit.audit_distill_output(&mut draft);
         if let Self::Ordinary {
             fields,
@@ -346,17 +350,16 @@ impl Profile<'_> {
                 !r.life_summary.trim().is_empty() || !r.facts.is_empty() || !r.relations.is_empty()
             });
         let reviewed = review.is_some();
-        let (mut output, plan) = match review {
-            Some(review) => (review, Some(draft)),
+        let (output, references_valid) = match review {
+            Some(mut review) => {
+                let valid = audit.review_references_valid(&review);
+                audit.audit_distill_output(&mut review);
+                self.check_review(&draft, &mut review)?;
+                (review, valid)
+            }
             None if saved => return Err(AnalysisHold::Incomplete.into()),
-            None => (draft, None),
+            None => (draft, draft_references_valid),
         };
-        // Check the original references before the audit removes bad ones.
-        let references_valid = audit.review_references_valid(&output);
-        audit.audit_distill_output(&mut output);
-        if let Some(draft) = &plan {
-            self.check_review(draft, &mut output)?;
-        }
         Ok(ResultSet {
             output,
             reviewed,

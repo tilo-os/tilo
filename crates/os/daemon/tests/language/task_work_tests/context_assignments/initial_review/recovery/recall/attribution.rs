@@ -2,6 +2,123 @@ use super::*;
 
 pub(super) const FILE_ROLE: &str = "Loom Archivist";
 
+fn plan_with_citations(script: &ScriptedProvider, empty_critique: bool) {
+    outline(script);
+    let mut plan = findings(COMPANY, true);
+    plan["stakeholders"] = json!([
+        {"name":"Jo","sourceRefs":["src:file-999"],"evidence":"Sample [src:file-001]",
+            "provenance":"source-verified"},
+        {"name":"Pip","roleOrOrg":"Printer","evidence":"See [src:file-001]","provenance":"inferred"}
+    ]);
+    script.then(Reply::text(&plan.to_string()).costing(1));
+    let critique = if empty_critique {
+        json!({})
+    } else {
+        plan["stakeholders"][1]["roleOrOrg"] = json!("Bookbinder");
+        plan
+    };
+    script.then(Reply::text(&critique.to_string()).costing(1));
+}
+
+fn check_citations(rows: &Value, role: &str) {
+    assert_eq!(rows[0]["name"], "Jo");
+    assert_eq!(rows[0]["provenance"], "inferred", "{rows}");
+    assert!(rows[0].get("sourceRefs").is_none_or(|r| r == &json!([])));
+    assert_eq!(rows[1]["roleOrOrg"], role);
+    assert_eq!(rows[1]["provenance"], "source-verified");
+    assert_eq!(rows[1]["sourceRefs"], json!(["src:file-001"]));
+}
+
+fn ordinary_citations(empty_critique: bool) {
+    host::run(move |host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        plan_with_citations(&script, empty_critique);
+        mac.ask(&host, &owner, context::SYNC, profile(true)).await;
+        reviewed(&host).await;
+        let calls = script.asked();
+        assert_eq!(calls.len(), 7);
+        let input = words(&calls[6].request, Role::User);
+        let (_, stage) = input.split_once("=== STAGE 4 OUTPUT (AUDITED)").unwrap();
+        let draft: Value = serde_json::from_str(stage.split_once('\n').unwrap().1).unwrap();
+        check_citations(&draft["stakeholders"], "Printer");
+        let reports = mac.ask(&host, &owner, context::OPEN_LOOPS, json!({})).await;
+        let role = if empty_critique {
+            "Printer"
+        } else {
+            "Bookbinder"
+        };
+        check_citations(&reports["executiveDossier"]["stakeholders"], role);
+        close(owner).await;
+        restart(&host, &script).await;
+        let owner = mac.connect(&host).await;
+        for (name, source) in [("Jo", "inferred:no-raw-source"), ("Pip", "src:file-001")] {
+            let graph = signed(
+                &host,
+                &mac,
+                &owner,
+                knowledge::target(knowledge::GRAPH),
+                json!({"entity":name,"hops":1}),
+            )
+            .await;
+            assert_eq!(graph["center"]["sourceRef"], source, "{graph}");
+        }
+        assert_eq!(script.asked().len(), 7);
+        close(owner).await;
+    });
+}
+
+#[test]
+fn an_empty_critique_cannot_reassign_a_rejected_plan_citation() {
+    ordinary_citations(true);
+}
+
+#[test]
+fn a_fresh_critique_checks_its_own_citations() {
+    ordinary_citations(false);
+}
+
+#[test]
+fn an_empty_critique_cannot_bypass_the_original_action_reference_check() {
+    host::run(|host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        outline(&script);
+        let mut plan = findings(COMPANY, true);
+        plan["callsToAction"] = json!([{"title":"Send the proofs","status":"open",
+            "sourceRefs":["src:file-999"],"evidence":"Sample [src:file-001]"}]);
+        script.then(Reply::text(&plan.to_string()).costing(1));
+        script.then(Reply::text("{}").costing(1));
+        mac.ask(&host, &owner, context::SYNC, profile(true)).await;
+        failed_review(&host).await;
+        assert!(facts(&owner).await.facts.is_empty());
+        assert_eq!(script.asked().len(), 7);
+        close(owner).await;
+    });
+}
+
+#[test]
+fn a_saved_review_cannot_fall_back_to_the_plan_on_an_empty_critique() {
+    host::run(|host| async move {
+        let (mac, owner, script) = setup(&host).await;
+        limit(&host, &owner, 50_000_000).await;
+        failed(&host, &mac, &owner, &script, vec![profile(true)]).await;
+        let decision = approval(&offer(&host, &mac, &owner).await);
+        plan_with_citations(&script, true);
+        assert_eq!(
+            mac.ask(&host, &owner, context::ANALYZE_ONCE, decision.clone())
+                .await,
+            json!({"state":"consumed"})
+        );
+        assert_eq!(
+            mac.ask(&host, &owner, context::ANALYZE_ONCE, decision)
+                .await["reason"],
+            "alreadyAttempted"
+        );
+        assert!(facts(&owner).await.facts.is_empty());
+        assert_eq!(script.asked().len(), 13);
+        close(owner).await;
+    });
+}
+
 pub(super) fn add_executive_rows(company: &mut Value, report: &mut Value) {
     let east = "[src:file-999, src:profile]";
     let west = "[src:profile, src:file-999]";
