@@ -84,15 +84,11 @@ impl DeviceContextStore {
     }
 
     // No fallback to the latest device, a partial transfer or an inherited input.
-    fn verified_upload(
+    fn saved_candidate(
         &self,
-        person: &[u8; 32],
         workspace: &str,
-        load: impl FnOnce(&str) -> Result<DeviceContextSections, String>,
-    ) -> Result<Verified, AnalysisHold> {
-        use AnalysisHold::{
-            AlreadyAttempted, Changed, Paused, Unavailable, UnverifiedUpload, Withdrawn,
-        };
+    ) -> Result<(&super::super::DeviceSummary, Review), AnalysisHold> {
+        use AnalysisHold::{AlreadyAttempted, Changed, Paused, UnverifiedUpload, Withdrawn};
         if !self.withdrawn_at.is_empty() {
             return Err(Withdrawn);
         }
@@ -130,6 +126,24 @@ impl DeviceContextStore {
         {
             return Err(AlreadyAttempted);
         }
+        Ok((device, review))
+    }
+
+    // Only a reason to leave the version untouched. The signed action must
+    // still prove the sealed copy, receipt, workspace, signer and current scope.
+    pub(in super::super) fn pending_historical_review(&self, workspace: &str) -> bool {
+        self.publication.analysis_once.is_none()
+            && matches!(self.saved_candidate(workspace), Ok((_, Review::Historical)))
+    }
+
+    fn verified_upload(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        load: impl FnOnce(&str) -> Result<DeviceContextSections, String>,
+    ) -> Result<Verified, AnalysisHold> {
+        use AnalysisHold::{Unavailable, UnverifiedUpload};
+        let (device, review) = self.saved_candidate(workspace)?;
         let id = &device.device_id;
         let slot = self.slots.get(id).ok_or(UnverifiedUpload)?;
         let receipt = self.receipts.get(id).ok_or(UnverifiedUpload)?;

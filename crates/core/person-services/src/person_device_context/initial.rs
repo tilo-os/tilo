@@ -615,6 +615,9 @@ impl PersonServices {
 
     pub fn needs_upload_scope(&self, person: &[u8; 32], workspace: &str) -> bool {
         self.load_device_context_store(person).is_ok_and(|s| {
+            if s.pending_historical_review(workspace) {
+                return false;
+            }
             s.devices.values().any(|d| {
                 d.distillation_pending
                     && s.attempt(d).map_or_else(
@@ -660,7 +663,10 @@ impl PersonServices {
             ERR_META_TOO_LARGE,
             |state| {
                 state.validate()?;
-                if state.single_review() {
+                // Recheck under the writer, including when a suggestions grant
+                // is renewed. Creating a legacy Sent here would permanently
+                // conflate this choice with a retry handed to the provider.
+                if state.single_review() || state.pending_historical_review(workspace) {
                     return Ok((false, false));
                 }
                 let mut changed = false;

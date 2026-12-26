@@ -4,6 +4,7 @@ use crate::person_device_context::SyncDeviceContext;
 use serde_json::json;
 use tilo_actions::remote::person_device_context::PARTIAL_UPLOAD_HASH;
 
+mod recovery;
 mod staging;
 
 // Reproduce the pre-attempt writer, including the real receive and commit-slot
@@ -219,6 +220,7 @@ use std::sync::Arc;
 // verifies what happens on either side of a previously valid offer.
 #[derive(Default)]
 struct TestRoute {
+    suggestions: Option<ReviewEligibility>,
     checked: tokio::sync::Notify,
     paused: std::sync::atomic::AtomicBool,
     unmetered: bool,
@@ -230,7 +232,7 @@ impl ReviewConsent for TestRoute {
         _: &'a str,
         _: &'a [u8; 32],
     ) -> std::pin::Pin<Box<dyn Future<Output = Option<ReviewEligibility>> + Send + 'a>> {
-        Box::pin(async { None })
+        Box::pin(async { self.suggestions.clone() })
     }
 
     fn analysis_scope<'a>(
@@ -330,6 +332,7 @@ fn current_version_requires_a_complete_committed_copy() {
     let mut revisions = Vec::new();
     for (i, (s, sections)) in rows.iter().enumerate() {
         assert_eq!(s.publication.generation, [1, 1, 1, 2, 3, 5][i]);
+        assert_eq!(s.pending_historical_review("home"), i != 5);
         assert!(s.isolated(&s.devices["desk"]));
         assert!(!s.dispatchable(&s.devices["desk"], Some("home")));
 
