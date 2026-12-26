@@ -1,6 +1,7 @@
 //! Inspect the actual private Chat request, including the user-side live
 //! context and graph. The provider never repeats facts into Chat history.
 mod attribution;
+mod mediated;
 
 use super::super::{profile::words, reviewed};
 use super::*;
@@ -108,7 +109,24 @@ async fn prompt(
     owner: &Member,
     script: &ScriptedProvider,
 ) -> (String, String) {
+    chat(host, mac, owner, script, QUESTION, None).await
+}
+
+async fn chat(
+    host: &Host,
+    mac: &Mac,
+    owner: &Member,
+    script: &ScriptedProvider,
+    question: &str,
+    tool: Option<Reply>,
+) -> (String, String) {
     let before = script.asked().len();
+    let calls = if let Some(reply) = tool {
+        script.then(reply);
+        2
+    } else {
+        1
+    };
     let reply = format!("Received question number {before}.");
     script.then(Reply::text(&reply));
     let who = tilo_member_types::MemberId::agent("scout", host.person());
@@ -122,7 +140,7 @@ async fn prompt(
         mac,
         owner,
         chat("write_to"),
-        json!({"who":who,"body":QUESTION}),
+        json!({"who":who,"body":question}),
     )
     .await;
     tilo_test_env::within("the private Chat reply", async {
@@ -138,10 +156,10 @@ async fn prompt(
     })
     .await;
     let asked = script.asked();
-    assert_eq!(asked.len(), before + 1);
+    assert_eq!(asked.len(), before + calls);
     let request = &asked[before].request;
     let user = words(request, Role::User);
-    assert!(user.contains(QUESTION));
+    assert!(user.contains(question));
     (words(request, Role::System), user)
 }
 

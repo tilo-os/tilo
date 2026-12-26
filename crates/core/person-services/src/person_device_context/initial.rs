@@ -39,6 +39,10 @@ pub(super) struct Attempt {
     /// Only an exact reconstruction of the earlier input can serve its timer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed: Option<(String, Vec<super::ContextSource>)>,
+    /// Host commit time of unchanged Profile employment. No text or grant.
+    /// Absent on the originating version and on older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_role_observed_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +167,7 @@ impl Attempt {
             removed_source: false,
             eligibility: None,
             reviewed: None,
+            profile_role_observed_ms: None,
         }
     }
 }
@@ -837,6 +842,8 @@ impl PersonServices {
                     // Replacing an offer for this version keeps its review depth.
                     // A generation change in carry_uploads starts over.
                     next.profile = previous.is_some_and(|a| a.profile);
+                    next.profile_role_observed_ms =
+                        previous.and_then(|a| a.profile_role_observed_ms);
                     if enabled {
                         if eligibility.is_none()
                             || (legacy && !state.proves_scope(self, person, workspace, device)?)
@@ -899,6 +906,7 @@ impl PersonServices {
                 if let Some(previous) = state.attempt(device) {
                     next.legacy = previous.legacy;
                     next.profile = previous.profile;
+                    next.profile_role_observed_ms = previous.profile_role_observed_ms;
                     if next.legacy && !state.proves_scope(self, person, workspace, device)? {
                         return Err(ERR_STALE_ANALYSIS.to_owned());
                     }

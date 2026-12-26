@@ -23,6 +23,7 @@ fn suggestion(fact: &Fact) -> bool {
 }
 
 struct Role {
+    device_updated_ms: i64,
     observation: Observation,
     full_name: String,
     organization: String,
@@ -51,7 +52,7 @@ impl ProfileDecisions {
     fn current(&self, device: &str, time: i64) -> Option<&Role> {
         self.roles
             .get(device)
-            .filter(|r| r.observation.observed_ms == time)
+            .filter(|r| r.device_updated_ms == time)
     }
 
     pub(crate) fn allows_work(&self, device: &str, time: i64, profile: &ProfileData) -> bool {
@@ -145,7 +146,62 @@ impl ProfileDecisions {
     }
 }
 
+impl DeviceContextStore {
+    fn has_profile(&self, device: &DeviceSummary, workspace: &str) -> bool {
+        device.present_sources.contains(&ContextSource::Profile)
+            && device.enabled_sources.contains(&ContextSource::Profile)
+            && self.attributable(device, Some(workspace))
+    }
+
+    fn role_time(&self, device: &DeviceSummary) -> i64 {
+        self.attempt(device)
+            .and_then(|a| a.profile_role_observed_ms)
+            .unwrap_or(device.updated_at_ms)
+    }
+}
+
 impl PersonServices {
+    /// Both sealed versions are available only while publishing under the
+    /// device write lock. Preserve the property's age, never an approval.
+    pub(super) fn carry_profile_times(
+        &self,
+        person: &[u8; 32],
+        current: &DeviceContextStore,
+        next: &mut DeviceContextStore,
+    ) -> Result<(), String> {
+        for (id, device) in &next.devices {
+            let Some(previous) = current.devices.get(id) else {
+                continue;
+            };
+            let Some(workspace) = next.attempt(device).and_then(|a| a.workspace.as_deref()) else {
+                continue;
+            };
+            if !current.has_profile(previous, workspace) || !next.has_profile(device, workspace) {
+                continue;
+            }
+            let at = current.role_time(previous);
+            if at == device.updated_at_ms {
+                continue;
+            }
+            if previous.content_hash != device.content_hash {
+                let Some(old) = self.committed_sections(person, current, id)?.profile else {
+                    continue;
+                };
+                let Some(new) = self.committed_sections(person, next, id)?.profile else {
+                    continue;
+                };
+                if old.job_title != new.job_title || old.organization != new.organization {
+                    continue;
+                }
+            }
+            let key = next.input_version(device);
+            if let Some(attempt) = next.upload_attempts.get_mut(&key) {
+                attempt.profile_role_observed_ms = Some(at);
+            }
+        }
+        Ok(())
+    }
+
     fn profile_evidence(
         &self,
         person: &[u8; 32],
@@ -153,10 +209,7 @@ impl PersonServices {
         state: &DeviceContextStore,
         device: &DeviceSummary,
     ) -> Option<Role> {
-        if !device.present_sources.contains(&ContextSource::Profile)
-            || !device.enabled_sources.contains(&ContextSource::Profile)
-            || !state.attributable(device, Some(workspace))
-        {
+        if !state.has_profile(device, workspace) {
             return None;
         }
         let profile = self.review_sections(person, state, device)?.profile?;
@@ -166,7 +219,8 @@ impl PersonServices {
             return None;
         }
         Some(Role {
-            observation: observation(workspace, &device.device_id, device.updated_at_ms)?,
+            device_updated_ms: device.updated_at_ms,
+            observation: observation(workspace, &device.device_id, state.role_time(device))?,
             full_name: profile.full_name,
             organization: profile.organization,
             job_title: if shareable_profile_field(&profile.job_title) {

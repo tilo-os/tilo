@@ -2259,6 +2259,9 @@ impl PersonServices {
         }
         current.retire_review(&mut next, changed);
         next.carry_uploads(current, workspace, inherited, retagged, scan);
+        if changed {
+            self.carry_profile_times(person, current, &mut next)?;
+        }
         let published = self.write_context_metadata(person, current, next)?;
         // Cleanup can still fail. The committed choice is already spent.
         finish_collection();
