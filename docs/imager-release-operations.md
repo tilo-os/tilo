@@ -29,13 +29,13 @@ to install all three packages together in a separate VM.
 For a first-login change, run `t test medium/cycle-erase-x86_64`.
 For partition changes, use `medium/cycle-prepared-alongside-{arch}` or
 `medium/cycle-guided-alongside-{arch}`. Each job retains its own failure
-screens and serial logs. In parallel, `medium/imager-{arch}` packages the
-same bytes as the download and USB-free bundle.
-`release-assets/imager` gathers all of them into the release a person downloads
-and checks it is complete, with every checksum
-(`tools/ci/imager-release/assets.sh`). On main that is a dry run: it produces
-the files and publishes nothing. A break shows on the day it happens and t
-bisects it.
+screens and serial logs.
+
+On main, `medium/imager-{arch}` compresses the disk and exports the USB-free
+bundle. The `release-assets/imager` dry run gathers these files and the native
+packages, then checks completeness and checksums without publishing anything.
+For a [candidate rehearsal](#select-the-os-before-tagging-the-installer),
+use the versioned packages built by `release/medium-{arch}`.
 
 ## Check the host installer before building a disk
 
@@ -313,9 +313,12 @@ testing is possible. The release catalogue refuses these builds before signing.
    ```
 
    The internal cycles export just the USB-free bundle from each verified
-   disk through `medium/internal-bundle`. To exercise compression and check
-   the download too, add `medium/imager-{aarch64,x86_64}`. The catalogue
-   and release rehearsals use the candidate version from the Imager manifest.
+   disk through `medium/internal-bundle`. The catalogue already runs
+   `release/medium-{arch}` on both architectures. It packages the download
+   and bundle with the version from the Imager manifest. Adding
+   `medium/imager-{arch}` repeats compression and bundle export for a
+   development build. Run that check separately if you need that build.
+
    These checks publish nothing. For a single screen, start with
    `t test --input screens=destination imager-journey-screenshots` to see
    the live installer's disk and review pages without building an OS image.
