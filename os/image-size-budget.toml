@@ -106,6 +106,12 @@ usr_bytes = 8_800_000_000
 [flavour.board-quartz64-b]
 usr_bytes = 8_800_000_000
 
+[flavour.board-soquartz-cm4]
+usr_bytes = 8_800_000_000
+
+[flavour.board-radxa-cm3-io]
+usr_bytes = 8_800_000_000
+
 [flavour.board-rock-3c]
 usr_bytes = 8_800_000_000
 

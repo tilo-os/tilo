@@ -49,7 +49,7 @@ stage_loader() {
 
 # Same SoC, different wiring. Reject a mismatched image before installation
 # and a mismatched loader at export.
-boards=(orangepi-5-plus orangepi-5 orangepi-5b orangepi-5-max orangepi-5-ultra nanopi-r6c nanopi-r6s nanopc-t6 nanopc-t6-lts odroid-m1s odroid-m2 armsom-sige7 quartz64-a quartz64-b rock-3c radxa-zero-3e radxa-zero-3w rock-5a rock-5b rock-5b-plus rock-5t rock-5c rock-5-itx cm3588-nas coolpi-4b indiedroid-nova orangepi-3b-v1-1 orangepi-3b-v2-1)
+boards=(orangepi-5-plus orangepi-5 orangepi-5b orangepi-5-max orangepi-5-ultra nanopi-r6c nanopi-r6s nanopc-t6 nanopc-t6-lts odroid-m1s odroid-m2 armsom-sige7 quartz64-a quartz64-b soquartz-cm4 radxa-cm3-io rock-3c radxa-zero-3e radxa-zero-3w rock-5a rock-5b rock-5b-plus rock-5t rock-5c rock-5-itx cm3588-nas coolpi-4b indiedroid-nova orangepi-3b-v1-1 orangepi-3b-v2-1)
 board=${boards[0]}
 esp="$raw@@16777216"
 python3 -I os/tests/board_boot_fixture.py "$work" "$esp" "${boards[@]}"
@@ -75,6 +75,8 @@ for board in "${boards[@]}"; do
     orangepi-5b) wrong=orangepi-5 ;;
     orangepi-5-ultra) wrong=orangepi-5-max ;;
     odroid-m1s) wrong=odroid-m2 ;;
+    soquartz-cm4) wrong=radxa-cm3-io ;;
+    radxa-cm3-io) wrong=soquartz-cm4 ;;
     quartz64-b) wrong=quartz64-a ;;
     *) wrong= ;;
   esac
@@ -91,6 +93,8 @@ for board in "${boards[@]}"; do
   case "$board" in
     orangepi-5b) sibling=orangepi-5; tree=rk3588s-$board.dtb ;;
     odroid-m1s) sibling=odroid-m2; tree=rk3566-$board.dtb ;;
+    soquartz-cm4) sibling=radxa-cm3-io; tree=rk3566-$board.dtb ;;
+    radxa-cm3-io) sibling=soquartz-cm4; tree=rk3566-$board.dtb ;;
     quartz64-b) sibling=quartz64-a; tree=rk3566-$board.dtb ;;
     radxa-zero-3w) sibling=radxa-zero-3e; tree=rk3566-$board.dtb ;;
     nanopc-t6-lts) sibling=nanopc-t6 ;;
