@@ -605,6 +605,31 @@ class PrePushLintTests(unittest.TestCase):
                       result.stderr)
         self.assertEqual(self.calls(), [NATIVE_CLIPPY])
 
+    def test_new_os_tag_only_trusts_a_matching_published_predecessor(self):
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.write("web/src/lib.rs", LIB.format(answer=72))
+        previous = self.commit("feat: ship the page")
+        tag = "vos-2026.12.25.1"
+        self.git("tag", "-a", tag, "-m", "previous")
+        remote = str(self.temporary / "published")
+        self.git("clone", "--bare", ".", remote)
+        self.git("remote", "add", "origin", remote)
+        self.write("native/src/lib.rs", LIB.format(answer=63))
+        self.commit("feat: ship the native change")
+        ref = "refs/tags/vos-2026.12.26.1"
+        self.git("tag", "-a", ref.split("/")[-1], "-m", "candidate")
+        candidate = self.git("rev-parse", ref).strip()
+        result = self.push(head=candidate, ref=ref, remote_oid="0" * 40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"published OS release {previous[:12]}", result.stderr)
+        self.assertEqual(self.calls(), [NATIVE_CLIPPY])
+
+        self.git("tag", "-fa", tag, "-m", "local replacement", previous)
+        result = self.push(head=candidate, ref=ref, remote_oid="0" * 40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"merge-base with main {self.base[:12]}", result.stderr)
+        self.assertIn("fixture-web", result.stderr)
+
     def test_a_new_branch_without_the_remotes_main_lints_nothing_and_says_why(self):
         self.write("native/src/lib.rs", LIB.format(answer=73))
         self.commit("feat: answer 73")
