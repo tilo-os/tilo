@@ -179,8 +179,13 @@ async fn an_update_requires_a_current_choice_and_can_only_dispatch_once() {
     let choose = |id: &serde_json::Value| {
         staging::send(&s, &ws, &owner, context::DISTILL, json!({"retryId":id}))
     };
+    // The earlier publisher left a queued hint until restart, even
+    // though this upload has no dispatchable worker.
+    s.set_device_distillation_progress(who, Some("queued"), None, false);
     let _absent = bind(&s);
-    assert!(status().await.unwrap()["retryId"].is_null());
+    let held = status().await.unwrap();
+    assert_eq!(held["distillationStage"], "failed");
+    assert!(held["retryId"].is_null());
     s.bind_review_consent(Arc::downgrade(&refused));
     let old = status().await.unwrap()["retryId"].clone();
     assert!(old.is_string());

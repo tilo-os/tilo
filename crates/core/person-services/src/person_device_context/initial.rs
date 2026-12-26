@@ -619,6 +619,12 @@ impl PersonServices {
         };
         let mut status = self.context_status(person, state, Some((workspace, grant.as_ref())));
         let mut requested = State::Requested;
+        // The pre-tracking publisher reported queued before a worker
+        // claimed anything. Only an attempt can actually be queued here.
+        if historical && status.distillation_stage.as_deref() == Some("queued") {
+            status.distillation_stage = Some("failed".into());
+            status.distillation_detail = Some("Analysis didn't finish.".into());
+        }
         if historical && status.distillation_stage.as_deref() == Some("failed") {
             let binding = match &grant {
                 Some(g) => self.ordinary_retry_binding(guard, workspace, g).await,
