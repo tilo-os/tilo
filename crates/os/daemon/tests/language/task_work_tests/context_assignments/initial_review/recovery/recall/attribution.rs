@@ -1,5 +1,69 @@
 use super::*;
 
+pub(super) const FILE_ROLE: &str = "Loom Archivist";
+
+pub(super) fn add_executive_rows(company: &mut Value, report: &mut Value) {
+    let east = "[src:file-999, src:profile]";
+    let west = "[src:profile, src:file-999]";
+    let copied = "See [src:file-001]";
+    report["stakeholders"] = json!([
+        {"name":"Rowan Mill","roleOrOrg":FILE_ROLE,"sourceRefs":["src:file-001"]},
+        {"name":"Pip Reed","roleOrOrg":"Colorist","evidence":copied},
+    ]);
+    for (group, side) in [(east, "East"), (west, "West")] {
+        for (name, evidence) in [("Mica", ""), ("Opal", copied)] {
+            report["stakeholders"].as_array_mut().unwrap().push(json!({
+                "name":format!("{name} {side}"),"roleOrOrg":JOB,"sourceRefs":[group],
+                "evidence":evidence
+            }));
+        }
+    }
+    report["ownershipDebate"] = json!([{
+        "topic":"Exhibit","recommendedOwner":format!("Debate Lead {JOB}"),"sourceRefs":[east]
+    }]);
+    report["delegations"] = json!([{
+        "deliverable":"Exhibit","owner":format!("Dispatch Lead {JOB}"),"sourceRefs":[west],"evidence":copied
+    }]);
+    let relation = |role: &str, group: &str| {
+        json!({
+            "subject":"Rowan Mill","subjectKind":"person","predicate":"role_is",
+            "objectLiteral":format!("{role} {JOB}"),"sourceRefs":[group],"explanation":copied
+        })
+    };
+    company["relations"] = json!([relation("Blueprint Lead", east)]);
+    report["relations"]
+        .as_array_mut()
+        .unwrap()
+        .push(relation("Dossier Lead", west));
+}
+
+pub(super) async fn stakeholders(host: &Host, mac: &Mac, owner: &Member) -> String {
+    let graph = signed(
+        host,
+        mac,
+        owner,
+        knowledge::target(knowledge::GRAPH),
+        json!({"entity":"Rowan Mill","hops":1}),
+    )
+    .await;
+    let recall = signed(
+        host, mac, owner, knowledge::target(knowledge::RECALL),
+        json!({"query":"Mica East, Mica West, Opal East, Opal West, Rowan Mill","includeSuperseded":true,"maxBytes":32768}),
+    ).await;
+    format!("{graph}{}", recall["dossier"])
+}
+
+pub(super) fn independent_stakeholder(view: &Readback) {
+    let report = &view.reports["executiveDossier"]["stakeholders"];
+    for (index, role) in [(0, FILE_ROLE), (1, "Colorist")] {
+        assert_eq!(report[index]["roleOrOrg"], role);
+        assert_eq!(report[index]["sourceRefs"], json!(["src:file-001"]));
+        assert_eq!(report[index]["provenance"], "source-verified");
+        assert!(view.device.contains(role) && view.user.contains(role));
+    }
+    assert!(view.graph.contains(FILE_ROLE));
+}
+
 pub(super) fn add_goals_and_members(company: &mut Value) {
     company["companyGoals"] =
         json!([{"title":"Calibrate Loom","humanOwner":INDEPENDENT,"sourceRefs":["src:file-001"]}]);

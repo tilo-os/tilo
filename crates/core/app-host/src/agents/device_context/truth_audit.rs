@@ -1365,9 +1365,9 @@ impl DeterministicAudit {
         })
     }
 
-    // A report can put several pointers inside one bracket pair. Check
-    // them as a set before losing any of the row's dependencies. A mixed
-    // row with a stale pointer cannot be attributed to the remainder.
+    // A stale companion must not turn a Profile-dependent row into an
+    // independent claim, or make it look like Profile alone verified it.
+    // Other records can still use their remaining issued citations.
     fn audit_report_row(
         &self,
         refs: &mut Vec<String>,
@@ -1379,22 +1379,37 @@ impl DeterministicAudit {
             .flat_map(|entry| entry.trim().trim_matches(['[', ']']).split(','))
             .map(str::to_owned)
             .collect();
-        if explicit.len() > 1 && explicit.iter().any(|id| !self.is_valid_ref(id)) {
-            return false;
-        }
+        let stale = explicit.iter().any(|id| !self.is_valid_ref(id));
         let checked = resolve(&explicit);
-        // A malformed group must not lose a real dependency either.
-        // Scanning can reject the row, never authorize a citation in prose.
+        // Scanning can reject a malformed selection, never authorize one.
         if refs
             .iter()
             .flat_map(|entry| scan_src_tokens(entry))
-            .any(|id| self.valid_refs.contains_key(&id) && !checked.contains(&id))
+            .any(|id| {
+                (id == "src:profile" && stale)
+                    || (self.valid_refs.contains_key(&id) && !checked.contains(&id))
+            })
         {
             return false;
         }
         *provenance = provenance_label(&checked);
         *refs = checked;
         true
+    }
+
+    // Blueprint and executive rows, including their typed edges, select
+    // evidence explicitly. Only older rows without a selection use inline
+    // citations. Check that whole selection before dropping stale IDs.
+    fn audit_selection(
+        &self,
+        refs: &mut Vec<String>,
+        evidence: &str,
+        provenance: &mut String,
+    ) -> bool {
+        if refs.is_empty() {
+            *refs = scan_src_tokens(evidence);
+        }
+        self.audit_report_row(refs, provenance, |ids| self.relation_refs(ids, evidence))
     }
 
     /// Audit Stage 2 Sorted Universe records immediately after Stage 2 so downstream Stages 3-5
@@ -1429,41 +1444,36 @@ impl DeterministicAudit {
     /// Audit Stage 3 Company Blueprint records & typed relations immediately after Stage 3 before
     /// handing off to Stage 4 (CEO) and Stage 5 (Chairman).
     pub(super) fn audit_stage3_company(&self, company: &mut CompanyBlueprintRecord) {
-        // A blueprint's explicit selection takes precedence over any
-        // incidental citations in a copied passage, just as for its edges.
-        let audit = |refs: &mut _, evidence: &str, provenance: &mut _| {
-            self.audit_report_row(refs, provenance, |ids| self.relation_refs(ids, evidence))
-        };
         let profile = &mut company.company_profile;
-        if !audit(
+        if !self.audit_selection(
             &mut profile.source_refs,
             &profile.mission_and_product,
             &mut profile.provenance,
         ) {
             *profile = tilo_actions::remote::person_device_context::CompanyProfileRecord::default();
         }
-        company
-            .company_goals
-            .retain_mut(|goal| audit(&mut goal.source_refs, &goal.evidence, &mut goal.provenance));
+        company.company_goals.retain_mut(|goal| {
+            self.audit_selection(&mut goal.source_refs, &goal.evidence, &mut goal.provenance)
+        });
         company.org_members.retain_mut(|member| {
-            audit(
+            self.audit_selection(
                 &mut member.source_refs,
                 &member.evidence,
                 &mut member.provenance,
             )
         });
-        company
-            .operating_workflows
-            .retain_mut(|wf| audit(&mut wf.source_refs, &wf.evidence, &mut wf.provenance));
+        company.operating_workflows.retain_mut(|wf| {
+            self.audit_selection(&mut wf.source_refs, &wf.evidence, &mut wf.provenance)
+        });
         company.proposed_agents.retain_mut(|agent| {
-            audit(
+            self.audit_selection(
                 &mut agent.source_refs,
                 &agent.evidence,
                 &mut agent.provenance,
             )
         });
         company.org_gaps.retain_mut(|gap| {
-            audit(&mut gap.source_refs, &gap.evidence, &mut gap.provenance)
+            self.audit_selection(&mut gap.source_refs, &gap.evidence, &mut gap.provenance)
                 && self
                     .matches_closed(&gap.source_refs, &gap.title, &gap.evidence)
                     .is_none()
@@ -1479,22 +1489,23 @@ impl DeterministicAudit {
 
     fn audit_relations(&self, relations: &mut Vec<DistilledRelationItem>) {
         relations.retain_mut(|rel| {
-            let refs = self.relation_refs(&rel.source_refs, &rel.explanation);
+            if !self.audit_selection(&mut rel.source_refs, &rel.explanation, &mut rel.provenance) {
+                return false;
+            }
             let pred_low = rel.predicate.trim().to_ascii_lowercase();
             if !tilo_person_services::person_knowledge::synthesis::supports_relation(
-                &pred_low, &refs,
+                &pred_low,
+                &rel.source_refs,
             ) {
                 return false;
             }
             if matches!(pred_low.as_str(), "blocked_by" | "risk_is")
                 && self
-                    .matches_closed(&refs, &rel.subject, &rel.explanation)
+                    .matches_closed(&rel.source_refs, &rel.subject, &rel.explanation)
                     .is_some()
             {
                 return false;
             }
-            rel.provenance = provenance_label(&refs);
-            rel.source_refs = refs;
             true
         });
     }
@@ -1510,102 +1521,94 @@ impl DeterministicAudit {
         reason = "audits every DistillOutput section deterministically against raw source provenance"
     )]
     pub(super) fn audit_distill_output(&self, out: &mut DistillOutput) {
-        // Audit Ownership Debate
-        for item in &mut out.ownership_debate {
-            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
-            item.provenance = provenance_label(&refs);
-            item.source_refs = refs;
-        }
-        // Audit Chairman Brief
-        for item in &mut out.chairman_brief {
-            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
-            item.provenance = provenance_label(&refs);
-            item.source_refs = refs;
-            item.executive_move = sanitize_imperative(&item.executive_move, false);
-        }
-        // Audit Stakeholders
-        for item in &mut out.stakeholders {
-            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
-            item.provenance = provenance_label(&refs);
-            item.source_refs = refs;
-            item.next_move = sanitize_imperative(&item.next_move, false);
-        }
-        // Audit Meeting Briefs (drop deterministically cancelled events)
-        out.meeting_briefs.retain_mut(|item| {
-            let refs = self.extract_valid_refs(&item.source_refs, &item.context);
-            if self
-                .matches_closed(&refs, &item.title, &item.context)
-                .is_some()
-            {
+        out.ownership_debate.retain_mut(|item| {
+            self.audit_selection(&mut item.source_refs, &item.evidence, &mut item.provenance)
+        });
+        out.chairman_brief.retain_mut(|item| {
+            if !self.audit_selection(&mut item.source_refs, &item.evidence, &mut item.provenance) {
                 return false;
             }
-            item.provenance = provenance_label(&refs);
-            item.source_refs = refs;
+            item.executive_move = sanitize_imperative(&item.executive_move, false);
             true
         });
-        // Audit Delegations
-        for item in &mut out.delegations {
-            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
-            item.provenance = provenance_label(&refs);
-            if let Some(dir) = self.matching_direction(&refs, &item.deliverable, &item.evidence) {
+        out.stakeholders.retain_mut(|item| {
+            if !self.audit_selection(&mut item.source_refs, &item.evidence, &mut item.provenance) {
+                return false;
+            }
+            item.next_move = sanitize_imperative(&item.next_move, false);
+            true
+        });
+        out.meeting_briefs.retain_mut(|item| {
+            self.audit_selection(&mut item.source_refs, &item.context, &mut item.provenance)
+                && self
+                    .matches_closed(&item.source_refs, &item.title, &item.context)
+                    .is_none()
+        });
+        out.delegations.retain_mut(|item| {
+            if !self.audit_selection(&mut item.source_refs, &item.evidence, &mut item.provenance) {
+                return false;
+            }
+            if let Some(dir) =
+                self.matching_direction(&item.source_refs, &item.deliverable, &item.evidence)
+            {
                 item.whose_move = dir.whose_move.clone();
             } else if item.whose_move.trim().is_empty() {
                 "counterparty-owes-reply".clone_into(&mut item.whose_move);
             }
-            item.source_refs = refs;
-        }
-        // Audit Decisions
+            true
+        });
         out.decisions.retain_mut(|item| {
-            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
-            if self
-                .matches_closed(&refs, &item.title, &item.evidence)
-                .is_some()
+            if !self.audit_selection(&mut item.source_refs, &item.evidence, &mut item.provenance)
+                || self
+                    .matches_closed(&item.source_refs, &item.title, &item.evidence)
+                    .is_some()
             {
                 return false;
             }
-            let hard =
-                self.has_hard_deadline_backing(&refs) && !item.deadline_iso.trim().is_empty();
+            let hard = self.has_hard_deadline_backing(&item.source_refs)
+                && !item.deadline_iso.trim().is_empty();
             item.deadline_kind =
                 normalize_deadline_kind(&item.deadline_kind, &item.deadline_iso, hard);
             let is_hard = item.deadline_kind == "hard-external";
             item.title = sanitize_imperative(&item.title, is_hard);
             item.recommended_call = sanitize_imperative(&item.recommended_call, is_hard);
-            if let Some(dir) = self.matching_direction(&refs, &item.title, &item.evidence) {
+            if let Some(dir) =
+                self.matching_direction(&item.source_refs, &item.title, &item.evidence)
+            {
                 item.whose_move = dir.whose_move.clone();
             }
-            item.provenance = provenance_label(&refs);
-            item.source_refs = refs;
             true
         });
-        // Audit Plans
-        for item in &mut out.plans {
-            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
-            let hard =
-                self.has_hard_deadline_backing(&refs) && !item.target_date_iso.trim().is_empty();
+        // Plans and blockers also contribute entities and edges to the graph.
+        out.plans.retain_mut(|item| {
+            if !self.audit_selection(&mut item.source_refs, &item.evidence, &mut item.provenance) {
+                return false;
+            }
+            let hard = self.has_hard_deadline_backing(&item.source_refs)
+                && !item.target_date_iso.trim().is_empty();
             item.deadline_kind =
                 normalize_deadline_kind(&item.deadline_kind, &item.target_date_iso, hard);
-            item.provenance = provenance_label(&refs);
-            item.source_refs = refs;
-        }
+            true
+        });
         // Audit Blockers (strip deterministically closed blockers, fix direction, sanitize imperatives)
         out.blockers.retain_mut(|item| {
-            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
-            if self
-                .matches_closed(&refs, &item.title, &item.evidence)
-                .is_some()
+            if !self.audit_selection(&mut item.source_refs, &item.evidence, &mut item.provenance)
+                || self
+                    .matches_closed(&item.source_refs, &item.title, &item.evidence)
+                    .is_some()
             {
                 return false;
             }
-            let hard = self.has_hard_deadline_backing(&refs);
+            let hard = self.has_hard_deadline_backing(&item.source_refs);
             item.deadline_kind = normalize_deadline_kind(&item.deadline_kind, "", hard);
             let is_hard = item.deadline_kind == "hard-external";
             item.title = sanitize_imperative(&item.title, is_hard);
             item.preventive_action = sanitize_imperative(&item.preventive_action, is_hard);
-            if let Some(dir) = self.matching_direction(&refs, &item.title, &item.evidence) {
+            if let Some(dir) =
+                self.matching_direction(&item.source_refs, &item.title, &item.evidence)
+            {
                 item.whose_move = dir.whose_move.clone();
             }
-            item.provenance = provenance_label(&refs);
-            item.source_refs = refs;
             true
         });
         // Audit Calls To Action (strip closed, enforce mathematical whoseMove, sanitize imperatives)
@@ -1993,6 +1996,77 @@ mod tests {
         assert_eq!(rows[1].source_refs, ["src:file-001"]);
         assert_eq!(rows[2].source_refs, ["src:profile"]);
         assert_eq!(rows[3].source_refs, ["src:file-001", "src:profile"]);
+    }
+
+    #[test]
+    fn no_executive_row_or_edge_can_lose_its_profile_dependency() {
+        use serde_json::json;
+
+        let audit = DeterministicAudit::analyze(&DeviceContextSections {
+            profile: Some(ProfileData::default()),
+            files: Some(vec![FileProjectItem::default()]),
+            notes: Some(vec![NoteItem::default()]),
+            ..Default::default()
+        });
+        for refs in [
+            json!(["[src:file-999, src:profile]"]),
+            json!(["[src:profile, src:file-999]"]),
+            json!(["src:file-001", "[src:profile, src:file-999]"]),
+            json!(["src:profile", "src:file-999"]),
+        ] {
+            for evidence in ["", "Sample [src:file-001]"] {
+                let edge = json!({"subject":"Reed","predicate":"role_is","objectLiteral":"Printer",
+                    "sourceRefs":refs,"explanation":evidence});
+                let mut company: CompanyBlueprintRecord =
+                    serde_json::from_value(json!({"relations":[edge]})).unwrap();
+                let mut report: DistillOutput = serde_json::from_value(json!({
+                    "ownershipDebate":[{"recommendedOwner":"Printer","sourceRefs":refs,"evidence":evidence}],
+                    "chairmanBrief":[{"headline":"Printer","sourceRefs":refs,"evidence":evidence}],
+                    "stakeholders":[{"roleOrOrg":"Printer","sourceRefs":refs,"evidence":evidence}],
+                    "meetingBriefs":[{"title":"Printer","sourceRefs":refs,"context":evidence}],
+                    "delegations":[{"owner":"Printer","sourceRefs":refs,"evidence":evidence}],
+                    "decisions":[{"title":"Printer","sourceRefs":refs,"evidence":evidence}],
+                    "plans":[{"entity":"Printer","sourceRefs":refs,"evidence":evidence}],
+                    "blockers":[{"ownerOrDependency":"Printer","sourceRefs":refs,"evidence":evidence}],
+                    "relations":[edge],
+                })).unwrap();
+                audit.audit_stage3_company(&mut company);
+                audit.audit_distill_output(&mut report);
+                assert!(company.relations.is_empty());
+                assert!(report.relations.is_empty());
+                assert!(report.ownership_debate.is_empty());
+                assert!(report.chairman_brief.is_empty());
+                assert!(report.stakeholders.is_empty());
+                assert!(report.meeting_briefs.is_empty());
+                assert!(report.delegations.is_empty());
+                assert!(report.decisions.is_empty());
+                assert!(report.plans.is_empty());
+                assert!(report.blockers.is_empty());
+            }
+        }
+        let mut report: DistillOutput = serde_json::from_value(json!({
+            "stakeholders":[
+                {"name":"Mira","sourceRefs":["src:file-001"],"evidence":"Sample [src:profile]"},
+                {"name":"Jo","sourceRefs":["src:file-999"],"evidence":"Sample [src:file-001]"},
+                {"name":"Lee","evidence":"See [src:profile, src:file-999]"}
+            ],
+            "relations":[
+                {"predicate":"role_is","sourceRefs":["[src:profile, src:file-001]"]},
+                {"predicate":"role_is","explanation":"See [src:file-001]"},
+                {"predicate":"works_at","sourceRefs":["src:note-001"],"explanation":"Sample [src:profile]"}
+            ]
+        })).unwrap();
+        audit.audit_distill_output(&mut report);
+        assert_eq!(report.stakeholders.len(), 2);
+        assert_eq!(report.stakeholders[0].source_refs, ["src:file-001"]);
+        assert!(report.stakeholders[1].source_refs.is_empty());
+        assert_eq!(report.stakeholders[1].provenance, "inferred");
+        assert_eq!(report.relations.len(), 2);
+        assert_eq!(
+            report.relations[0].source_refs,
+            ["src:profile", "src:file-001"]
+        );
+        assert_eq!(report.relations[1].source_refs, ["src:file-001"]);
     }
 
     #[test]

@@ -39,7 +39,7 @@ fn review(script: &ScriptedProvider) {
 
 fn review_for(script: &ScriptedProvider, company: &str) {
     outline(script);
-    findings(script, company, true);
+    finish_review(script, &findings(company, true));
 }
 
 const INDEPENDENT: &str = "Workshop Keeper";
@@ -56,11 +56,13 @@ fn with_reports(script: &ScriptedProvider, final_role: bool) {
         "orgMembers":[{"name":NAME,"role":JOB,"relationship":"principal","sourceRefs":["src:profile"]},
             {"name":INDEPENDENT,"role":"Maintainer","sourceRefs":["src:file-001"]}],"updatedAtMs":1});
     attribution::add_goals_and_members(&mut company);
+    let mut report = findings(COMPANY, final_role);
+    attribution::add_executive_rows(&mut company, &mut report);
     script.then(Reply::text(&company.to_string()).costing(1));
-    findings(script, COMPANY, final_role);
+    finish_review(script, &report);
 }
 
-fn findings(script: &ScriptedProvider, company: &str, final_role: bool) {
+fn findings(company: &str, final_role: bool) -> Value {
     let mut response = json!({"lifeSummary":"Review","relations":[
         {"subject":NAME,"predicate":"works_at","objectEntity":company,"sourceRefs":["src:profile"]},
         {"subject":PROJECT,"predicate":"uses_tool","objectEntity":"Elm","sourceRefs":["src:file-001"]}
@@ -68,6 +70,10 @@ fn findings(script: &ScriptedProvider, company: &str, final_role: bool) {
     if !final_role {
         response["relations"].as_array_mut().unwrap().remove(0);
     }
+    response
+}
+
+fn finish_review(script: &ScriptedProvider, response: &Value) {
     for _ in 0..2 {
         script.then(Reply::text(&response.to_string()).costing(1));
     }
@@ -204,6 +210,7 @@ async fn inspect(host: &Host, mac: &Mac, owner: &Member, script: &ScriptedProvid
     }
     if reports.to_string().contains(INDEPENDENT) {
         graph.push_str(&attribution::goals(host, mac, owner).await);
+        graph.push_str(&attribution::stakeholders(host, mac, owner).await);
     }
     Readback {
         status,
@@ -393,6 +400,7 @@ fn change_work(saved: bool, correct: bool) {
                 assert!(view.reports.to_string().contains(INDEPENDENT));
                 assert!(view.reports.to_string().contains("Calibrate Loom"));
                 assert!(view.device.contains(INDEPENDENT));
+                attribution::independent_stakeholder(view);
             }
         }
         absent(&views, &[JOB, COMPANY]);
@@ -825,6 +833,7 @@ fn personal_draft(withdraw: bool) {
             }
         } else {
             assert!(prompt.contains("Ship Atlas") && prompt.contains(INDEPENDENT));
+            assert!(prompt.contains(attribution::FILE_ROLE));
         }
         close(owner).await;
     });
@@ -860,6 +869,7 @@ fn a_classified_role_without_a_final_finding_is_not_employment_evidence() {
         for view in &views {
             assert!(view.reports.to_string().contains(INDEPENDENT));
             assert!(view.user.contains(INDEPENDENT) && view.system.contains(PROJECT));
+            attribution::independent_stakeholder(view);
         }
         absent(
             &views,
@@ -870,7 +880,18 @@ fn a_classified_role_without_a_final_finding_is_not_employment_evidence() {
                 "West Harbor",
                 "East Ridge",
                 "West Ridge",
+                "Mica East",
+                "Mica West",
+                "Opal East",
+                "Opal West",
+                "Debate Lead",
+                "Dispatch Lead",
+                "Blueprint Lead",
+                "Dossier Lead",
             ],
         );
+        let critique = words(&asked[6].request, Role::User);
+        assert!(critique.contains(attribution::FILE_ROLE));
+        assert!(!critique.contains("Mica East") && !critique.contains("Opal West"));
     });
 }
