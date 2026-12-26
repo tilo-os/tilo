@@ -1177,6 +1177,19 @@ fn a_profile_handed_over_by_its_path_is_reviewed_and_brought_from_there() {
     );
 }
 
+#[test]
+fn connecting_mail_finishes_when_the_workspace_accepts_the_mailbox() {
+    let (device, migrations) = device();
+    let connected = run(
+        &migrations,
+        "connect",
+        json!({"source": "mail", "login": "ada@fastmail.com", "secret": "example"}),
+    );
+    assert_eq!(value(&connected)["account"], "ada@fastmail.com");
+    assert_eq!(device.kept.recorded.lock().unwrap().added.len(), 1);
+    assert!(device.told().is_empty(), "mail needs no migration review");
+}
+
 /// A key is never typed into the device: a `connect` not given one fails saying what it asks
 /// for, so its caller asks the person and invokes it again with the key as its `secret`.
 #[test]

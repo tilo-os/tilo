@@ -573,6 +573,21 @@ Undo keeps files you edited after import. It also keeps files from older
 imports that recorded only file sizes. Check the imported files and any
 items left out before erasing the old drive.
 
+### Connect a mailbox
+
+In **Migrations**, choose **Bring something in → Mail**. Check **Who has
+access?** before you add personal mail to a workspace.
+
+- For Gmail or Google Workspace, choose **Google**. For Outlook or Microsoft
+  365, choose **Microsoft**. Enter the mailbox address and sign in on the
+  provider’s page. Return to Tilo and choose **Check sign-in**. If the address
+  is wrong, choose **Change address** to cancel the pending request first.
+- For a mailbox that uses IMAP with a password, choose **Other mail account**.
+  Enter the email address and password. **Connect mail** saves the password
+  in the workspace vault and starts syncing the mailbox right away.
+
+You can connect mail without importing any browser data.
+
 ### Bring over browser data
 
 On a development disk with a shared login, use a disposable browser profile

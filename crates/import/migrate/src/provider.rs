@@ -228,7 +228,7 @@ pub enum MigrateAction {
     /// Every source, what it holds on this device, and how to connect the ones that need it.
     #[effect(kind = "outside", returns = SourcesAnswer)]
     Sources,
-    /// Connect a source that needs signing in. Its key or password goes into this device's vault.
+    /// Connect a source that needs signing in. Mail connects directly to the workspace.
     #[effect(kind = "outside", job, returns)]
     Connect {
         #[param(
@@ -619,6 +619,9 @@ impl Running {
         if action == "connect" {
             let connected = self.stepped(action, arguments);
             let told = match &connected {
+                // Mail starts syncing as soon as the workspace accepts it. A second
+                // review would always fail after the account had already been added.
+                Ok(connection) if connection["source"] == engine::services::MAIL => Ok(()),
                 Ok(connection) => {
                     let mut asked = Map::new();
                     if let Some(account) = connection.get("account").filter(|id| id.is_string()) {

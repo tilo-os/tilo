@@ -821,22 +821,79 @@ fn migration_reviews_only_the_drive_the_person_picks() {
     );
 }
 
+fn mail_account() -> serde_json::Value {
+    json!({
+        "id": "work", "kind": "mail", "name": "Sam", "address": "Sam.Rivera@gmail.com",
+        "username": "sam", "provider": "google", "status": "needs-reconnect", "words": "",
+        "devices": [], "enabled": true, "incoming": "", "outgoing": "", "identities": [],
+        "calendars": [], "services": {"mail": true, "calendar": false, "files": false},
+        "filesMode": "", "paused": false, "service": "imap", "scope": "",
+    })
+}
+
 #[test]
-fn migration_still_accepts_credentials_for_an_imap_server() {
-    let (_host, service, view) = migration_page("a mail account not looked at yet");
-    control(
-        &view,
-        "ui.TextInput",
-        "placeholder",
-        "imaps://mail.example.com",
+fn migration_connects_mail_without_importing_a_browser_profile() {
+    let (_host, service, mut view) = migration_page("a mail account not looked at yet");
+    assert!(view.tree().of_kind("ui.TextInput").is_empty());
+    control(&view, "ui.Link", "label", "Who has access?");
+    for provider in ["Google", "Microsoft"] {
+        let row = control(&view, "ui.ListRow", "title", provider);
+        view.fire(&row, "activate").unwrap();
+        view.poll_patches().unwrap();
+        let field = control(&view, "ui.TextInput", "placeholder", "Email address");
+        assert_eq!(view.tree().of_kind("ui.TextInput").len(), 1);
+        assert_eq!(view.bound_value(&field), Some(Value::text("")));
+        type_into(&mut view, "Email address", "sam@work.example");
+        press(&mut view, &format!("Sign in with {provider}"));
+        control(
+            &view,
+            "ui.Link",
+            "label",
+            &format!("Sign in on {provider}'s page"),
+        );
+        press(&mut view, "Cancel sign-in");
+    }
+    assert_eq!(
+        service.calls(),
+        [
+            "begin_sign_in",
+            "cancel_sign_in sign-in-1",
+            "begin_sign_in",
+            "cancel_sign_in sign-in-2"
+        ]
     );
-    control(
-        &view,
-        "ui.TextInput",
-        "placeholder",
-        "Enter password or API key",
-    );
+}
+
+#[test]
+fn migration_clears_cancelled_imap_credentials_and_connects_only_on_request() {
+    let (host, service, mut view) = migration_page("a mail account not looked at yet");
+    let other = control(&view, "ui.ListRow", "title", "Other mail account");
+    view.fire(&other, "activate").unwrap();
+    view.poll_patches().unwrap();
+    type_into(&mut view, "you@example.com", "sam@example.com");
+    type_into(&mut view, "Mail password", "discard");
+    press(&mut view, "Cancel");
+    view.fire(&other, "activate").unwrap();
+    view.poll_patches().unwrap();
+    for placeholder in ["you@example.com", "Mail password"] {
+        let field = control(&view, "ui.TextInput", "placeholder", placeholder);
+        assert_eq!(view.bound_value(&field), Some(Value::text("")));
+    }
+    type_into(&mut view, "you@example.com", "sam@example.com");
+    type_into(&mut view, "Mail password", "example");
     assert!(service.calls().is_empty());
+    press(&mut view, "Connect mail");
+    assert_eq!(service.calls(), ["connect"]);
+    let mut account = mail_account();
+    account["address"] = json!("Sam@example.com");
+    account["provider"] = json!("imap");
+    account["status"] = json!("connected");
+    publish_accounts(&host, &json!([account]));
+    view.poll_patches().unwrap();
+    control(&view, "ui.ListRow", "title", "Open Mail");
+    assert_eq!(view.tree().of_kind("ui.TextInput").len(), 1);
+    press(&mut view, "Done");
+    control(&view, "ui.ListRow", "title", "Other mail account");
 }
 
 #[test]
@@ -1066,13 +1123,7 @@ fn migration_signs_in_only_the_mailbox_chosen() {
 #[test]
 fn migration_reconnects_only_the_reviewed_mailbox_and_follows_its_status() {
     let (host, service, mut view) = migration_page("browsers signed in to accounts");
-    let mut account = json!({
-        "id": "work", "kind": "mail", "name": "Sam", "address": "Sam.Rivera@gmail.com",
-        "username": "sam", "provider": "google", "status": "needs-reconnect", "words": "",
-        "devices": [], "enabled": true, "incoming": "", "outgoing": "", "identities": [],
-        "calendars": [], "services": {"mail": true, "calendar": false, "files": false},
-        "filesMode": "", "paused": false, "service": "imap", "scope": "",
-    });
+    let mut account = mail_account();
     let show = |view: &mut ViewInstance, account: &serde_json::Value, title: &str| {
         publish_accounts(&host, &json!([account]));
         view.poll_patches().unwrap();
