@@ -271,6 +271,10 @@ impl PersonServices {
             || call.caller.program_image().is_some()
             || !self.live_context_owner(call, &workspace, certificate)
             || !self.owns_private_workspace(&person, &workspace).await
+            // Membership can yield. Check current ownership, signer, revocation
+            // and execution lease together after the last suspension.
+            || !self.owns_for_person(&person, &workspace)
+            || !self.live_context_owner(call, &workspace, certificate)
         {
             return Err(ActionCallError::UnknownAction);
         }
