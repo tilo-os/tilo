@@ -97,8 +97,7 @@ fn a_session_admits_app_joins_its_own_actions_and_setup() {
         session.setup_up(),
         "setup still runs after the person's first step"
     );
-    // The title the setup app shows over the ways to bring an identity this person already has.
-    let existing = "Use your existing identity";
+    let existing = "Restore from a backup";
     crate::common::until(
         &mut session,
         "setup moves on to the person's existing identity",

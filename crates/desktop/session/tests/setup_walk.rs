@@ -15,7 +15,7 @@ use ui::window_targets::TargetAction;
 use crate::common::{BTN_LEFT, KEY_ESCAPE, click, headless, key, type_text, until};
 
 const INTRO: &str = "Welcome to Tilo";
-const EXISTING: &str = "Use your existing identity";
+const USE_CODE: &str = "Use a code from another device";
 const PROTECT: &str = "Protect your Tilo identity";
 const CREATE_NEW: &str = "Create a new identity";
 const USE_EXISTING: &str = "Use my existing Tilo identity";
@@ -496,9 +496,9 @@ fn escape_goes_back_only_where_setup_can_go_back() {
     );
 
     press(&mut session, USE_EXISTING);
-    shows(&mut session, EXISTING);
+    shows(&mut session, USE_CODE);
     for (way, title) in [
-        ("Use a code from another device", "Link this device"),
+        (USE_CODE, "Link this device"),
         (
             "Enter your recovery key",
             "Type or paste the 24 words in order.",
@@ -511,12 +511,12 @@ fn escape_goes_back_only_where_setup_can_go_back() {
         press(&mut session, way);
         shows(&mut session, title);
         key(&mut session, KEY_ESCAPE);
-        shows(&mut session, EXISTING);
+        shows(&mut session, USE_CODE);
         leaves(&mut session, title);
     }
     key(&mut session, KEY_ESCAPE);
     shows(&mut session, INTRO);
-    leaves(&mut session, EXISTING);
+    leaves(&mut session, USE_CODE);
 
     press(&mut session, CREATE_NEW);
     shows(&mut session, PROTECT);
@@ -580,6 +580,8 @@ fn a_backup_path_typed_by_hand_is_restored_from() {
     let (ceremony, home) = ceremony();
     let mut session = session_with(ceremony);
     press(&mut session, USE_EXISTING);
+    press(&mut session, "Can’t paste a code here?");
+    shows(&mut session, "Save the encrypted file to a drive");
     press(&mut session, "Restore from a backup");
     shows(&mut session, "Choose your Tilo backup or enter its path.");
     dimmed(&mut session, "Restore identity");
@@ -623,7 +625,7 @@ fn the_nearby_page_says_why_a_join_did_not_start() {
     let (ceremony, _home) = ceremony();
     let mut session = session_with(ceremony);
     press(&mut session, USE_EXISTING);
-    press(&mut session, "Use a code from another device");
+    press(&mut session, USE_CODE);
     shows(&mut session, "Link this device");
     dimmed(&mut session, "Join");
     let field = session
@@ -697,9 +699,9 @@ fn every_way_on_stays_on_a_small_display_with_large_text() {
     shows(&mut session, INTRO);
     on_small_display(&mut session, USE_EXISTING);
     press(&mut session, USE_EXISTING);
-    shows(&mut session, EXISTING);
+    shows(&mut session, USE_CODE);
     for (way, on) in [
-        ("Use a code from another device", "Join"),
+        (USE_CODE, "Join"),
         ("Enter your recovery key", "Restore identity"),
         ("Restore from a backup", "Restore identity"),
     ] {
