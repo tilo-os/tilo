@@ -359,7 +359,7 @@ extension TiloEngine {
     package func beginMacScan(person: String, workspace: String, deviceId: String) async throws -> MacScan {
         let request = fullAnalysis.request
         try Task.checkCancellation()
-        let observation = try await ownerContext(person: person, workspace: workspace)
+        let observation = try await ownerContext(person: person, workspace: workspace, scanRequest: request)
         try Task.checkCancellation()
         guard request == fullAnalysis.request else { throw Problem.noAnswer }
         return MacScan(observation: observation, request: request, person: person, workspace: workspace, deviceId: deviceId)
@@ -400,7 +400,7 @@ extension TiloEngine {
         // Consume before suspending. A scan can outlast its admitted entry,
         // and a refused or interrupted transfer must not reuse this proof.
         let request = fullAnalysis.request
-        let explicit = scan != nil
+        let scanRequest = scan == nil ? nil : request
         if let scan = consume scan {
             guard scan.request == request, scan.status.isSettledForScan,
                   payload.deviceId == scan.deviceId, payload.platform == "macos",
@@ -408,10 +408,8 @@ extension TiloEngine {
                   !payload.enabledSources.contains("notes") || support != nil,
                   support == nil || (support?.person == scan.person && support?.workspace == scan.workspace)
             else { throw Problem.noAnswer }
-            if let revision = scan.observation.scanRevision {
-                payload.scanRevision = revision
-                owner = (scan.person, scan.workspace)
-            }
+            payload.scanRevision = scan.observation.scanRevision
+            owner = (scan.person, scan.workspace)
         }
         if let support {
             guard support.request == fullAnalysis.noteOriginCheck, fullAnalysis.offer == nil else { throw Problem.noAnswer }
@@ -422,30 +420,34 @@ extension TiloEngine {
             guard request == fullAnalysis.request, await verifyPrimary(), request == fullAnalysis.request else { throw Problem.noAnswer }
             try Task.checkCancellation()
         }
+        #else
+        let scanRequest: UUID? = nil
         #endif
         let result = try await payload.upload { arguments in
             guard state == source else { throw Problem.notOpen }
             #if os(macOS)
-            if explicit { try await checkScan() }
             if let owner {
                 guard request == fullAnalysis.request else { throw Problem.noAnswer }
-                if tagged || payload.scanRevision != nil {
+                if tagged || scanRequest != nil {
                     // This last strict owner read can veto a batch, never
                     // replace the observation taken before collection.
-                    let current = try await ownerContext(person: owner.person, workspace: owner.workspace)
+                    let current = try await ownerContext(person: owner.person, workspace: owner.workspace, scanRequest: scanRequest)
                     guard current.status.isSettledForScan, current.scanRevision == payload.scanRevision,
                           request == fullAnalysis.request else { throw Problem.noAnswer }
                     try Task.checkCancellation()
                 }
             }
+            // The signed primary can pause or disappear during the owner
+            // read. Make its live roster check the last await before sync.
+            if scanRequest != nil { try await checkScan() }
             #endif
             let status = try await ask(.assistant, "sync", of: "assistant.context", arguments,
-                reviewOwner: owner, as: DeviceContextStatusDTO.self)
+                reviewOwner: owner, scanRequest: scanRequest, as: DeviceContextStatusDTO.self)
             guard state == source else { throw Problem.notOpen }
             return status
         }
         #if os(macOS)
-        if explicit { try await checkScan() }
+        if scanRequest != nil { try await checkScan() }
         #endif
         return result
     }
@@ -471,9 +473,9 @@ extension TiloEngine {
         try await ownerContext(person: person, workspace: workspace).status
     }
 
-    private func ownerContext(person: String, workspace: String) async throws -> DeviceContextStatusDTO.Observation {
+    private func ownerContext(person: String, workspace: String, scanRequest: UUID? = nil) async throws -> DeviceContextStatusDTO.Observation {
         try await ask(.assistant, "status", of: "assistant.context",
-                      reviewOwner: (person, workspace), as: DeviceContextStatusDTO.Observation.self)
+                      reviewOwner: (person, workspace), scanRequest: scanRequest, as: DeviceContextStatusDTO.Observation.self)
     }
 
     @discardableResult

@@ -1,6 +1,7 @@
 #if os(macOS)
 import AssistantCore
 @testable import AssistantMacContext
+@testable import AssistantTilo
 import ShellCore
 @testable import TiloLive
 import WebKit
@@ -16,14 +17,16 @@ final class MacScanRevisionTests: XCTestCase {
     private var engine: TiloEngine!
     private var coordinator: MacContextCoordinator!
     private var primary = true
+    private var source: TiloSource?
 
     override func tearDown() async throws {
         coordinator?.suspend()
+        source = nil
         engine?.leave()
         UserDefaults.standard.removePersistentDomain(forName: suite)
     }
 
-    private func open(_ sources: [String] = ["reminders"], version: Int = 3) async throws {
+    private func open(_ sources: [String] = ["reminders"], version: Int = 3, roster: Bool = false, oldPage: Bool = false) async throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.set("studio", forKey: "TiloMacContextDeviceId")
         defaults.set(sources, forKey: "TiloMacContextEnabledSources")
@@ -31,6 +34,10 @@ final class MacScanRevisionTests: XCTestCase {
         engine = TiloEngine(settings: try ShellSettings(site: site), store: .keepsNothing)
         engine.loads = { _ in }
         coordinator = MacContextCoordinator(engine: engine, defaults: defaults) { XCTAssertFalse($0.localStarted) }
+        if roster {
+            source = TiloSource(engine: engine, mainChat: .assistant, livesInOwn: false, defaults: defaults)
+            source?.macContextCoordinator = coordinator
+        }
         engine.view.loadHTMLString("""
             <!doctype html><html>
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:">
@@ -40,7 +47,8 @@ final class MacScanRevisionTests: XCTestCase {
             window.tiloMount = {semantics:document.getElementById('semantics')};
             const person = '\(owner)', workspace = 'press';
             const unknown = () => { throw Error('unanswered'); };
-            window.records = {full:\(version), sent:[]};
+            const primary = {id:'studio-assistant'};
+            window.records = {full:\(version), sent:[], created:true, oldPage:\(oldPage)};
             if (records.full === 3) records.revision = 'a'.repeat(64);
             const empty = {devices:[],hasContext:false,lifeSummary:'',distillationPending:false,briefingReady:false,introHeld:false};
             const done = value => ({output:{value}});
@@ -69,11 +77,14 @@ final class MacScanRevisionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         guard case .open = engine.state else { throw TiloEngine.Problem.notOpen }
-        coordinator.handleSignedIn(personID: owner, workspaceID: "press") { [weak self] in self?.primary == true }
-        while coordinator.currentState.contextCheck == .checking, ContinuousClock.now < deadline {
+        if !roster {
+            coordinator.handleSignedIn(personID: owner, workspaceID: "press") { [weak self] in self?.primary == true }
+        }
+        while !coordinator.currentState.allowsLocalContext, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTAssertTrue(coordinator.currentState.allowsLocalContext)
+        guard coordinator.currentState.allowsLocalContext else { throw TiloEngine.Problem.noAnswer }
+        if roster { XCTAssertEqual(source?.assistant, "studio-assistant") }
         try await run("records.revision = '\(revision)'")
     }
 
@@ -85,6 +96,163 @@ final class MacScanRevisionTests: XCTestCase {
     private func sent() async throws -> [JSON] {
         let body = try await run("return JSON.stringify(records.sent)")
         return try XCTUnwrap(JSON(text: body)?.array)
+    }
+
+    // Pause the real peer after Accepted, before the observation returns
+    // from the fixture session. Only reads after collection count as checks.
+    private func pause(_ original: SyncDeviceContextPayload, during action: String, part: Int) async throws -> Task<Void, Error> {
+        let task = Task {
+            try await coordinator.scanAndSyncNow { _, _, _ in
+                try await self.run("""
+                    records.observeSync = true
+                    records.onObserve = async (action, peer) => {
+                      if (action !== '\(action)' || records.sent.length !== \(part + (action == "sync" ? 1 : 0))) return
+                      delete records.onObserve
+                      await new Promise(resolve => { records.resume = resolve; })
+                    }
+                    """)
+                return original
+            }
+        }
+        let end = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < end {
+            if try await run("return typeof records.resume") == "function" { return task }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        task.cancel()
+        throw TiloEngine.Problem.noAnswer
+    }
+
+    private func expectInterruption(_ task: Task<Void, Error>, after count: Int) async throws {
+        try await run("records.resume(); delete records.resume")
+        do {
+            try await task.value
+            XCTFail("Accepted an interrupted scan")
+        } catch {}
+        let attempted = try await sent()
+        XCTAssertEqual(attempted.count, count)
+        let invocations = try await run("return String(wire.filter(a => a === 'sync').length)")
+        XCTAssertEqual(invocations, String(count))
+    }
+
+    func testPauseOfTheSignedPrimaryDuringFirstOwnerReadbackStopsTheSend() async throws {
+        try await open(roster: true)
+        let task = try await pause(payload(), during: "status", part: 0)
+        try await run("records.primaryState = 'paused'")
+        try await expectInterruption(task, after: 0)
+        XCTAssertNil(source?.assistant)
+    }
+
+    func testRetirementOfTheSignedPrimaryDuringFinalReadbackStopsTheCommit() async throws {
+        try await open(["reminders", "notes"], roster: true)
+        let task = try await pause(payload(notes: true, large: true), during: "status", part: 1)
+        try await run("records.primaryState = 'retired'")
+        try await expectInterruption(task, after: 1)
+        XCTAssertNil(source?.assistant)
+    }
+
+    func testForeignReceiptDoesNotCompleteTheScan() async throws {
+        try await open()
+        // Even before the first withdrawal a capable page can bind a
+        // deliberate scan. An ordinary phone or delta upload stays generic.
+        for count in 1...2 {
+            try await run("records.foreignSync = true")
+            if count == 2 { try await run("delete records.revision") }
+            let task = try await pause(payload(), during: "sync", part: count - 1)
+            try await expectInterruption(task, after: count)
+        }
+    }
+
+    func testHostReplacementDuringTheFinalRosterReadStopsDispatch() async throws {
+        try await open(roster: true)
+        let task = try await pause(payload(), during: "status", part: 0)
+        try await run("records.onRoster = peer => { peer.host.hostCert.device_public_key = [2]; records.changed = true }")
+        try await expectInterruption(task, after: 0)
+        let changed = try await run("return String(records.changed)")
+        XCTAssertEqual(changed, "true")
+    }
+
+    func testOwnerRetirementDuringTheLastRosterReadStopsTheFinalBatch() async throws {
+        try await open(["reminders", "notes"], roster: true)
+        let task = try await pause(payload(notes: true, large: true), during: "status", part: 1)
+        try await run("records.onRoster = () => { records.retired = true }")
+        try await expectInterruption(task, after: 1)
+        let retired = try await run("return String(records.retired)")
+        XCTAssertEqual(retired, "true")
+    }
+
+    func testReplacingTheSelectedAgentDoesNotAdmitAnotherActivePrimary() async throws {
+        try await open(roster: true)
+        let task = try await pause(payload(), during: "status", part: 0)
+        try await run("records.primaryID = 'other-assistant'")
+        try await expectInterruption(task, after: 0)
+        XCTAssertNil(source?.assistant)
+    }
+
+    func testSameAddressSignInDoesNotInheritAnAcceptedPart() async throws {
+        try await open(["reminders", "notes"])
+        let task = try await pause(payload(notes: true, large: true), during: "sync", part: 0)
+        coordinator.handleSignedIn(personID: owner, workspaceID: "press") { true }
+        try await expectInterruption(task, after: 1)
+    }
+
+    func testRevocationWhileTheOnlyReceiptIsPendingDoesNotCompleteOrRetry() async throws {
+        try await open()
+        let task = try await pause(payload(), during: "sync", part: 0)
+        try await run("records.retired = true")
+        try await expectInterruption(task, after: 1)
+    }
+
+    func testChangedOrRemovedObservationAfterCollectionStopsTheFirstBatch() async throws {
+        try await open()
+        let original = payload()
+        for change in ["records.revision = 'b'.repeat(64)", "delete records.revision"] {
+            try await run("records.revision = '\(revision)'")
+            do {
+                try await coordinator.scanAndSyncNow { _, _, _ in
+                    try await self.run(change)
+                    return original
+                }
+                XCTFail(change)
+            } catch {}
+        }
+        let attempts = try await sent()
+        XCTAssertTrue(attempts.isEmpty)
+    }
+
+    func testEveryPendingBatchCompletesByObservationOnly() async throws {
+        try await open(["reminders", "notes"], roster: true)
+        try await run("records.observeSync = true")
+        let original = payload(notes: true, large: true)
+        try await coordinator.scanAndSyncNow { _, _, _ in original }
+        let calls = try await run("return wire.filter(a => a.endsWith('sync')).join(',')")
+        XCTAssertEqual(calls, "sync,observe:sync,sync,observe:sync")
+        let parts = try await sent()
+        XCTAssertEqual(parts.map { $0["scanRevision"] }, [.string(revision), .string(revision)])
+    }
+
+    func testEarlierV3PageCanReadStatusAndSendOnlyLegacyUnrevisedNotes() async throws {
+        try await open(["reminders", "notes"], oldPage: true)
+        let original = payload(notes: true)
+        await coordinator.refreshRemoteStatus()
+        XCTAssertTrue(coordinator.currentState.allowsLocalContext)
+        try await coordinator.scanAndSyncNow { _, _, _ in XCTFail("Unscoped page started collection"); return original }
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        let calls = try await run("return wire.filter(a => !a.endsWith('status')).join(',')")
+        XCTAssertEqual(calls, "")
+        try await run("delete records.revision")
+        await coordinator.refreshRemoteStatus()
+        try await coordinator.scanAndSyncNow { _, _, marked in
+            XCTAssertTrue(marked)
+            return original
+        }
+        let writes = try await sent()
+        XCTAssertEqual(writes, [try JSON.encode(original)])
+        try await run("records.move = true")
+        try await coordinator.scanAndSyncNow { _, _, _ in XCTFail("Stale person"); return original }
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        let unchanged = try await sent()
+        XCTAssertEqual(unchanged, writes)
     }
 
     private func payload(notes: Bool = false, large: Bool = false) -> SyncDeviceContextPayload {

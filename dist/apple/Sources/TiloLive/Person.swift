@@ -199,15 +199,31 @@ extension TiloEngine {
     func ask<Value: Decodable>(_ provider: PersonProvider, _ action: String, of resource: String,
                                _ arguments: [String: JSON] = [:], protected: (field: String, value: Protected)? = nil,
                                snapshot: SnapshotScope? = nil, reviewOwner: (person: String, workspace: String)? = nil,
-                               as type: Value.Type) async throws -> Value {
+                               scanRequest: UUID? = nil, as type: Value.Type) async throws -> Value {
         let secret = protected?.value.handOver()
         var passed: [String: Any] = ["given": pass, "provider": provider.rawValue, "resource": resource, "action": action,
                                      "argument": JSON.object(arguments).any, "hidden": NSNull(), "scope": NSNull(), "owner": NSNull()]
-        if let reviewOwner {
-            passed["owner"] = ["person": reviewOwner.person, "workspace": reviewOwner.workspace]
-        }
         if let protected, let secret { passed["hidden"] = ["field": protected.field, "value": secret] }
         var abort: (@MainActor @Sendable () -> Void)?
+        var checkScan: (@MainActor @Sendable () throws -> Void)?
+        if let scanRequest {
+            #if os(macOS)
+            guard provider == .assistant, resource == "assistant.context", action == "status" || action == "sync",
+                  let reviewOwner, snapshot == nil, protected == nil else { throw Problem.noAnswer }
+            // This flag stays inside the document-start bridge. Neither the
+            // request nor the flag belongs to the signed action argument.
+            passed["owner"] = ["person": reviewOwner.person, "workspace": reviewOwner.workspace, "scan": true]
+            checkScan = { [weak self] in
+                try Task.checkCancellation()
+                guard self?.fullAnalysis.request == scanRequest else { throw Problem.noAnswer }
+            }
+            abort = {}
+            #else
+            throw Problem.noAnswer
+            #endif
+        } else if let reviewOwner {
+            passed["owner"] = ["person": reviewOwner.person, "workspace": reviewOwner.workspace]
+        }
         if provider == .assistant, resource == "assistant.context", action == "analysis-offer" || action == "analyze-once" {
             #if os(macOS)
             guard reviewOwner != nil, snapshot == nil, arguments["version"] == 3,
@@ -226,7 +242,8 @@ extension TiloEngine {
         // The browser follows the original receipt for up to 85 seconds after acceptance.
         let patience: Duration? = provider == .accounts || reviewOwner != nil || (snapshot != nil && action == "assess") ? .seconds(105) : nil
         let answer = try await ask("return globalThis.__tiloLive.person(given, provider, resource, action, argument, hidden, scope, owner)",
-                                   patience: patience, passed, hiding: secret, abort: abort, beforeDispatch: snapshot?.beforeDispatch)
+                                   patience: patience, passed, hiding: secret, abort: abort, beforeDispatch: checkScan ?? snapshot?.beforeDispatch)
+        try checkScan?()
         return try unwrapEnvelope(answer, as: type)
     }
 

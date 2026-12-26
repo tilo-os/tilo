@@ -43,7 +43,8 @@ enum MacAnalysisPeer {
         if (ResourceRead) {
           const {record} = ResourceRead.read;
           if (!record.startsWith('derived:tilo.workspace.agent@')) return unknown();
-          const agents = records.created ? [{id:primary.id,acts_for:person}] : [];
+          const agents = records.created ? [{id:records.primaryID ?? primary.id,acts_for:person,state:records.primaryState}] : [];
+          if (records.onRoster) records.onRoster(peer);
           const recordsRead = {records:[{record,value:{agents}}]};
           return JSON.stringify({ResourceReading:{result:{Ok:JSON.stringify(recordsRead)}}});
         }
@@ -52,6 +53,7 @@ enum MacAnalysisPeer {
           if (!update) return unknown();
           pending.delete(id);
           wire.push('observe:' + update.action);
+          if (records.onObserve) await records.onObserve(update.action, peer);
           const invocation = update.wrong ? crypto.randomUUID() : id;
           return JSON.stringify({Update:{invocation:id,state:{update:{invocation,state:'succeeded',output:update.output}}}});
         }
@@ -74,13 +76,14 @@ enum MacAnalysisPeer {
             return JSON.stringify({Receipt:{invocation,status:'Accepted'}});
           }
         }
-        if (resource === 'assistant.context' && (action === 'analyze-once' || action === 'status')) {
+        if (resource === 'assistant.context' && (action === 'analyze-once' || action === 'status' ||
+            (action === 'sync' && records.observeSync))) {
           if (action === 'analyze-once' && records.late) {
             const now = Date.now();
             Date.now = () => now + 85000;
           }
           if (action === 'status' && records.move) peer.userPublicKey = 'aa'.repeat(32);
-          const wrong = action === 'status' && records.attempt && records.foreign;
+          const wrong = action === 'status' && records.attempt && records.foreign || action === 'sync' && records.foreignSync;
           pending.set(invocation,{action,output:reply.output,wrong});
           return JSON.stringify({Receipt:{invocation,status:'Accepted'}});
         }
@@ -94,7 +97,11 @@ enum MacAnalysisPeer {
       runtime:{WasmPeer:{start:()=>session},reconnectCertificate:()=>'admitted',hostRefusal:s=>s},
       fetch:async()=>{throw Error('offline')}
     });
-    tiloNativeHost.device(deviceEntry({peer,ownWorkspace:device.ownWorkspace}));
+    const entry = deviceEntry({peer,ownWorkspace:device.ownWorkspace});
+    if (records.oldPage) {
+      const {analysisOwnerSync, ...legacy} = entry;
+      tiloNativeHost.device(Object.freeze(legacy));
+    } else tiloNativeHost.device(entry);
     """#
 }
 #endif

@@ -478,6 +478,7 @@ public enum EngineScript {
         }
       };
 
+      let ownerSync = false;
       // The device's own entry. A page that knows a native app may hold it hands this over once
       // it is in (web/native-host.mjs): its asks of the workspace's host as the person on this
       // device. It is kept in this script's own scope and on no global, and only the first of
@@ -489,6 +490,7 @@ public enum EngineScript {
         device(entry) {
           if (device || !entry || typeof entry.invoke !== 'function') return;
           device = entry;
+          ownerSync = Object.isFrozen(entry) && Object.getOwnPropertyDescriptor(entry, 'analysisOwnerSync')?.value === true;
           fullReview = entry.analysisFullVersion === 3;
           // The old peer publishes this fixed capability only on an admitted
           // device. Missing or unfamiliar versions alone prove nothing.
@@ -562,8 +564,15 @@ public enum EngineScript {
           // Pin support at admission. A change during this page cannot turn
           // a private status check into a generic, uncorrelated read.
           const briefing = review && owner && action === 'status' && fullReview;
-          if (review && owner && action === 'sync' && (!fullReview || device.analysisFullVersion !== 3)) {
-            return unknown(provider, action);
+          const sync = review && action === 'sync';
+          const scopedSync = sync && owner && ownerSync;
+          if (sync) {
+            // Earlier v3 pages correlate status but silently send sync as a
+            // generic action. Only the original, revisionless shape can use them.
+            if (Object.hasOwn(argument ?? {}, 'scanRevision') && (!scopedSync || !owner.scan)) return unknown(provider, action);
+            const legacy = owner?.scan && !fullReview && !ownerSync && argument?.platform === 'macos' &&
+              Array.isArray(argument.enabledSources) && !argument.enabledSources.includes('notes');
+            if (owner && (hidden || (!legacy && (!fullReview || device.analysisFullVersion !== 3)))) return unknown(provider, action);
           }
           if (briefing && (device.analysisFullVersion !== 3 || hidden || Object.keys(argument ?? {}).length)) {
             return unknown(provider, action);
@@ -607,7 +616,7 @@ public enum EngineScript {
             const sender = device, person = sender.person, workspace = sender.workspace;
             // The versioned peer follows this invocation to completion. Never
             // replay a submission or observe an unrelated generic receipt.
-            const strict = learning || briefing ? Object.freeze({strict: true, invocation: crypto.randomUUID()}) : undefined;
+            const strict = learning || briefing || scopedSync ? Object.freeze({strict: true, invocation: crypto.randomUUID()}) : undefined;
             let answer = await sender.invoke({provider, address: {resource, action}},
               hidden ? {...(argument ?? {}), [hidden.field]: secret} : plain,
               controller ? {signal: controller.signal} : strict);
@@ -615,10 +624,10 @@ public enum EngineScript {
               const value = answer?.output?.value;
               if (device !== sender || !sameSession(owner) || sender.analysisFullVersion !== 3 ||
                   answer?.invocation !== strict.invocation || answer.state !== 'succeeded' || answer.error != null ||
-                  !value ||
+                  !value || (briefing && owner.scan && !ownerSync && Object.hasOwn(value, 'scanRevision')) ||
                   // Older v3 peers can pass a learning decision through as status.
                   // Reject its top-level keys before the extensible status decoder drops them.
-                  (briefing && ['state', 'reason', 'facts', 'offerId', 'approval', 'notesScope', 'maxCalls', 'dayLimitMicros', 'noteOrigin', 'checkNoteOrigin']
+                  ((briefing || scopedSync) && ['state', 'reason', 'facts', 'offerId', 'approval', 'notesScope', 'maxCalls', 'dayLimitMicros', 'noteOrigin', 'checkNoteOrigin']
                     .some(key => Object.hasOwn(value, key))) ||
                   (learning && (value.state === 'noteOriginSupported') !== originCheck) ||
                   (learning && value.state === 'fullOffered' && (action !== 'analysis-offer' || value.version !== 3 ||
@@ -649,7 +658,7 @@ public enum EngineScript {
             return JSON.stringify({ok: without({state: answer?.state ?? null, value: answer?.output?.value ?? null,
               error: answer?.error ?? null}, secret)});
           } catch (error) {
-            if (learning || briefing) return JSON.stringify({error: {code: 'unanswered'}});
+            if (learning || briefing || scopedSync) return JSON.stringify({error: {code: 'unanswered'}});
             return JSON.stringify({error: without(failure(error), secret)});
           }
           finally { if (snapshot) snapshots.delete(scope.token); }
