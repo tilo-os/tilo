@@ -57,11 +57,12 @@ public struct DeviceContextStatusDTO: Sendable, Equatable, Decodable {
     }
 
     #if os(macOS)
-    // Only the receiver can prove the other writer and rule out a claimed
-    // review under the publication lock. A queued status is only a reason
-    // to finish sending the same staged transfer, never to begin a scan.
+    // Connected reads, classification setup and quick review preparation
+    // can all precede the first handoff. These stages can also outlast it.
+    // Only the receiver can check the writer and claim under the publication lock.
     fileprivate func onlyPhoneUpdate(since first: Self, mac: String) -> Bool {
-        guard hasConsistentInventory, distillationPending, distillationStage == "queued",
+        guard hasConsistentInventory, distillationPending,
+              ["queued", "projects", "sort", "review"].contains(distillationStage ?? ""),
               !briefingReady, retryId == nil,
               devices.count == first.devices.count,
               let phone = devices.first(where: \.distillationPending),
