@@ -184,7 +184,6 @@ view setup(s: session.Setup) screen "Setup" {
     let short = space.height < 30.0
     // Keep choices next to the question, including when the text grows.
     let scroll_choices = s.step == "intro"
-        or s.step == "existing" and (short or not s.recovery_only)
     let full_screen = space.compact or short
     let can_join = s.step == "nearby" and not s.nearby_active and code.trim() != ""
     setup_card(s, full_screen, stage) {
@@ -223,6 +222,7 @@ view setup(s: session.Setup) screen "Setup" {
                 scroll_label: if s.step == "tour" { tour_stage(s) } else { stage_name(s) },
                 shows_bar: s.step != "backup",
                 reveals_focus: scroll_choices
+                    or s.step == "existing"
                     or s.step == "nearby"
                     or s.step == "backup"
                     or s.step == "tour" and s.tour == 4,
@@ -402,10 +402,50 @@ view existing_page(s: session.Setup) {
                 )
             }
         } else {
-            page_title("Use your existing identity")
+            page_title("Sign in to Tilo")
         }
         if s.error != "" {
             ui.Banner("That identity could not be connected", message: s.error, kind: .error)
+        }
+        ui.Section {
+            ui.ListRow(
+                "Use a code from another device",
+                icon: .monitor,
+                secondary: "Paste a private, one-time code",
+                description: "On your other device, open Settings. Under Devices and access, choose “Add a device”",
+                wrap_title: true,
+                secondary_lines: 3,
+                disclosure: true,
+            ) {
+                on activate: session.choose(s, option: "nearby")
+            }
+            ui.ListRow(
+                "Enter your recovery key",
+                icon: .list_ordered,
+                secondary: "Use your 24 words",
+                description: "Use your 24 words",
+                wrap_title: true,
+                secondary_lines: 3,
+                disclosure: true,
+            ) {
+                on activate: session.choose(s, option: "recovery-key")
+            }
+            ui.ListRow(
+                "Restore from a backup",
+                icon: .archive,
+                secondary: "Open a backup file from a drive",
+                description: "Open an encrypted identity backup file",
+                wrap_title: true,
+                secondary_lines: 3,
+                disclosure: true,
+            ) {
+                on activate: session.choose(s, option: "backup-file")
+            }
+        }
+        ui.DisclosureRow("Can’t paste a code here?") {
+            paragraph(
+                "On the device where you created your identity, open Settings → Devices and access → Back up. Save the encrypted file to a drive. Connect it here and choose “Restore from a backup”.",
+            )
         }
     }
 }
@@ -415,7 +455,6 @@ view existing_page(s: session.Setup) {
 template view nearby_page(s: session.Setup, code: State<Text>) {
     stack(gap: .section) {
         stack(gap: .related) {
-            ui.Icon(.monitor_smartphone, size: .large, accent: true)
             page_title("Link this device")
             if s.nearby_active {
                 paragraph("Keep both devices online until they connect.")
@@ -448,7 +487,7 @@ template view nearby_page(s: session.Setup, code: State<Text>) {
                     }
                 }
                 ui.Text(
-                    "Codes last 10 minutes. Keep yours private.",
+                    "Anyone with this code can sign in as you. It expires in 10 minutes.",
                     role: .caption,
                     secondary: true,
                 )
@@ -1225,50 +1264,15 @@ view footer(s: session.Setup, full_screen: Bool, can_join: Bool) {
             }
         }
     } else if s.step == "existing" {
-        stack(gap: .related) {
-            ui.Section {
-                ui.ListRow(
-                    "Use a code from another device",
-                    icon: .monitor,
-                    secondary: "Get a code in Settings",
-                    description: "On your other device, open Settings. Under Devices and access, choose “Add a device”",
-                    wrap_title: true,
-                    secondary_lines: 3,
-                    disclosure: true,
-                ) {
-                    on activate: session.choose(s, option: "nearby")
+        row(gap: .related, align: .center) {
+            if s.recovery_only {
+                spacer
+                ui.Button("Try again", icon: .refresh) {
+                    on press: session.retry(s)
                 }
-                ui.ListRow(
-                    "Enter your recovery key",
-                    icon: .list_ordered,
-                    secondary: "Type the 24 words you wrote down",
-                    description: "Type the 24 words you wrote down",
-                    wrap_title: true,
-                    secondary_lines: 3,
-                    disclosure: true,
-                ) {
-                    on activate: session.choose(s, option: "recovery-key")
-                }
-                ui.ListRow(
-                    "Restore from a backup",
-                    icon: .archive,
-                    secondary: "File from Imager or Settings",
-                    description: "Open an encrypted identity backup file",
-                    wrap_title: true,
-                    secondary_lines: 3,
-                    disclosure: true,
-                ) {
-                    on activate: session.choose(s, option: "backup-file")
-                }
-            }
-            actions {
-                if s.recovery_only {
-                    ui.Button("Try again", icon: .refresh) {
-                        on press: session.retry(s)
-                    }
-                } else {
-                    back_button(s)
-                }
+            } else {
+                back_button(s)
+                spacer
             }
         }
     } else if s.step == "nearby" {

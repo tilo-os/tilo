@@ -224,12 +224,19 @@ total and the partition sizes again on the review screen before installing.
 ### I already use Tilo
 
 Choose **Use my existing Tilo identity** to return to your workspaces.
-You can sign in even if you don’t have a backup file.
+If you can’t paste a code on the new computer, you can use a drive.
+On the device where you created your identity, open **Settings** →
+**Devices and access** → **Back up**. Save the encrypted identity backup
+to the drive and keep the passphrase separate. Connect the drive to your
+new computer, choose **Restore from a backup**, then **Browse**. Select the
+file and enter its passphrase.
+
+If you can paste a code privately, use your other device directly.
 
 1. Choose **Use a code from another device** on the new computer.
 2. On a signed-in device, open **Settings**. Under **Devices and access**,
    choose **Add a device**. Keep that device online.
-3. Enter the one-time code on the new computer within 10 minutes. Press
+3. Paste the one-time code on the new computer within 10 minutes. Press
    **Enter** or choose **Join**. Keep the code private. Anyone who has it
    can sign in as you. If you already used a code in Imager, get a fresh one.
 4. When setup welcomes you back, choose **Pick up where you left off** to
