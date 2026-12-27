@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::config::VmEntry;
-use crate::disk::{self, Token};
+use crate::disk::Token;
 use crate::error::{CliError, FORGE_TOKEN_USE, no_disk_help};
 use crate::host::{self, Choice, HostFacts, HostKind, Missing};
 
@@ -222,10 +222,10 @@ pub fn credential_checks(token: Option<&Token>) -> Vec<Check> {
     vec![forge]
 }
 
-pub fn disk_check(listing: Result<(u16, String), CliError>, token: Option<&Token>) -> Check {
+pub fn disk_check(listing: Result<Vec<String>, CliError>, token: Option<&Token>) -> Check {
     let name = "published disk";
     match listing {
-        Ok((200, body)) => match disk::newest_tag(&body) {
+        Ok(tags) => match tags.first() {
             Some(tag) => Check::ok(
                 name,
                 format!("newest dev disk: {tag} (vm create without --tag takes it)"),
@@ -241,19 +241,6 @@ pub fn disk_check(listing: Result<(u16, String), CliError>, token: Option<&Token
                 no_disk_help(),
             ),
         },
-        Ok((status @ (401 | 403), _)) => {
-            let error = CliError::ForgeAuth {
-                url: disk::VERSIONS.into(),
-                status,
-                token: token.map(|t| t.source.clone()),
-            };
-            Check::warn(name, error.to_string(), error.hint())
-        }
-        Ok((status, _)) => Check::warn(
-            name,
-            format!("the forge answered HTTP {status} to {}", disk::VERSIONS),
-            "rerun tilo-vm doctor; if it repeats, the forge is having trouble",
-        ),
         Err(error) => Check::warn(
             name,
             format!("could not ask the forge: {error}"),
@@ -552,19 +539,18 @@ mod tests {
                     value: "t".into(),
                     source: "fgj".into(),
                 };
-                let listing =
-                    r#"[{"name":"tilo-vm-disk","version":"main-1a2b3c4","created_at":"2026-09-22"}]"#;
-                let ok = disk_check(Ok((200, listing.into())), Some(&token));
+                let ok = disk_check(Ok(vec!["main-1a2b3c4".into()]), Some(&token));
                 assert_eq!(ok.state, "ok");
                 assert!(ok.detail.contains("main-1a2b3c4"));
-                let none = disk_check(Ok((200, "[]".into())), Some(&token));
+                let none = disk_check(Ok(Vec::new()), Some(&token));
                 assert_eq!(none.state, "warn");
                 let fix = none.fix.unwrap();
                 assert!(fix.contains("tilo-vm vm use <name>"), "{fix}");
                 assert!(fix.contains("tilo-vm image build --disk"), "{fix}");
-                let hidden = disk_check(Ok((200, "[]".into())), None);
+                let hidden = disk_check(Ok(Vec::new()), None);
                 assert!(hidden.fix.unwrap().contains("FORGEJO_TOKEN"));
-                let refused = disk_check(Ok((401, String::new())), Some(&token));
+                let listing = crate::disk::candidate_tags(|_| Ok((401, String::new())), Some(&token));
+                let refused = disk_check(listing, Some(&token));
                 assert!(refused.fix.unwrap().contains("token from fgj"));
                 let offline = disk_check(
                     Err(CliError::ToolMissing {

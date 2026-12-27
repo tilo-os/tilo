@@ -1358,8 +1358,12 @@ impl App {
         checks.push(doctor::contended_build_check(
             &doctor::contended_build_dirs(&root.join("target"), &build_dirs(&root)),
         ));
-        let listing = disk::AuthHeader::new(token.as_ref())
-            .and_then(|auth| disk::get(&mut self.runner, disk::VERSIONS, &auth));
+        let listing = disk::AuthHeader::new(token.as_ref()).and_then(|auth| {
+            disk::candidate_tags(
+                |url| disk::get(&mut self.runner, url, &auth),
+                token.as_ref(),
+            )
+        });
         checks.push(doctor::disk_check(listing, token.as_ref()));
         let vm = match self.resolve_vm(None) {
             Ok(vm) => vm,
@@ -2428,13 +2432,10 @@ impl App {
         let tags: Vec<String> = if let Some(tag) = tag {
             vec![tag.to_owned()]
         } else {
-            let (status, body) = disk::get(&mut self.runner, disk::VERSIONS, &auth)?;
-            match status {
-                200 => {}
-                401 | 403 => return Err(refused(disk::VERSIONS, status)),
-                _ => return Err(unexpected(disk::VERSIONS, status, &body)),
-            }
-            let mut tags = disk::candidate_tags(&body);
+            let mut tags = disk::candidate_tags(
+                |url| disk::get(&mut self.runner, url, &auth),
+                token.as_ref(),
+            )?;
             if tags.is_empty() {
                 if token.is_none() {
                     self.warnings.push(

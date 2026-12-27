@@ -431,13 +431,12 @@ pub fn get(
     Ok((status, body.to_owned()))
 }
 
-pub fn newest_tag(versions_json: &str) -> Option<String> {
-    candidate_tags(versions_json).into_iter().next()
-}
-
-/// Published tags in the order `vm create` without `--tag` tries them: main
-/// and release builds newest first; branch builds only when there are none.
-pub fn candidate_tags(versions_json: &str) -> Vec<String> {
+/// Forgejo's name filter also matches board disks. Rank exact matches only
+/// after all pages arrive so a page of board disks cannot hide a release.
+pub fn candidate_tags(
+    mut fetch: impl FnMut(&str) -> Result<(u16, String), CliError>,
+    token: Option<&Token>,
+) -> Result<Vec<String>, CliError> {
     #[derive(Deserialize)]
     struct Published {
         name: String,
@@ -445,17 +444,50 @@ pub fn candidate_tags(versions_json: &str) -> Vec<String> {
         #[serde(default)]
         created_at: String,
     }
-    let Ok(mut versions) = serde_json::from_str::<Vec<Published>>(versions_json) else {
-        return Vec::new();
-    };
-    versions.retain(|v| v.name == "tilo-vm-disk");
+    let mut versions = Vec::new();
+    for page in 1..=100 {
+        let url = format!("{VERSIONS}&page={page}");
+        let (status, body) = fetch(&url)?;
+        match status {
+            200 => {}
+            401 | 403 => {
+                return Err(CliError::ForgeAuth {
+                    url,
+                    status,
+                    token: token.map(|t| t.source.clone()),
+                });
+            }
+            _ => {
+                return Err(CliError::CommandFailed {
+                    command: format!("curl {url}"),
+                    status: format!("HTTP {status}"),
+                    stderr: body.chars().take(300).collect(),
+                });
+            }
+        }
+        let rows: Vec<Published> = serde_json::from_str(&body)
+            .map_err(|e| CliError::InvalidInput(format!("Invalid package list from {url}: {e}")))?;
+        let last = rows.len() < 50;
+        versions.extend(rows.into_iter().filter(|v| v.name == "tilo-vm-disk"));
+        if last {
+            break;
+        }
+        if page == 100 {
+            return Err(CliError::InvalidInput(format!(
+                "Too many package pages at {VERSIONS}"
+            )));
+        }
+    }
+    // A concurrent publication can push a row onto the next page.
+    let mut seen = std::collections::HashSet::new();
+    versions.retain(|v| seen.insert(v.version.clone()));
     versions.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     let channel = |v: &Published| {
         v.version.starts_with("main-") || v.version.starts_with(|c: char| c.is_ascii_digit())
     };
     let (channels, rest): (Vec<_>, Vec<_>) = versions.into_iter().partition(|v| channel(v));
     let chosen = if channels.is_empty() { rest } else { channels };
-    chosen.into_iter().map(|v| v.version).collect()
+    Ok(chosen.into_iter().map(|v| v.version).collect())
 }
 
 pub fn file_sha256(path: &Path) -> Result<String, CliError> {
@@ -675,13 +707,29 @@ mod tests {
               {"name": "tilo-vm-disk", "version": "main-ccccccc", "created_at": "2026-09-20T10:00:00Z"},
               {"name": "other", "version": "main-ddddddd", "created_at": "2026-09-23T10:00:00Z"}
             ]"#;
-                assert_eq!(newest_tag(versions).as_deref(), Some("main-bbbbbbb"));
-                assert_eq!(newest_tag("[]"), None);
-                assert_eq!(candidate_tags(versions), ["main-bbbbbbb", "main-ccccccc"]);
+                let boards = serde_json::to_string(&vec![
+                    serde_json::json!({"name":"tilo-vm-disk-latest","version":"board"}); 50
+                ]).unwrap();
+                let tags = candidate_tags(|url| {
+                    if url.ends_with("&page=1") {
+                        return Ok((200, boards.clone()));
+                    }
+                    assert!(url.ends_with("&page=2"));
+                    Ok((200, versions.into()))
+                }, None).unwrap();
+                assert_eq!(tags, ["main-bbbbbbb", "main-ccccccc"]);
+                assert!(candidate_tags(|url| {
+                    if url.ends_with("&page=1") {
+                        Ok((200, boards.clone()))
+                    } else {
+                        Ok((503, String::new()))
+                    }
+                }, None).is_err());
                 let branches_only = r#"[
               {"name": "tilo-vm-disk", "version": "feature-x-aaaaaaa-ci", "created_at": "2026-09-22T10:00:00Z"}
             ]"#;
-                assert_eq!(candidate_tags(branches_only), ["feature-x-aaaaaaa-ci"]);
+                let tags = candidate_tags(|_| Ok((200, branches_only.into())), None).unwrap();
+                assert_eq!(tags, ["feature-x-aaaaaaa-ci"]);
             }
 
             {

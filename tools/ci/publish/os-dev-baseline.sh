@@ -6,9 +6,22 @@ set -euo pipefail
 arch=${1:?architecture}
 out=${2:?manifest path}
 packages=https://code.tilo.so/api/packages/tilo/generic/tilo-vm-disk
-tags=$(curl -fsS --retry 3 'https://code.tilo.so/api/v1/packages/tilo?type=generic&q=tilo-vm-disk&limit=50' \
-  | jq -r '[.[] | select(.name == "tilo-vm-disk" and (.version | test("^main-[0-9a-f]{7}-ci$")))]
-           | sort_by(.created_at) | reverse | .[].version')
+# Forgejo's name search also returns board and candidate packages. A
+# whole page can contain only those. Sort the matching versions globally.
+list_versions() {
+  local api page body count
+  api='https://code.tilo.so/api/v1/packages/tilo?type=generic&q=tilo-vm-disk&limit=50'
+  for ((page = 1; page <= 100; page++)); do
+    body=$(curl -fsS --retry 3 "$api&page=$page") || return 1
+    count=$(jq -er 'arrays | length' <<< "$body") || return 1
+    jq -c '.[] | select(.name == "tilo-vm-disk" and (.version | test("^main-[0-9a-f]{7}-ci$")))
+           | {version, created_at}' <<< "$body" || return 1
+    (( count == 50 )) || return 0
+  done
+  echo "too many package pages at $api" >&2
+  return 1
+}
+tags=$(list_versions | jq -sr 'unique_by(.version) | sort_by(.created_at) | reverse | .[].version')
 mkdir -p "$(dirname "$out")"
 while read -r tag; do
   [[ -n $tag ]] || continue
