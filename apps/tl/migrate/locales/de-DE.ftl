@@ -411,18 +411,21 @@ d-zezhz2t3 = Umzugsinhalt
     .w-look-again = Erneut nachsehen
     .w-start-it-there = Dort starten
     .w-could-not-be-read = Nicht lesbar
-    .w-select-across-profiles = Profilübergreifend auswählen
-    .w-deselect-all-bookmarks = Alle Lesezeichen abwählen
-    .w-select-all-bookmarks = Alle Lesezeichen auswählen
-    .w-deselect-all-history = Gesamten Verlauf abwählen
-    .w-select-all-history = Gesamten Verlauf auswählen
     .w-what-to-bring-in = Was übernommen wird
     .w-the-review-found-nothing-to-bring = Die Durchsicht hat nichts zum Übernehmen gefunden
     .w-runs = Läufe
 
-d-zwcqzi7i = Stand des Laufs
+d-t464475w = Auswahl überprüfen
     .w-of-selected = { $selected } von { $len } ausgewählt
+    .w-quick-select = Schnellauswahl
+    .w-bookmarks-only = Nur Lesezeichen
+    .w-deselect-all-bookmarks = Alle Lesezeichen abwählen
+    .w-select-all-bookmarks = Alle Lesezeichen auswählen
+    .w-deselect-all-history = Gesamten Verlauf abwählen
+    .w-select-all-history = Gesamten Verlauf auswählen
     .w-clear-selection = Auswahl aufheben
+
+d-zwcqzi7i = Stand des Laufs
     .w-passwords-go-into-the-workspace-vault = Passwörter kommen in den Tresor des Arbeitsbereichs.
     .w-website-sign-ins-let-people-with = Wer Zugriff hat, kann mit deinen Website-Anmeldungen Seiten unter deinem Namen öffnen.
     .w-resume = Fortsetzen

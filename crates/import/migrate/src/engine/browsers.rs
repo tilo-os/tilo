@@ -771,15 +771,14 @@ mod tests {
     use super::super::writer::Invocation;
     use super::*;
 
-    /// Chrome's bookmarks go to Browser in the folders they were filed in: one on the bar at
-    /// the top of the library, one two folders down under their path.
+    /// Switching from sign-ins to bookmarks only keeps folders and leaves sessions behind.
     #[test]
     fn bookmarks_keep_the_folders_they_were_filed_in() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let config = home.join(".config");
-        let profile = config.join("google-chrome/Default");
-        std::fs::create_dir_all(&profile).unwrap();
+        crate::browsers::sign_ins::tests::chromium_home(&home, now());
+        let profile = config.join("chromium/Default");
         std::fs::write(
             profile.join("Bookmarks"),
             r#"{"roots":{"bookmark_bar":{"id":"1","type":"folder","name":"Bookmarks bar","children":[
@@ -791,6 +790,15 @@ mod tests {
         .unwrap();
         let place = Place::at(&dir.path().join("state"));
         let mut review = review(&home, &config);
+        let sessions = review
+            .items
+            .iter()
+            .find(|item| item.kind == "sign-ins")
+            .unwrap()
+            .key
+            .clone();
+        review.choose(&[sessions], true, true).unwrap();
+        assert!(review.chosen().iter().any(|item| item.kind == "sign-ins"));
         let key = review
             .items
             .iter()
@@ -815,6 +823,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(receipt.brought.get("bookmarks"), Some(&2));
+        assert!(workspace.websites.is_empty());
         let imported = workspace.of(IMPORT_BOOKMARKS);
         assert_eq!(imported.len(), 1, "{:?}", workspace.actions);
         let bundle: Value = serde_json::from_str(imported[0]["bundle"].as_str().unwrap()).unwrap();
