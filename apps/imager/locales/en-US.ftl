@@ -278,7 +278,7 @@ installer-migrate-ticket-required = Enter the code from your other device.
 
 installer-preview-target-heading = Which computer will run Tilo?
 
-installer-preview-target-intro = For a Mac, enter just the Model Identifier from System Information.
+installer-preview-target-intro = Use the model number or Mac Model Identifier from System Information.
 installer-preview-target-mac-external = You can test Tilo on an external SSD if this Mac already starts Linux with m1n1 and U-Boot.
 installer-preview-target-file-hint = Open Imager on that computer and choose “Save hardware report”.
 installer-preview-target-manual-hint = Use the model and processor listed in system information.
@@ -339,6 +339,10 @@ installer-preview-target-blocking = A component needed for the desktop is unsupp
 installer-preview-target-dedicated-media = Direct installation isn’t available. Check the guide for a USB image for this model.
 installer-preview-check-thinkpad-panel = Check whether your ThinkPad T14s (21N1) has an LCD or OLED screen. Each needs a different USB image.
 installer-preview-target-sd-board = Guided installation is unavailable for this board. Check the guide for a test image matching the board revision.
+installer-preview-target-display = ThinkPad display
+installer-preview-target-display-hint = Check your Lenovo order for the display type. Each uses different boot files.
+installer-preview-target-ssd-guide = Open experimental SSD guide
+installer-preview-target-snapdragon-external = No installer yet. Test Tilo on a spare external SSD.
 installer-preview-target-snapdragon-architecture = This Snapdragon laptop needs ARM64. Select ARM64 or import a hardware report from the laptop.
 installer-preview-target-thinkpad-panel = The ThinkPad T14s (21N1) needs different boot files depending on the screen type. Check which screen is installed, then enter “lcd” or “oled” in the “Variant or board version” field.
 installer-preview-target-board-conflict = The board and model details do not match. Check the model and screen type or import a new hardware report.

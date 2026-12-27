@@ -116,11 +116,17 @@ An external development disk is a separate artifact.
 | Lenovo 21N1 | OLED | `lenovo-21n1-oled` |
 
 Try a catalog with only generic ARM64 media first. Setup should stop on
-the destination page, before asking for personal details. With a dedicated
-installer present, check that its profile survives through write confirmation.
-For a 21N1 with an unknown panel, leave the variant blank. Even if the
-catalog contains only one panel, setup must never choose it by elimination.
-Confirm the panel with Lenovo before entering LCD or OLED.
+the destination page, before asking for personal details. Enter just the
+model and manufacturer from the table. Open the experimental SSD guide
+and check that the download matches the profile, even on an x86-64 host.
+For a 21N1, no disk link should appear until you choose LCD or OLED.
+Check your Lenovo order for the display type before choosing. Switching
+the selection should change the download. To inspect both themes, run
+`t test imager-journey-screenshots --input screens=target`.
+
+With a dedicated installer present, check that its profile survives through
+write confirmation. Even if the catalog contains only one panel, setup
+must never choose it by elimination.
 
 On the laptop itself, an architecture-only internal bundle must leave the
 disk, firmware and Windows startup settings untouched. On a ThinkPad T14s

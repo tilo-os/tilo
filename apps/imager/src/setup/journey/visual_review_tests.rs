@@ -405,6 +405,40 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
             )
             .is_none()
         );
+        for (vendor, model, variant, disk) in [
+            ("Dell", "XPS 13 9345", "", Some("dell-xps13-9345")),
+            ("Lenovo", "83ED", "", Some("lenovo-83ed")),
+            ("Lenovo", "21N1", "", None),
+            ("Lenovo", "21N1", "LCD", Some("lenovo-21n1-lcd")),
+            ("Lenovo", "21N1", "OLED", Some("lenovo-21n1-oled")),
+        ] {
+            if variant.is_empty() {
+                app.act(
+                    [("manufacturer", vendor), ("model", model)].map(|(field, value)| {
+                        InstallerPreviewEffect::SetTargetIdentityField {
+                            field: field.into(),
+                            value: value.into(),
+                        }
+                    }),
+                );
+                app.settle();
+            } else {
+                app.click(&format!("installer.target.panel.{variant}"));
+            }
+            if variant == "OLED" {
+                evidence(app.harness(), &format!("target-manual-thinkpad-{name}"));
+            }
+            let root = app.harness().root_widget_mut();
+            assert!(super::harness::control(root, "installer.next").is_none());
+            let link = super::harness::control(root, &t("installer-preview-target-ssd-guide"));
+            assert_eq!(
+                link.and_then(|link| link.accessibility().unwrap().value),
+                disk.map(|key| format!("https://tilo.so/docs/install/#disk={key}"))
+            );
+            if vendor == "Dell" {
+                evidence(app.harness(), &format!("target-manual-snapdragon-{name}"));
+            }
+        }
     }
 }
 

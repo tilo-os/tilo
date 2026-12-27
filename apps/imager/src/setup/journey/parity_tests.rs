@@ -906,7 +906,13 @@ fn the_windows_route_checks_the_usb_target_without_preparing_accounts() {
         .unwrap();
     }
     assert_refused_with(&mut app, "continue-preview", "target_unavailable");
-    assert_shows(&mut app, &[t("installer-preview-target-payload-missing")]);
+    assert_shows(
+        &mut app,
+        &[
+            t("installer-preview-target-snapdragon-external"),
+            t("installer-preview-target-ssd-guide"),
+        ],
+    );
     app.effect(&InstallerPreviewEffect::BackInPreview).unwrap();
     app.effect(&InstallerPreviewEffect::PrepareUsb).unwrap();
     assert_writer_open(&mut app);

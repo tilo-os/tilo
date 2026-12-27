@@ -25,8 +25,15 @@ use crate::setup::support_report_view::{mac_heading, model_label};
 pub(super) const DEDICATED_MEDIA: &str = "installer-preview-target-dedicated-media";
 pub(super) const CHECK_PANEL: &str = "installer-preview-check-thinkpad-panel";
 pub(super) const PANEL_NEEDED: &str = "installer-preview-target-thinkpad-panel";
+const SNAPDRAGON_ARCH: &str = "installer-preview-target-snapdragon-architecture";
 const MAC_NO_DISK: &str = "installer-preview-target-mac-no-disk";
 const NO_IMAGE: &str = "installer-preview-target-payload-missing";
+
+#[derive(Clone, Copy)]
+enum SnapdragonGuide {
+    ChoosePanel,
+    Disk(&'static str),
+}
 
 // Only catalogue keys can enter the QR code. This is an informational
 // handoff, independent of the signed media checks that enable installation.
@@ -84,6 +91,30 @@ fn guide_link(url: &str, label: &str) -> Link {
         .with_id("installer.target.guide-link")
 }
 
+fn target_choices(
+    commands: &Commands,
+    field: &str,
+    options: impl IntoIterator<Item = &'static str>,
+    current: &str,
+    choose: fn(&str) -> InstallerPreviewEffect,
+) -> Row {
+    let mut row = Row::new().no_wrap();
+    for option in options {
+        let select = commands.clone();
+        let selected = current.trim().eq_ignore_ascii_case(option);
+        row = row.push(Box::new(
+            Button::new(&format!("installer.target.{field}.{option}"), option)
+                .role(if selected {
+                    ButtonRole::Primary
+                } else {
+                    ButtonRole::Plain
+                })
+                .on_click(move || select.borrow_mut().push(choose(option))),
+        ));
+    }
+    row
+}
+
 const FIELD_IDS: [(&str, &str); 5] = [
     ("model", "installer.target.model"),
     ("manufacturer", "installer.target.manufacturer"),
@@ -139,7 +170,7 @@ fn select_profile(
     let xps = dell && model.eq_ignore_ascii_case("XPS 13 9345");
     if yoga || thinkpad || xps {
         if architecture != "aarch64" {
-            return Err("installer-preview-target-snapdragon-architecture");
+            return Err(SNAPDRAGON_ARCH);
         }
         // A running device tree is not evidence of the installed panel.
         // Require an explicit variant and reject conflicting board identities.
@@ -603,6 +634,30 @@ impl Target {
         Some(mac)
     }
 
+    // The writing computer may be x86. Look up the guide independently,
+    // without changing the architecture or authorizing the generic writer.
+    fn manual_snapdragon_guide(&self) -> Option<SnapdragonGuide> {
+        if self.report.is_some() || !self.board().trim().is_empty() || !self.sku().trim().is_empty()
+        {
+            return None;
+        }
+        match select_profile(
+            "aarch64",
+            &self.manufacturer(),
+            &self.model(),
+            &self.variant(),
+            "",
+            "",
+        ) {
+            Err(PANEL_NEEDED) => Some(SnapdragonGuide::ChoosePanel),
+            Ok(profile @ (T14S_LCD | T14S_OLED)) => Some(SnapdragonGuide::Disk(profile)),
+            Ok(profile @ (XPS_9345 | YOGA_7X)) if self.variant().trim().is_empty() => {
+                Some(SnapdragonGuide::Disk(profile))
+            }
+            _ => None,
+        }
+    }
+
     fn field_missing(&self, field: &str) -> bool {
         if self.manual_mac().is_some() {
             return false;
@@ -703,14 +758,22 @@ impl Target {
         let mut body = layout::stack().with_rhythm(Rhythm::Sibling);
         let media = self.media_destination();
         let manual = self.report.is_none() && !self.choosing();
+        let snapdragon = match media {
+            Err(NO_IMAGE | SNAPDRAGON_ARCH) => self.manual_snapdragon_guide(),
+            _ => None,
+        };
         if manual {
-            body = body.push(Box::new(self.identity_section(commands)));
+            body = body.push(Box::new(self.identity_section(commands, snapdragon)));
         }
         if let Err(reason) = media {
             let mac = self.manual_mac();
             let reason = match mac {
                 Some(mac) if !mac.has_external_disk() => MAC_NO_DISK,
                 Some(_) => "installer-preview-target-mac-external",
+                None if matches!(snapdragon, Some(SnapdragonGuide::ChoosePanel)) => {
+                    "installer-preview-target-display-hint"
+                }
+                None if snapdragon.is_some() => "installer-preview-target-snapdragon-external",
                 None => reason,
             };
             if let Some(mac) = mac {
@@ -735,6 +798,11 @@ impl Target {
                 body = body.push(Box::new(guide_link(
                     &format!("https://tilo.so/docs/install/#mac={}", mac.identifier),
                     "installer-preview-target-open-guide",
+                )));
+            } else if let Some(SnapdragonGuide::Disk(profile)) = snapdragon {
+                body = body.push(Box::new(guide_link(
+                    &format!("https://tilo.so/docs/install/#disk={profile}"),
+                    "installer-preview-target-ssd-guide",
                 )));
             }
         }
@@ -766,7 +834,11 @@ impl Target {
         body.push(Box::new(self.destination_check_section()))
     }
 
-    fn identity_section(&self, commands: &Commands) -> Section {
+    fn identity_section(
+        &self,
+        commands: &Commands,
+        snapdragon: Option<SnapdragonGuide>,
+    ) -> Section {
         let mut rows: Vec<Box<dyn Widget>> = Vec::new();
         let mac = self.manual_mac().is_some();
         for (field, id) in FIELD_IDS {
@@ -774,6 +846,27 @@ impl Target {
                 && (field == "variant"
                     || (field == "manufacturer" && self.manufacturer().is_empty()))
             {
+                return Section::new(rows);
+            }
+            if field == "variant"
+                && let Some(guide) = snapdragon
+            {
+                if matches!(
+                    guide,
+                    SnapdragonGuide::ChoosePanel | SnapdragonGuide::Disk(T14S_LCD | T14S_OLED)
+                ) {
+                    rows.push(Box::new(Text::new(&t("installer-preview-target-display"))));
+                    rows.push(Box::new(target_choices(
+                        commands,
+                        "panel",
+                        ["LCD", "OLED"],
+                        &self.variant(),
+                        |panel| InstallerPreviewEffect::SetTargetIdentityField {
+                            field: "variant".into(),
+                            value: panel.into(),
+                        },
+                    )));
+                }
                 return Section::new(rows);
             }
             let field_name = field;
@@ -808,28 +901,15 @@ impl Target {
                 .with_role(TextRole::Caption)
                 .dimmed(),
         ));
-        let mut architectures = Row::new().no_wrap();
-        for architecture in crate::release::SUPPORTED_ARCHITECTURES {
-            let select = commands.clone();
-            let selected = self.architecture() == architecture;
-            let id = format!("installer.target.architecture.{architecture}");
-            architectures = architectures.push(Box::new(
-                Button::new(&id, architecture)
-                    .role(if selected {
-                        ButtonRole::Primary
-                    } else {
-                        ButtonRole::Plain
-                    })
-                    .on_click(move || {
-                        select
-                            .borrow_mut()
-                            .push(InstallerPreviewEffect::SetTargetArchitecture {
-                                architecture: architecture.into(),
-                            });
-                    }),
-            ));
-        }
-        rows.push(Box::new(architectures));
+        rows.push(Box::new(target_choices(
+            commands,
+            "architecture",
+            crate::release::SUPPORTED_ARCHITECTURES,
+            self.architecture(),
+            |architecture| InstallerPreviewEffect::SetTargetArchitecture {
+                architecture: architecture.into(),
+            },
+        )));
         if let Some(boundary) = crate::release::unqualified_architecture(self.architecture()) {
             rows.push(Box::new(
                 Text::new(&t(boundary))
