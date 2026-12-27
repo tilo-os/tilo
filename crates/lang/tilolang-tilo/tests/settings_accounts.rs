@@ -864,6 +864,39 @@ fn migration_connects_mail_without_importing_a_browser_profile() {
     );
 }
 
+/// A text input writes its binding and sends its change event before the next draw.
+fn edit_migration_field(view: &mut ViewInstance, placeholder: &str, text: &str) {
+    let field = control(view, "ui.TextInput", "placeholder", placeholder);
+    let value = Value::text(text);
+    view.edit(&field, &value).unwrap();
+    view.fire_with(&field, "changed", Some(&value)).unwrap();
+    view.poll_patches().unwrap();
+}
+
+#[test]
+fn migration_never_reuses_a_secret_for_an_edited_server_or_login() {
+    let (host, service, mut view) = migration_page("Connect Nextcloud");
+    let server = "https://cloud.example.com";
+    let key = "Nextcloud app password";
+    let secret = state_of(&view, key);
+    type_into(&mut view, server, "https://one.example.org");
+    type_into(&mut view, "you", "sam");
+    for (field, next) in [(server, "https://two.example.org"), ("you", "ada")] {
+        type_into(&mut view, key, "discard");
+        assert_eq!(held(&host, &secret), "discard");
+        edit_migration_field(&mut view, field, next);
+        assert_eq!(held(&host, &secret), "");
+        let connect = control(&view, "ui.Button", "label", "Connect");
+        let _refused = view.press(&connect);
+        view.poll_patches().unwrap();
+        assert!(service.calls().is_empty());
+    }
+    type_into(&mut view, key, "new app password");
+    press(&mut view, "Connect");
+    assert_eq!(service.calls(), ["connect"]);
+    assert_eq!(held(&host, &secret), "");
+}
+
 #[test]
 fn migration_clears_cancelled_imap_credentials_and_connects_only_on_request() {
     let (host, service, mut view) = migration_page("a mail account not looked at yet");
@@ -871,7 +904,12 @@ fn migration_clears_cancelled_imap_credentials_and_connects_only_on_request() {
     view.fire(&other, "activate").unwrap();
     view.poll_patches().unwrap();
     type_into(&mut view, "you@example.com", "sam@example.com");
+    control(&view, "ui.Link", "label", "People and access");
+    let secret = state_of(&view, "Mail password");
     type_into(&mut view, "Mail password", "discard");
+    edit_migration_field(&mut view, "you@example.com", "ada@example.org");
+    assert_eq!(held(&host, &secret), "");
+    type_into(&mut view, "Mail password", "cancel this one");
     press(&mut view, "Cancel");
     view.fire(&other, "activate").unwrap();
     view.poll_patches().unwrap();
@@ -923,6 +961,8 @@ fn migration_keeps_the_reviewed_address_when_sign_in_cannot_start() {
     assert!(texts_of(banner).iter().any(|text| text == REASON));
     control(&view, "ui.Link", "label", "People and access");
 
+    edit_migration_field(&mut view, "Email address", "ada@new.example");
+    assert!(view.tree().of_kind("ui.Banner").is_empty());
     host.runtime().set_foreign_invoker(service.clone());
     press(&mut view, "Sign in with Microsoft");
     control(&view, "ui.Link", "label", "Sign in on Microsoft's page");

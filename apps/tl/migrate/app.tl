@@ -484,6 +484,7 @@ action connect(g: Migration, url: Text = "", login: Text = "", secret: Text = ""
     require g.asks_url == "" or url.trim() != "" "Type the server's address"
     require g.asks_login == "" or login.trim() != "" "Type the name you sign in with"
     require secret != "" or g.source != "mail" and g.source != "imap" "Enter your mail password."
+    require secret != "" or g.source != "nextcloud" "Enter your Nextcloud app password."
     if g.refused != "" {
         g.refused = ""
     }
@@ -795,6 +796,21 @@ view migration_page(g: Migration) {
     }
 }
 
+view mail_access() {
+    let destination = if let gov = workspace.access.governance { gov.name } else { "" }
+    stack(gap: .tight) {
+        text(
+            if destination == "" {
+                "This workspace will be able to read, send and delete mail."
+            } else {
+                "Members with access in {destination} will be able to read, send and delete mail."
+            },
+            secondary: true,
+        )
+        ui.Link("settings://workspace", label: "People and access")
+    }
+}
+
 /// Offer the same provider approval as a browser suggestion without storing a
 /// suggestion or an address in the workspace just to show the picker.
 view mail_start(g: Migration, editing: State<Option<Item>>) {
@@ -803,10 +819,51 @@ view mail_start(g: Migration, editing: State<Option<Item>>) {
     state password: Text = ""
     if let choice = editing {
         account_to_connect(choice, editing)
+    } else if manual {
+        let mailbox = accounts.accounts.accounts.find(
+            a -> a.kind == .mail
+                and login.trim() != ""
+                and a.address.lower() == login.trim().lower(),
+        )
+        let close = set(password, "").then(set(login, "")).then(set(manual, false))
+        text("IMAP mailbox", role: .title)
+        form {
+            field("Email address") {
+                ui.TextInput(bind: login, placeholder: g.asks_login, autofocus: true) {
+                    on changed: set(password, "")
+                }
+            }
+            if mailbox == .none {
+                field("Password", help: "Saved in the workspace vault.") {
+                    ui.Labelled("Password") {
+                        ui.TextInput(bind: password, secret: true, placeholder: "Mail password")
+                    }
+                }
+            }
+        }
+        if let account = mailbox {
+            mailbox_row(account)
+            ui.Button("Done", role: .plain) {
+                on press: close
+            }
+        } else {
+            mail_access()
+            if g.refused != "" {
+                ui.Banner("Mail isn’t connected", message: g.refused, kind: .warning)
+            }
+            row(gap: .related, wrap: true) {
+                ui.Button("Connect mail", role: .primary) {
+                    on press: connect(g, login: login, secret: password).then(set(password, ""))
+                }
+                ui.Button("Cancel", role: .plain) {
+                    on press: close
+                }
+            }
+        }
     } else {
         let destination = if let gov = workspace.access.governance { gov.name } else { "" }
         stack(gap: .tight) {
-            text(if manual { "IMAP mailbox" } else { "Connect mail" }, role: .title)
+            text("Connect mail", role: .title)
             row(gap: .related, align: .center, wrap: true) {
                 text(
                     if destination == "" { "This workspace" } else { destination },
@@ -815,74 +872,32 @@ view mail_start(g: Migration, editing: State<Option<Item>>) {
                 ui.Link("settings://workspace", label: "Who has access?")
             }
         }
-        if manual {
-            let mailbox = accounts.accounts.accounts.find(
-                a -> a.kind == .mail
-                    and login.trim() != ""
-                    and a.address.lower() == login.trim().lower(),
-            )
-            let close = set(password, "").then(set(login, "")).then(set(manual, false))
-            if mailbox == .none {
-                text("Connecting starts mail sync for this workspace.", secondary: true)
-            }
-            form {
-                field("Email address") {
-                    ui.TextInput(bind: login, placeholder: g.asks_login, autofocus: true)
-                }
-                if mailbox == .none {
-                    field("Password", help: "Saved in the workspace vault.") {
-                        ui.Labelled("Password") {
-                            ui.TextInput(bind: password, secret: true, placeholder: "Mail password")
-                        }
-                    }
-                }
-            }
-            if let account = mailbox {
-                mailbox_row(account)
-                ui.Button("Done", role: .plain) {
-                    on press: close
-                }
-            } else {
-                if g.refused != "" {
-                    ui.Banner("Mail isn’t connected", message: g.refused, kind: .warning)
-                }
-                row(gap: .related, wrap: true) {
-                    ui.Button("Connect mail", role: .primary) {
-                        on press: connect(g, login: login, secret: password).then(set(password, ""))
-                    }
-                    ui.Button("Cancel", role: .plain) {
-                        on press: close
-                    }
-                }
-            }
-        } else {
-            stack(gap: .tight) {
-                for choice in [
-                    Item(key: "mail/google", kind: "account-to-connect", title: "Google"),
-                    Item(key: "mail/microsoft", kind: "account-to-connect", title: "Microsoft"),
-                ] {
-                    ui.ListRow(
-                        choice.title,
-                        secondary: if choice.key == "mail/google" {
-                            "Gmail and Google Workspace"
-                        } else { "Outlook and Microsoft 365" },
-                        icon: .mail,
-                        mark: .chevron_right,
-                    ) {
-                        on activate: set(editing, .some(choice))
-                    }
-                }
+        stack(gap: .tight) {
+            for choice in [
+                Item(key: "mail/google", kind: "account-to-connect", title: "Google"),
+                Item(key: "mail/microsoft", kind: "account-to-connect", title: "Microsoft"),
+            ] {
                 ui.ListRow(
-                    "Other mail account",
-                    secondary: "IMAP with a password",
+                    choice.title,
+                    secondary: if choice.key == "mail/google" {
+                        "Gmail and Google Workspace"
+                    } else { "Outlook and Microsoft 365" },
                     icon: .mail,
                     mark: .chevron_right,
                 ) {
-                    on activate: set(manual, true)
+                    on activate: set(editing, .some(choice))
                 }
             }
-            ui.Link("settings://accounts", label: "Manage accounts")
+            ui.ListRow(
+                "Other mail account",
+                secondary: "IMAP with a password",
+                icon: .mail,
+                mark: .chevron_right,
+            ) {
+                on activate: set(manual, true)
+            }
         }
+        ui.Link("settings://accounts", label: "Manage accounts")
     }
 }
 
@@ -892,6 +907,7 @@ view source_start(g: Migration, switching: State<Bool>) {
     state url: Text = ""
     state login: Text = ""
     state secret: Text = ""
+    let close = set(secret, "").then(set(switching, false))
     let provider = drive_provider(g.source)
     let browser = g.source == "gdrive" or g.source == "onedrive" or g.source == "dropbox"
     let drives = accounts.accounts.accounts.filter(
@@ -902,7 +918,7 @@ view source_start(g: Migration, switching: State<Bool>) {
             and not a.paused
             and (a.status == .connected or a.status == .syncing),
     )
-    stack(gap: .related) {
+    stack(gap: .tight) {
         if g.unavailable != "" {
             ui.Banner("This computer cannot bring this in", message: g.unavailable, kind: .info)
         } else if provider != "" {
@@ -922,10 +938,10 @@ view source_start(g: Migration, switching: State<Bool>) {
                 secondary: true,
             )
             ui.Link("settings://workspace", label: "People and access")
-            if drives.is_empty() {
-                text("Choose what to copy after signing in.")
-            } else {
+            if not drives.is_empty() {
                 text("Choose a drive to review", role: .heading)
+            } else if browser {
+                text("Choose what to copy after signing in.")
             }
             for drive in drives {
                 ui.ListRow(
@@ -934,21 +950,9 @@ view source_start(g: Migration, switching: State<Bool>) {
                     icon: .cloud,
                     mark: .chevron_right,
                 ) {
-                    on activate: engine
-                        .review(source: g.source, account: drive.id)
-                        .then(set(switching, false))
+                    on activate: engine.review(source: g.source, account: drive.id).then(close)
                 }
             }
-            if browser {
-                ui.Button(
-                    if drives.is_empty() { "Continue in browser" } else { "Use another account" },
-                    icon: .arrow_up_right,
-                    role: if drives.is_empty() { .primary } else { .plain },
-                ) {
-                    on press: connect(g).then(set(switching, false))
-                }
-            }
-            ui.Link("settings://accounts", label: "Manage accounts")
         }
         if g.unavailable == "" and g.connects and not browser {
             if provider == "" {
@@ -959,31 +963,44 @@ view source_start(g: Migration, switching: State<Bool>) {
             } else if not drives.is_empty() {
                 text("Use another account", role: .heading)
             }
+            let nextcloud = g.source == "nextcloud"
+            let credential = if nextcloud { "App password" } else { "Password or key" }
             form {
                 if g.asks_url != "" {
                     field("Server") {
-                        ui.TextInput(bind: url, placeholder: g.asks_url, autofocus: true)
+                        ui.TextInput(
+                            bind: url,
+                            placeholder: g.asks_url,
+                            autofocus: true,
+                            verbatim: true,
+                        ) {
+                            on changed: set(secret, "")
+                        }
                     }
                 }
                 if g.asks_login != "" {
                     field("Sign in as") {
-                        ui.TextInput(bind: login, placeholder: g.asks_login)
+                        ui.TextInput(bind: login, placeholder: g.asks_login) {
+                            on changed: set(secret, "")
+                        }
                     }
                 }
-                field("Password or key", help: "Kept in this computer's vault.") {
-                    ui.Labelled("Password or key") {
+                field(
+                    credential,
+                    help: if nextcloud {
+                        "Create one in Nextcloud under Settings → Security. It stays in this computer’s vault."
+                    } else { "Kept in this computer's vault." },
+                ) {
+                    ui.Labelled(credential) {
                         ui.TextInput(
                             bind: secret,
                             secret: true,
-                            placeholder: "Enter password or API key",
+                            placeholder: if nextcloud {
+                                "Nextcloud app password"
+                            } else { "Enter password or API key" },
                         )
                     }
                 }
-            }
-            ui.Button("Connect", icon: .link) {
-                on press: connect(g, url, login, secret)
-                    .then(set(secret, ""))
-                    .then(set(switching, false))
             }
         } else if g.unavailable == "" and not g.connects and provider == "" {
             text("See what it holds, then choose what to bring in.", secondary: true)
@@ -991,9 +1008,35 @@ view source_start(g: Migration, switching: State<Bool>) {
                 on press: review(g)
             }
         }
-        if switching {
-            ui.Button("Cancel", role: .plain) {
-                on press: set(switching, false)
+        row(gap: .related, align: .center, wrap: true) {
+            if g.unavailable == "" {
+                if browser {
+                    ui.Button(
+                        if drives.is_empty() {
+                            "Continue in browser"
+                        } else { "Use another account" },
+                        icon: .arrow_up_right,
+                        role: if drives.is_empty() { .primary } else { .plain },
+                    ) {
+                        on press: connect(g).then(close)
+                    }
+                } else if g.connects {
+                    ui.Button(
+                        "Connect",
+                        icon: .link,
+                        role: if drives.is_empty() { .primary } else { .plain },
+                    ) {
+                        on press: connect(g, url, login, secret).then(close)
+                    }
+                }
+                if provider != "" {
+                    ui.Link("settings://accounts", label: "Manage accounts")
+                }
+            }
+            if switching {
+                ui.Button("Cancel", role: .plain) {
+                    on press: close
+                }
             }
         }
         if g.refused != "" {
@@ -1443,7 +1486,18 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
             }
         }
         if active and pending == "" {
-            ui.TextInput(bind: typed, placeholder: "Email address")
+            stack(gap: .tight) {
+                text("Email address", role: .caption)
+                ui.Labelled("Email address") {
+                    ui.TextInput(
+                        bind: typed,
+                        placeholder: "Email address",
+                        autofocus: x.note == "",
+                    ) {
+                        on changed: set(problem, "").then(set(checked, false))
+                    }
+                }
+            }
             if (problem != "" or checked) and can_sign_in {
                 ui.Banner(
                     "Mail isn’t connected",
@@ -1458,16 +1512,7 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
             if not can_sign_in {
                 text("This mailbox is already in the workspace.", secondary: true)
             } else {
-                let destination = if let gov = workspace.access.governance { gov.name } else { "" }
-                text(
-                    if destination == "" {
-                        "This workspace will be able to read, send and delete mail."
-                    } else {
-                        "Members with access in {destination} will be able to read, send and delete mail."
-                    },
-                    secondary: true,
-                )
-                ui.Link("settings://workspace", label: "People and access")
+                mail_access()
             }
             row(gap: .related, wrap: true) {
                 if can_sign_in {
