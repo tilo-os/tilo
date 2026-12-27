@@ -645,9 +645,11 @@ example, the Firefox installed through Flatpak uses a folder under
 `.var/app/org.mozilla.firefox`. If a profile disappears, reconnect the
 drive and use **Look again** to review your choices.
 
-Select just **bookmarks** to bring over saved pages without bringing over
-history, passwords or signed-in sessions. Selecting the entire profile
-includes all available categories. Passwords go into the workspace vault.
+For local browsers, choose **Quick select → Bookmarks only** to select saved
+pages across profiles and clear any history, passwords or website sign-ins
+you previously selected. Review the checkboxes before choosing **Bring in**.
+To copy from just one profile, check only its **Bookmarks** row.
+Passwords go into the workspace vault.
 Sign-ins can open sites without asking for a password, and some services
 such as Slack can become workspace accounts.
 

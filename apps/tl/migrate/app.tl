@@ -499,7 +499,7 @@ action connect(g: Migration, url: Text = "", login: Text = "", secret: Text = ""
 /// Bring in what is chosen of `g`'s source: the device that holds the data runs it as one run,
 /// and the migration follows it there, as `begun`, `landed` and `ended`. The action lasts as long
 /// as the run, and stopping it stops the run.
-action start(g: Migration) (icon: .play, did: "started bringing in") {
+action start(g: Migration) (icon: .download, did: "started bringing in") {
     require g.items.any(x -> x.chosen and x.kind != "browser-profile") "Choose what to bring in first."
     g.started_by = .some(invoker)
     engine.start(source: g.source, account: reviewed_drive(g))
@@ -521,8 +521,8 @@ fn brought_said(g: Migration) -> Text {
 }
 
 /// The item `x` sits under, when it sits under one.
-fn parent_of(g: Migration, x: Item) -> Option<Item> {
-    if x.within == "" {
+fn parent_of(g: Migration, x: Item, flat: Bool) -> Option<Item> {
+    if flat or x.within == "" {
         .none
     } else {
         g.items.filter(p -> p.key == x.within).first()
@@ -1244,37 +1244,12 @@ view migration_body(g: Migration) {
         }
         if g.state != .complete and g.state != .running {
             stack(gap: .related) {
+                let flat = reviewing
+                    and g.source == "browsers"
+                    and g.items.filter(x -> x.kind == "browser-profile").len() == 1
                 if reviewing {
-                    let bookmarks = g.items.filter(x -> x.kind == "bookmarks")
-                    let history = g.items.filter(x -> x.kind == "history")
-                    if bookmarks.len() > 1 or history.len() > 1 {
-                        ui.MenuButton("Select across profiles", icon: .list_checks, role: .plain) {
-                            // A profile key also selects credentials. Only send leaf keys.
-                            for kind in ["bookmarks", "history"] {
-                                let parts = if kind == "bookmarks" { bookmarks } else { history }
-                                if parts.len() > 1 {
-                                    let clear = not parts.any(x -> not x.chosen)
-                                    ui.MenuItem(
-                                        if kind == "bookmarks" {
-                                            if clear {
-                                                "Deselect all bookmarks"
-                                            } else { "Select all bookmarks" }
-                                        } else if clear {
-                                            "Deselect all history"
-                                        } else { "Select all history" },
-                                        icon: if kind == "bookmarks" {
-                                            .bookmark
-                                        } else { .history },
-                                    ) {
-                                        on choose: engine.choose(
-                                            source: g.source,
-                                            items: parts.map(x -> x.key),
-                                            leave_out: clear,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                    if not g.items.is_empty() {
+                        review_selection(g)
                     }
                 } else {
                     text("What to bring in", role: .heading)
@@ -1288,12 +1263,12 @@ view migration_body(g: Migration) {
                 } else {
                     // The rows are built as they scroll into view, so a source of ten thousand items
                     // costs the rows on screen. An item has no page of its own: its row is all of it.
-                    ui.VirtualList(tree: true, in_column: false, name: "What to bring in") {
+                    ui.VirtualList(tree: not flat, in_column: false, name: "What to bring in") {
                         for x in g.items.filter(x -> x.kind != "account-to-connect") {
                             ui.ListItem(
                                 item: x,
                                 presence: lenses(x).find(l -> not l.mine)?.who,
-                                parent: parent_of(g, x),
+                                parent: parent_of(g, x, flat),
                             ) {
                                 item_row(g, x)
                             }
@@ -1581,6 +1556,67 @@ view account_to_connect(x: Item, editing: State<Option<Item>>) {
     }
 }
 
+/// Count the choices, not the profile headings. Shortcuts change the review only.
+view review_selection(g: Migration) {
+    let choices = g.items.filter(
+        x -> x.kind != "browser-profile" and x.kind != "account-to-connect",
+    )
+    let selected = choices.filter(x -> x.chosen).len()
+    let bookmarks = choices.filter(x -> x.kind == "bookmarks")
+    let history = choices.filter(x -> x.kind == "history")
+    let bookmarks_only = g.source == "browsers"
+        and not bookmarks.is_empty()
+        and choices.len() > bookmarks.len()
+    row(gap: .group, align: .center, wrap: true) {
+        text("{selected} of {choices.len()} selected", secondary: true, live: .polite)
+        if bookmarks_only or bookmarks.len() > 1 or history.len() > 1 {
+            ui.MenuButton("Quick select", icon: .list_checks, role: .plain) {
+                if bookmarks_only {
+                    ui.MenuItem("Bookmarks only", icon: .bookmark) {
+                        on choose: engine.choose(
+                            source: g.source,
+                            items: bookmarks.map(x -> x.key),
+                            only: true,
+                        )
+                    }
+                }
+                // A profile key also selects credentials. Only send leaf keys.
+                for kind in ["bookmarks", "history"] {
+                    let parts = if kind == "bookmarks" { bookmarks } else { history }
+                    if parts.len() > 1 {
+                        let clear = not parts.any(x -> not x.chosen)
+                        ui.MenuItem(
+                            if kind == "bookmarks" {
+                                if clear {
+                                    "Deselect all bookmarks"
+                                } else { "Select all bookmarks" }
+                            } else if clear {
+                                "Deselect all history"
+                            } else { "Select all history" },
+                            icon: if kind == "bookmarks" { .bookmark } else { .history },
+                        ) {
+                            on choose: engine.choose(
+                                source: g.source,
+                                items: parts.map(x -> x.key),
+                                leave_out: clear,
+                            )
+                        }
+                    }
+                }
+                if selected > 0 {
+                    ui.MenuItem("Clear selection", icon: .x) {
+                        on choose: engine.choose(source: g.source, only: true)
+                    }
+                }
+            }
+        } else if selected > 0 {
+            ui.Button("Clear selection", role: .plain, size: .small) {
+                on press: engine.choose(source: g.source, only: true)
+            }
+        }
+    }
+}
+
 /// Where the run stands: its state, what it brought so far, and why it failed.
 view run_status(g: Migration) {
     stack(gap: .related) {
@@ -1594,22 +1630,6 @@ view run_status(g: Migration) {
             let label = source_label(g)
             if label != "" {
                 text(label, role: .caption, secondary: true)
-            }
-        }
-        if local_review(g) and not g.items.is_empty() {
-            // A profile groups the actual choices. Counting it as well would
-            // make one selected category look like two.
-            let parts = g.items.filter(
-                x -> x.kind != "browser-profile" and x.kind != "account-to-connect",
-            )
-            let selected = parts.filter(x -> x.chosen).len()
-            row(gap: .related, align: .center, wrap: true) {
-                text("{selected} of {parts.len()} selected", secondary: true, live: .polite)
-                if selected > 0 {
-                    ui.Button("Clear selection", role: .plain, size: .small) {
-                        on press: engine.choose(source: g.source, only: true)
-                    }
-                }
             }
         }
         // Remain visible beside the action even with a collapsed profile.
@@ -1627,7 +1647,7 @@ view run_status(g: Migration) {
                     if g.state == .stopped {
                         "Resume"
                     } else if g.state == .failed { "Try again" } else { "Bring in" },
-                    icon: .play,
+                    icon: .download,
                     role: .primary,
                 ) {
                     on press: start(g)

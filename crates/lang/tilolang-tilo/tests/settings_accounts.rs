@@ -750,12 +750,12 @@ fn migration_browser_choices_request_only_the_category_the_person_changed() {
         view.fire(&key, "check").unwrap();
         view.poll_patches().unwrap();
         let item = Value::text(format!("firefox/default-release/{category}"));
-        assert_browser_choice(&sent, vec![item], leave_out);
+        assert_browser_choice(&sent, vec![item], "leave_out", leave_out);
     }
 }
 
 #[test]
-fn migration_profile_shortcuts_leave_credentials_and_other_categories_alone() {
+fn migration_profile_shortcuts_distinguish_category_toggles_from_bookmarks_only() {
     let host = Host::new(crate::common::ada(), || None).unwrap();
     let app = crate::fixtures::load_migrations(&host);
     let (mut view, _) = open_migration(&host, &app, "Several browsers");
@@ -768,18 +768,22 @@ fn migration_profile_shortcuts_leave_credentials_and_other_categories_alone() {
         choose(&mut view, label);
         let keys =
             ["Firefox", "Chromium"].map(|profile| Value::text(format!("{profile}/{category}")));
-        assert_browser_choice(&sent, keys.into(), leave_out);
+        assert_browser_choice(&sent, keys.into(), "leave_out", leave_out);
     }
+    // One exclusive selection leaves no previously selected history or credentials behind.
+    choose(&mut view, "Bookmarks only");
+    let keys = ["Firefox", "Chromium"].map(|profile| Value::text(format!("{profile}/bookmarks")));
+    assert_browser_choice(&sent, keys.into(), "only", true);
 }
 
 #[track_caller]
-fn assert_browser_choice(sent: &Sent, keys: Vec<Value>, leave_out: bool) {
+fn assert_browser_choice(sent: &Sent, keys: Vec<Value>, flag: &str, enabled: bool) {
     assert_eq!(sent.called().1, "choose");
     let supplied = |value| Value::Opt(Some(Box::new(value)));
     assert_eq!(sent.argument("items"), supplied(Value::List(keys)));
     assert!(tilolang_runtime::value::same_value(
-        &sent.argument("leave_out"),
-        &supplied(Value::Bool(leave_out))
+        &sent.argument(flag),
+        &supplied(Value::Bool(enabled))
     ));
     assert_eq!(sent.take().len(), 1);
 }
