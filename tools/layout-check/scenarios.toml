@@ -741,6 +741,12 @@ file = "apps/tl/migrate/0014-review-a-drive.scenario.tl"
 title = "Review a drive"
 
 [[scenario]]
+name = "migrate/connect-nextcloud"
+app = "migrate"
+file = "apps/tl/migrate/0015-connect-nextcloud.scenario.tl"
+title = "Connect Nextcloud"
+
+[[scenario]]
 name = "monitor/a-busy-machine"
 app = "monitor"
 file = "apps/tl/monitor/0001-a-busy-machine.scenario.tl"

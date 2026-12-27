@@ -613,10 +613,25 @@ personal mail to a workspace.
   provider’s page. Return to Tilo and choose **Check sign-in**. If the address
   is wrong, choose **Change address** to cancel the pending request first.
 - For a mailbox that uses IMAP with a password, choose **Other mail account**.
-  Enter the email address and password. **Connect mail** saves the password
-  in the workspace vault and starts syncing the mailbox right away.
+  Enter the email address, then the password. If you edit the address, enter
+  the password again. Check **People and access** before choosing **Connect
+  mail**. Once sign-in succeeds, Tilo saves the password in the workspace
+  vault and starts syncing the mailbox.
 
 You can connect mail without importing any browser data.
+
+### Copy files from Nextcloud
+
+Open **Nextcloud** in **Migrations**. Check **People and access** first.
+People in the workspace can see file names as soon as you review the drive.
+If the right drive is already connected, select it to review its files.
+
+For a new connection, enter the server’s HTTPS address and your username.
+In Nextcloud, open **Settings → Security** and create an
+[app password](https://docs.nextcloud.com/server/latest/user_manual/en/session_management.html)
+for Tilo. Enter it in **Migrations** and choose **Connect**. If you edit the
+server or username, enter the app password again. Review the files before
+choosing what to copy.
 
 ### Bring over browser data
 
