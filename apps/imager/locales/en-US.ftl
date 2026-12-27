@@ -278,8 +278,8 @@ installer-migrate-ticket-required = Enter the code from your other device.
 
 installer-preview-target-heading = Which computer will run Tilo?
 
-installer-preview-target-intro = Enter the manufacturer, model and a variant, board or SKU.
-installer-preview-target-identity-heading = Computer details
+installer-preview-target-intro = For a Mac, enter just the Model Identifier from System Information.
+installer-preview-target-mac-external = You can test Tilo on an external SSD if this Mac already starts Linux with m1n1 and U-Boot.
 installer-preview-target-file-hint = Open Imager on that computer and choose “Save hardware report”.
 installer-preview-target-manual-hint = Use the model and processor listed in system information.
 

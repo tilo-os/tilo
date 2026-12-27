@@ -241,8 +241,8 @@ installer-migrate-open-failed = Migrationen konnten nicht geöffnet werden.
 installer-migrate-busy = Warte, bis die Anmeldung abgeschlossen ist.
 installer-migrate-ticket-required = Gib den Code von deinem anderen Gerät ein.
 installer-preview-target-heading = Auf welchem Computer soll Tilo laufen?
-installer-preview-target-intro = Gib Hersteller, Modell und eine Variante, Platine oder SKU ein.
-installer-preview-target-identity-heading = Computerdetails
+installer-preview-target-intro = Für einen Mac genügt die Modell-Identifizierung aus den Systeminformationen.
+installer-preview-target-mac-external = Du kannst Tilo auf einer externen SSD testen, wenn dieser Mac Linux bereits mit m1n1 und U-Boot startet.
 installer-preview-target-file-hint = Öffne dort Imager und wähle „Hardwarebericht sichern“.
 installer-preview-target-manual-hint = Verwende Modell und Prozessor aus den Systeminformationen.
 

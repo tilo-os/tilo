@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::mpsc::TryRecvError;
 
-use hardware_report::{MAX_REPORT_BYTES, ReportSource, SupportReport};
+use hardware_report::{MAX_REPORT_BYTES, MacGuide, ReportSource, SupportReport};
 use tilo_process_services::portal::{OpenFileChannel, OpenFileOutcome, OpenedFile, PickRequest};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{tokens::Rhythm, tokens::TextRole};
@@ -70,9 +70,7 @@ pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column
     } else {
         format!("https://tilo.so/docs/install/?mode=os&family={family}")
     };
-    let link = Link::new(&url)
-        .with_label(&t(label))
-        .with_id("installer.target.guide-link");
+    let link = guide_link(&url, label);
     let code = QrWidget::new(url.as_bytes())
         .with_id("installer.target.guide-code")
         .with_width_at_most(156)
@@ -80,9 +78,15 @@ pub(super) fn model_guide(reason: &str, report: &SupportReport) -> Option<Column
     Some(guide.push(Box::new(link)).push(Box::new(code)))
 }
 
+fn guide_link(url: &str, label: &str) -> Link {
+    Link::new(url)
+        .with_label(&t(label))
+        .with_id("installer.target.guide-link")
+}
+
 const FIELD_IDS: [(&str, &str); 5] = [
-    ("manufacturer", "installer.target.manufacturer"),
     ("model", "installer.target.model"),
+    ("manufacturer", "installer.target.manufacturer"),
     ("variant", "installer.target.variant"),
     ("board", "installer.target.board"),
     ("sku", "installer.target.sku"),
@@ -581,7 +585,28 @@ impl Target {
         self.submitted = true;
     }
 
+    // Never hide other details someone has entered, or treat a partial
+    // declaration as a scan. The identifier alone can open documentation.
+    fn manual_mac(&self) -> Option<MacGuide> {
+        let mac = MacGuide::for_identifier(&self.model())?;
+        let manufacturer = self.manufacturer();
+        if self.report.is_some()
+            || !self.variant().trim().is_empty()
+            || !self.board().trim().is_empty()
+            || !self.sku().trim().is_empty()
+            || !["", "Apple", "Apple Inc.", "Apple Inc"]
+                .iter()
+                .any(|vendor| manufacturer.trim().eq_ignore_ascii_case(vendor))
+        {
+            return None;
+        }
+        Some(mac)
+    }
+
     fn field_missing(&self, field: &str) -> bool {
+        if self.manual_mac().is_some() {
+            return false;
+        }
         match field {
             "manufacturer" => self.manufacturer.get().trim().is_empty(),
             "model" => self.model.get().trim().is_empty(),
@@ -677,7 +702,26 @@ impl Target {
     pub(super) fn page(&self, commands: &Commands) -> Column {
         let mut body = layout::stack().with_rhythm(Rhythm::Sibling);
         let media = self.media_destination();
+        let manual = self.report.is_none() && !self.choosing();
+        if manual {
+            body = body.push(Box::new(self.identity_section(commands)));
+        }
         if let Err(reason) = media {
+            let mac = self.manual_mac();
+            let reason = match mac {
+                Some(mac) if !mac.has_external_disk() => MAC_NO_DISK,
+                Some(_) => "installer-preview-target-mac-external",
+                None => reason,
+            };
+            if let Some(mac) = mac {
+                body = body.push(Box::new(
+                    Text::new(&t_args(
+                        "installer-hardware-model-with-variant",
+                        &[("model", mac.product.into()), ("variant", mac.chip.into())],
+                    ))
+                    .with_role(TextRole::Subheading),
+                ));
+            }
             body = body.push(Box::new(
                 Text::new(&t(reason))
                     .with_id("installer.target.media-unavailable")
@@ -687,6 +731,11 @@ impl Target {
                 && let Some(guide) = model_guide(reason, report)
             {
                 body = body.push(Box::new(guide));
+            } else if let Some(mac) = mac {
+                body = body.push(Box::new(guide_link(
+                    &format!("https://tilo.so/docs/install/#mac={}", mac.identifier),
+                    "installer-preview-target-open-guide",
+                )));
             }
         }
         body = body.push(self.actions(commands));
@@ -700,9 +749,6 @@ impl Target {
         }
         if self.choosing() {
             return body;
-        }
-        if self.report.is_none() {
-            body = body.push(Box::new(self.identity_section(commands)));
         }
         // Individual components can all work under the current OS even when
         // no Tilo image can boot. Don't offer that as a second verdict.
@@ -722,7 +768,14 @@ impl Target {
 
     fn identity_section(&self, commands: &Commands) -> Section {
         let mut rows: Vec<Box<dyn Widget>> = Vec::new();
+        let mac = self.manual_mac().is_some();
         for (field, id) in FIELD_IDS {
+            if mac
+                && (field == "variant"
+                    || (field == "manufacturer" && self.manufacturer().is_empty()))
+            {
+                return Section::new(rows);
+            }
             let field_name = field;
             let input = super::submits(
                 commands,
@@ -784,7 +837,7 @@ impl Target {
                     .with_live(tilo_ui_base::a11y::Politeness::Polite),
             ));
         }
-        Section::titled(t("installer-preview-target-identity-heading"), rows)
+        Section::new(rows)
     }
 
     fn field_state(&self, field: &str) -> &tilo_ui_base::LocalState<String> {

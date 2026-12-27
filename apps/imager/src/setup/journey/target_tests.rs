@@ -468,7 +468,7 @@ tilo_test_env::scenario! {
         assert_eq!(preview.journey.page, Page::Target);
         assert_eq!(
             preview.target.first_invalid_focus().as_deref(),
-            Some("installer.target.manufacturer")
+            Some("installer.target.model")
         );
     }
 

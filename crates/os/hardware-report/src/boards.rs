@@ -60,37 +60,59 @@ const MAC_MODELS_ONLY: &[(&str, &str)] = &[
     ("Mac16,11", "apple,j773s"),
 ];
 
-struct MatchedMac {
-    identifier: &'static str,
+/// Catalogue details for an installation guide. A match is not a hardware scan.
+#[derive(Clone, Copy, Debug)]
+pub struct MacGuide {
+    pub identifier: &'static str,
     compatible: &'static str,
-    product: &'static str,
-    chip: &'static str,
+    pub product: &'static str,
+    pub chip: &'static str,
 }
 
-impl DestinationIdentity {
-    fn matched_mac(&self) -> Option<MatchedMac> {
-        if self.manufacturer.as_deref()? != "Apple" {
-            return None;
-        }
-        let model = self.model.as_deref()?;
-        let board = self.board.as_deref();
+impl MacGuide {
+    /// Resolve typed text to public catalogue values only.
+    #[must_use]
+    pub fn for_identifier(text: &str) -> Option<Self> {
+        Self::find(|id, _| id.eq_ignore_ascii_case(text.trim()))
+    }
+
+    fn find(matches: impl Fn(&str, &str) -> bool) -> Option<Self> {
         let &(identifier, compatible) = MAC_GUIDES
             .iter()
             .chain(MAC_MODELS_ONLY)
-            .find(|(id, compatible)| board.map_or(model == *id, |value| value == *compatible))?;
+            .find(|(id, board)| matches(id, board))?;
         let (.., product, chip) = crate::architecture::mac_board(compatible)?;
-        let variant = self.variant.as_deref()?;
-        if (board.is_some() && model != product)
-            || variant.strip_prefix("Apple ").unwrap_or(variant) != chip
-        {
-            return None;
-        }
-        Some(MatchedMac {
+        Some(Self {
             identifier,
             compatible,
             product,
             chip,
         })
+    }
+
+    #[must_use]
+    pub fn has_external_disk(self) -> bool {
+        MAC_GUIDES.contains(&(self.identifier, self.compatible))
+    }
+}
+
+impl DestinationIdentity {
+    fn matched_mac(&self) -> Option<MacGuide> {
+        if self.manufacturer.as_deref()? != "Apple" {
+            return None;
+        }
+        let model = self.model.as_deref()?;
+        let board = self.board.as_deref();
+        let mac = MacGuide::find(|id, compatible| {
+            board.map_or(model == id, |value| value == compatible)
+        })?;
+        let variant = self.variant.as_deref()?;
+        if (board.is_some() && model != mac.product)
+            || variant.strip_prefix("Apple ").unwrap_or(variant) != mac.chip
+        {
+            return None;
+        }
+        Some(mac)
     }
 
     /// A catalogue identifier for the model page, independent of disk availability.
@@ -114,8 +136,8 @@ impl DestinationIdentity {
         let board = self.board.as_deref();
         if vendor == "Apple" {
             let mac = self.matched_mac()?;
-            return MAC_GUIDES
-                .contains(&(mac.identifier, mac.compatible))
+            return mac
+                .has_external_disk()
                 .then(|| mac.compatible.replace(',', "-"));
         }
         let (manufacturer, product, guide) = sd_board(board?)?;

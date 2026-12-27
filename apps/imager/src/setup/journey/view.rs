@@ -715,8 +715,10 @@ impl InstallerPreview {
             ));
         }
         let frame = GuidedPage::new(content).cursor(self.cursor);
-        let frame = if matches!(self.journey.page, Page::Devices | Page::Review)
-            || narrow_migration
+        let frame = if matches!(
+            self.journey.page,
+            Page::Devices | Page::Review | Page::Target
+        ) || narrow_migration
             || disk_picker
         {
             // Keep the heading in place when a choice opens fields.

@@ -358,6 +358,53 @@ fn an_unavailable_target_can_be_replaced_or_entered_manually() {
         }
         app.click("installer.target.use-model");
         assert!(app.view(|preview| preview.target.report().is_none()));
+        let model_rect = |app: &mut Walk| {
+            super::harness::control(app.harness().root_widget_mut(), "installer.target.model")
+                .unwrap()
+                .get_rect()
+        };
+        let before = model_rect(&mut app);
+        for (value, identifier) in [
+            ("Mac16,1", "Mac16,1"),
+            (" mac16,10 ", "Mac16,10"),
+            ("Mac16,11", "Mac16,11"),
+        ] {
+            app.act([InstallerPreviewEffect::SetTargetIdentityField {
+                field: "model".into(),
+                value: value.into(),
+            }]);
+            app.settle();
+            assert_eq!(
+                model_rect(&mut app),
+                before,
+                "keep the input still while typing"
+            );
+            assert!(app.view(|preview| !preview.target.ready()));
+            let root = app.harness().root_widget_mut();
+            assert!(super::harness::control(root, "installer.next").is_none());
+            let link =
+                super::harness::control(root, &t("installer-preview-target-open-guide")).unwrap();
+            let url = format!("https://tilo.so/docs/install/#mac={identifier}");
+            assert_eq!(
+                link.accessibility().unwrap().value.as_deref(),
+                Some(url.as_str())
+            );
+            if identifier == "Mac16,10" {
+                evidence(app.harness(), &format!("target-manual-mac-{name}"));
+            }
+        }
+        app.act([InstallerPreviewEffect::SetTargetIdentityField {
+            field: "manufacturer".into(),
+            value: "Dell".into(),
+        }]);
+        app.settle();
+        assert!(
+            super::harness::control(
+                app.harness().root_widget_mut(),
+                &t("installer-preview-target-open-guide")
+            )
+            .is_none()
+        );
     }
 }
 
