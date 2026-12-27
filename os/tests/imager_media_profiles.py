@@ -201,9 +201,16 @@ class MediaProfilesTests(unittest.TestCase):
         exporter.write_text("""
 set -eu
 test "$1" = "${1%.img}.img"
-cmp "$1" "$1.zst"
 mkdir -p "$4/bundle"
 echo '{}' > "$4/internal-catalog-$2.json"
+if [[ $CHANGE == fail-export ]]; then exit 1; fi
+# The archive and the bundle are produced concurrently. Tamper only after
+# the compressor has recorded the digest of the unmodified bytes.
+until [[ -s "$1.zst.sha256" ]]; do
+  (( SECONDS < 10 )) || exit 1
+  sleep 0.01
+done
+cmp "$1" "$1.zst"
 if [[ -n $CHANGE ]]; then echo changed >> "$(dirname "$1")/$CHANGE"; fi
 """)
         modprobe = self.root / "bin/modprobe"
@@ -213,6 +220,7 @@ if [[ -n $CHANGE ]]; then echo changed >> "$(dirname "$1")/$CHANGE"; fi
         for change, size, error in (
             ("", 65536, None),
             ("", 32768, "converted disk has the wrong size"),
+            ("fail-export", 65536, "internal bundle did not export"),
             (disk.name, 65536, mismatch),
             (f"tilo-installer-linux-{arch}.img.zst", 65536, mismatch),
         ):
@@ -226,6 +234,9 @@ if [[ -n $CHANGE ]]; then echo changed >> "$(dirname "$1")/$CHANGE"; fi
                 if error:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(error, result.stderr)
+                    if change == "fail-export":
+                        self.assertFalse((self.assets / "bundle").exists())
+                        self.assertFalse((self.assets / "artifacts.sha256").exists())
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
 

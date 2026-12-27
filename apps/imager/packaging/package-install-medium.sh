@@ -30,8 +30,12 @@ esac
 
 # The release exports the internal bundle from this same conversion.
 keep_raw=false
-if [[ ${1:-} == --keep-raw ]]; then keep_raw=true; shift; fi
-input="${1:?usage: package-install-medium.sh [--keep-raw] INSTALLER.qcow2 ARCH [OUT]}"
+bundle_out=
+case ${1:-} in
+  --keep-raw) keep_raw=true; shift ;;
+  --bundle-out) bundle_out=${2:?missing bundle destination}; shift 2 ;;
+esac
+input="${1:?usage: package-install-medium.sh [--keep-raw | --bundle-out DIR] INSTALLER.qcow2 ARCH [OUT]}"
 arch="${2:?missing architecture}"
 out="${3:-dist/tilo-installer}"
 profile="${TILO_HARDWARE_PROFILE:-generic}"
@@ -48,12 +52,38 @@ suffix=""
 base="tilo-installer-linux-${arch}${suffix}.img"
 raw="$out/$base"
 archive="$raw.zst"
+if [[ -n $bundle_out ]]; then
+  # Reject backing files and external data before conversion. The exporter
+  # only sees the converted bytes and cannot check the QCOW2 header itself.
+  dev="$(dirname "${BASH_SOURCE[0]}")/../../../os/dev"
+  virtual_size=$(python3 -I "$dev/internal-bundle.py" qcow2-size "$input")
+fi
 qemu-img convert -p -f qcow2 -O raw "$input" "$raw"
 image_size="$(stat -c %s "$raw")"
+if [[ -n $bundle_out ]]; then
+  [[ $image_size == "$virtual_size" ]] || { echo 'converted disk has the wrong size' >&2; exit 1; }
+  # Both readers use the same frozen disk. The exporter mounts only its
+  # private copies. Even on compression failure, join it before cleanup.
+  (
+    started=$SECONDS
+    TMPDIR=/var/tmp bash "$dev/export-internal-bundle.sh" "$raw" "$arch" "$release_tag" "$bundle_out"
+    printf 'TILO_INSTALLER_MEDIUM_TIMING phase=bundle seconds=%s\n' "$((SECONDS - started))"
+  ) &
+  bundle_pid=$!
+  trap 'wait "$bundle_pid" || true' EXIT
+fi
 image_sha256="$(bash "$(dirname "${BASH_SOURCE[0]}")/compress-raw.sh" "$raw" "$archive" --threads=0 -10)"
 archive_sha256="$(sha256sum "$archive" | awk '{print $1}')"
 archive_size="$(stat -c %s "$archive")"
 printf '%s  %s\n' "$archive_sha256" "${archive##*/}" >"$archive.sha256"
+if [[ -n $bundle_out ]]; then
+  if ! wait "$bundle_pid"; then
+    trap - EXIT
+    echo 'the internal bundle did not export from the tested medium' >&2
+    exit 1
+  fi
+  trap - EXIT
+fi
 if ! "$keep_raw"; then rm -f "$raw"; fi
 
 jq -n \

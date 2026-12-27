@@ -3,7 +3,7 @@
 The standalone **Tilo Installer** is released by t. Existing package IDs,
 filenames and tag prefixes keep `Imager` for compatibility.
 
-## What every head of main gets
+## Testing installer builds on main
 
 Wine checks the x86-64 Windows installation, shortcut and removal.
 Launch the installed app on Windows to check its interface.
@@ -31,8 +31,10 @@ For partition changes, use `medium/cycle-prepared-alongside-{arch}` or
 `medium/cycle-guided-alongside-{arch}`. Each job retains its own failure
 screens and serial logs.
 
-On main, `medium/imager-{arch}` compresses the disk and exports the USB-free
-bundle. The `release-assets/imager` dry run gathers these files and the native
+On main, `medium/imager-{arch}` converts the disk once. Compression and
+USB-free export read the same raw image in parallel. Each must pass its own
+checks before the job collects their outputs. The `release-assets/imager`
+dry run gathers these files and the native
 packages, then checks completeness and checksums without publishing anything.
 For a [candidate rehearsal](#select-the-os-before-tagging-the-installer),
 use the versioned packages built by `release/medium-{arch}`.
@@ -42,6 +44,11 @@ use the versioned packages built by `release/medium-{arch}`.
 Run `t test imager-tests-x86_64 imager-tests-aarch64` for the Linux hosts.
 These suites use disposable VMs so staging tests can change file ownership
 and prove that a different user's record is refused.
+
+For the image chooser, run `t test imager-journey-screenshots --input screens=source`.
+It exercises the keyboard path, file chooser and native drop events, including
+the case where the checksum list arrives first. The light and dark screenshots
+show the available images and how a local checksum match appears.
 
 Run `t test wine/windows-x86_64-tests` for the portable Windows checks.
 Wine cannot supply the volume information required to save setup choices
@@ -386,7 +393,11 @@ tag, then:
 4. `publish-winget`, `publish-homebrew-tap` with the `homebrew-{formula,cask}-{arch}`
    install tests, and `publish-site-downloads` follow it.
 
-A release is the owner's decision: nothing publishes from main.
+The owner decides when to release. To confirm availability after tagging,
+check that the GitHub release contains the signed files, then check the
+published tag and asset links in `tilo/site` at `src/data/imager-release.json`.
+The site update waits for the package manager checks too. The OS generation,
+installer tag and public download can advance at different times.
 
 ## Credentials
 

@@ -10,7 +10,7 @@ does not fan out into unrelated builds:
 | Desktop session | A dispatch of `desktop-package-{arch}`; `publish-desktop-payload` publishes the OS payload | Both native architectures' host-package jobs, run serially per architecture | Install-tested Debian, RPM, Arch and Nix packages; the immutable OS payload under `publish-desktop-payload` |
 | OS | `publish-os-release` dispatched on a protected `vos-<date>.<attempt>` or `vX.Y.Z` tag | Release image, sealed-image boot, boot signing, independent rebuild | Signed generation image, SBOM, provenance and freshness |
 | Server OS | A dispatch on a `vX.Y.Z` tag (t's `publish-host`) | The server's programs, the package-snapshot base, the sealed image booted in a VM under Secure Boot | The signed server image, its UKI signed for Secure Boot, in `registry.tilo.so/tilo/tilo-host` under `sha-<commit>`, `gen<N>`, `<version>` and `latest` |
-| Tilo Installer | Relevant protected `main` pushes build the native packages; `imager-vX.Y.Z` for releases, with t's installer media checks dispatched on the published OS release | Six native host-package jobs; `medium/disk-{arch}` builds the live disk, `medium/imager-{arch}` packages it and its internal bundle while `medium/cycle-{arch}` proves the graphical install, `release/internal-cycle-{arch}` the USB-free round trip with each packaged Linux installer, `medium/whpx-aarch64` and `target-policy/imager-{arch}` the Windows on ARM medium and the TPM boot bundle | Signed Linux/Windows and signed/notarized macOS downloads; immutable source-revision prereleases on main |
+| Tilo Installer | Protected `imager-vX.Y.Z` tag after [selecting a signed OS](imager-release-operations.md#select-the-os-before-tagging-the-installer) | Six host packages, bootable media and USB-free bundles for both Linux architectures, VM installation and recovery checks | Signed Linux and Windows downloads, notarized macOS downloads and the installer catalogue |
 | Python and TypeScript SDKs | A `vX.Y.Z` tag (t's `publish-sdks`, `on = ["tag:v…"]`) | The two packages built and read back, and their suites, which the publish needs | `tilo-sdk` on PyPI and `tilo-sdk` on npm, at the tag's version; re-running the tag's step skips what is already published |
 | Builder crates | A `vX.Y.Z` tag (t's `publish-crates`) | Every ready crate packaged, size-checked and built from its package alone (`publish-crates-dry-run`, which the publish needs) | The toolkit, the app SDK and tilolang (`tilo-ui`, `tilo-app`, `tilolang`, `tilolang-runtime`, `tilolang-lex`, `tilolang-cli`, `tilolang-web`) and every crate they build on, forks included, on crates.io at the tag's version; re-running skips what is already published |
 | tilolang on npm | A `vX.Y.Z` tag (t's `publish-npm-tilolang`) | tilolang-web's browser build (`tilolang-npm`), packed and read back | `tilolang` on npm at the tag's version: the page module, its WebAssembly and its startup fonts |
@@ -121,17 +121,12 @@ Pull requests use the cheapest job that proves the affected boundary:
 - Full OS builds (`tools/ci/publish/os-image.sh`) do not run on ordinary
   `main` pushes. Every OS image carries the Browser's Chromium engine
   runtime, built from the pinned CEF distribution in the image build.
-- Installer changes retain affected-package checks. Relevant protected `main`
-  pushes also publish signed native Installer prereleases on all six existing
-  platform/architecture jobs, subject to the exact-source qualification checks.
-  Main reuses reviewed, signed published media; it does not build media or OS
-  images. Stable tags retain distribution and website promotion. Manual runs
-  default to Linux x86_64; tags, automatic main publication or `full_native`
-  enable both architectures on Linux, Windows and macOS. See
-  [Installer release operations](imager-release-operations.md#automatic-main-downloads)
-  for required catalogs, native hosts and narrowly scoped broker authorization.
-  The Forgejo repository/branch API supplies workflow protection preflight;
-  it cannot replace the signing broker's authenticated protected-ref claims.
+- Installer builds on `main` are for testing. The `release-assets/imager`
+  dry run gathers the unsigned downloads and checks their completeness.
+  A protected tag starts the [installer release](imager-release-operations.md#publishing-a-release).
+  Check the output of `publish-github-release` for the signed files and
+  `publish-site-downloads` for the website update. A tag by itself tells
+  you which source was selected. Publication can still fail after that.
 
 t keys every check by what it reads and serves a result across commits that keep
 its inputs, so the app release needs no artifact hand-off between jobs:
@@ -226,9 +221,7 @@ TILO_RELEASE_APPS='notes calculator' dist/apps/package-apps.sh
 
 A dispatch of the app release checks builds the full default collection; t
 compiles only what changed. Signing uses the configured `TAPP_PUBLISHER_IDENTITY`
-secret. Manual imager runs with `full_native` rehearse the enabled Linux, Windows
-and macOS matrix without publication; only the imager option allocates macOS
-hosts.
+secret.
 
 App collection or desktop payload publication does not release an OS version.
 
