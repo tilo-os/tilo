@@ -63,12 +63,21 @@ struct PendingWriterResult {
     progress: Option<Progress>,
 }
 
+// The checksum result belongs to these open bytes only. A recent file or
+// a selection restored on another machine has to be checked again.
+struct ReviewedFile {
+    source_id: String,
+    image: std::sync::Arc<crate::release::HeldImage>,
+    checksum_matched: bool,
+}
+
 pub struct ImagerApp {
     report_export: crate::report_export::ReportExport,
     source: Option<Source>,
+    drop_part: Option<archive::DropPart>,
     /// The chosen image's descriptor, under the id of the choice it opened: what the writer
     /// copies, and what a window shows when it says the image is held.
-    source_file: Option<(String, std::sync::Arc<crate::release::HeldImage>)>,
+    source_file: Option<ReviewedFile>,
     recent: Vec<Source>,
     profile: InstallProfile,
     /// The host session's Wi-Fi passphrase: it never enters the document.
@@ -136,6 +145,7 @@ impl ImagerApp {
             dirty: true,
             report_export: crate::report_export::ReportExport::default(),
             source: None,
+            drop_part: None,
             source_file: None,
             recent: Vec::default(),
             targets: Vec::new(),
@@ -379,11 +389,19 @@ impl ImagerApp {
         self.live = self.reaches_machine && opened.is_live();
         match opened {
             Opened::Shot(scenario) => self.shot = Some(scenario.unwrap_or("source").to_owned()),
-            // An explicit file from the OS is the same input as a drop.
-            // A recent chooser reference still goes through restore().
+            // The OS opened one specific file. A recent chooser reference
+            // still goes through restore().
             Opened::Live {
                 image: Some(path), ..
-            } if self.live => self.apply_command(Command::Dropped(vec![path.to_owned()])),
+            } if self.live => {
+                if let Some(file) = crate::backend::probe::open_image(path) {
+                    if let Err(reason) = self.open_image(file, path.to_owned(), None) {
+                        self.fail(&reason);
+                    }
+                } else {
+                    self.fail(&CATALOG.t("imager-image-unreadable"));
+                }
+            }
             Opened::Live { .. } => {}
         }
         self.dirty = true;
@@ -609,7 +627,10 @@ impl ImagerApp {
         format!(
             "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:.0}|{:?}|{}|{}|{}|{}|{}|{}",
             self.step,
-            self.source.as_ref().map(|s| (&s.name, &s.path)),
+            (
+                self.source.as_ref().map(|s| (&s.name, &s.path)),
+                self.drop_part.as_ref().map(|part| &part.path)
+            ),
             self.recent.iter().map(|s| &s.path).collect::<Vec<_>>(),
             self.releases
                 .iter()
@@ -822,6 +843,12 @@ impl ImagerApp {
     fn source_secondary(&self, source: &Source) -> String {
         let message = if self.source_is_official(source) {
             "installer-image-official"
+        } else if self
+            .source_file
+            .as_ref()
+            .is_some_and(|file| file.checksum_matched && file.source_id == source.id())
+        {
+            "imager-local-matched"
         } else {
             "installer-image-local"
         };
@@ -881,6 +908,7 @@ impl ImagerApp {
                         .two_line_title()
                         .icon(Icon::Disc3)
                         .secondary(&secondary)
+                        .secondary_lines(2)
                         .meta(fmt_size(source.size))
                         .selected(true)
                         .checked(true),
@@ -916,10 +944,34 @@ impl ImagerApp {
             releases,
         )));
         let sink = Rc::clone(&self.commands);
+        let (title, hint, action) = match &self.drop_part {
+            Some(part) if part.is_archive() => (
+                part.path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                "imager-drop-sums",
+                Button::new("imager.open-alone", &CATALOG.t("imager-open-alone"))
+                    .on_click(self.presses(ImagerEffect::OpenDroppedArchive)),
+            ),
+            part => (
+                CATALOG.t("imager-drop-here"),
+                if part.is_some() {
+                    "imager-drop-archive"
+                } else {
+                    "imager-drop-message"
+                },
+                Button::new("imager.choose-checked", &CATALOG.t("imager-choose-checked"))
+                    .with_enabled(self.preparation.is_none())
+                    .on_click(self.presses(ImagerEffect::ChooseCheckedImage)),
+            ),
+        };
         body = body.push(Box::new(
-            DropZone::new("imager.drop", CATALOG.t("imager-drop-here"))
-                .message(crate::setup::strings::t("imager-drop-message"))
+            DropZone::new("imager.drop", title)
+                .message(CATALOG.t(hint))
                 .icon(Icon::Download)
+                .with_action(action)
                 .on_files(move |files| {
                     sink.borrow_mut().push(Command::Dropped(files));
                 }),
@@ -1449,6 +1501,9 @@ impl ImagerApp {
     // A drive choice belongs to one reviewed image, whether the image
     // changed here or through the shared resource.
     fn review_source(&mut self, source: Option<&Source>) {
+        if source.is_some() {
+            self.drop_part = None;
+        }
         if self.source.as_ref() == source {
             return;
         }
@@ -1459,8 +1514,8 @@ impl ImagerApp {
         }
         self.selected = None;
         self.source = source.cloned();
-        if let Some((id, _)) = &self.source_file
-            && source.is_none_or(|src| *id != src.id())
+        if let Some(file) = &self.source_file
+            && source.is_none_or(|src| file.source_id != src.id())
         {
             self.source_file = None;
         }
@@ -1504,6 +1559,37 @@ impl ImagerApp {
                 .mimetype("application/x-iso9660-image"),
         )
     }
+    fn choose_checked_image(&mut self, cx: &mut EffectCx<'_, Self>) -> EffectAnswer {
+        let choose = CATALOG.t("imager-picker-choose");
+        let title = CATALOG.t("imager-pick-archive");
+        let request =
+            PickRequest::open(&title, &choose).filter(FileFilter::new(&title).glob("*.img.zst"));
+        Ok(cx.choose_handle(request, move |app: &mut Self, image, cx| {
+            let Some(image) = image else {
+                return app.take_chosen_image(None);
+            };
+            // Choosing a replacement invalidates the old drive review. Cancelling
+            // the second chooser must never open the new archive unchecked.
+            app.clear_image_review();
+            let path = image.reference().to_owned();
+            if !crate::model::is_image_archive(&path) {
+                return Err(CATALOG.t("imager-checksum-invalid"));
+            }
+            let title = CATALOG.t("imager-pick-sums");
+            let request = PickRequest::open(&title, &choose)
+                .filter(FileFilter::new(&title).glob("SHA256SUMS*"));
+            app.set_status(&title);
+            let file = image.into_file().into_std();
+            Ok(cx.choose_handle(request, move |app: &mut Self, sums, _| {
+                let Some(sums) = sums else {
+                    return app.take_chosen_image(None);
+                };
+                app.open_image(file, path, Some(sums.into_file().into_std()))?;
+                Ok(Effected::done())
+            }))
+        }))
+    }
+
     fn take_chosen_image(
         &mut self,
         chosen: Option<tilo_process_services::portal::ChosenHandle>,
@@ -1521,8 +1607,10 @@ impl ImagerApp {
         Ok(Effected::done())
     }
     fn clear_image_review(&mut self) {
-        self.submit(Imager::CLEAR_SOURCE.invoke());
-        self.review_source(None);
+        if self.source.is_some() {
+            self.submit(Imager::CLEAR_SOURCE.invoke());
+            self.review_source(None);
+        }
         self.dirty = true;
     }
     fn open_image(
@@ -1537,7 +1625,7 @@ impl ImagerApp {
         use crate::backend::probe::{LocalImage, inspect_local_image};
         match inspect_local_image(&mut file, &path) {
             Some(LocalImage::Disk(source)) => {
-                self.review_file(file.into(), source);
+                self.review_file(file.into(), source, false);
                 return Ok(());
             }
             Some(LocalImage::Archive) => self.clear_image_review(),
@@ -1608,7 +1696,7 @@ impl ImagerApp {
                 if let Some(source) =
                     crate::backend::probe::inspect_expanded_file(&mut image.file, path)
                 {
-                    self.review_file(image, source);
+                    self.review_file(image, source, checked);
                     if checked {
                         self.set_status(&CATALOG.t("imager-checksum-matched"));
                     }
@@ -1620,8 +1708,17 @@ impl ImagerApp {
         }
     }
 
-    fn review_file(&mut self, image: crate::release::HeldImage, source: Source) {
-        self.source_file = Some((source.id(), std::sync::Arc::new(image)));
+    fn review_file(
+        &mut self,
+        image: crate::release::HeldImage,
+        source: Source,
+        checksum_matched: bool,
+    ) {
+        self.source_file = Some(ReviewedFile {
+            source_id: source.id(),
+            image: std::sync::Arc::new(image),
+            checksum_matched,
+        });
         self.select_source(&source);
     }
     fn download_release(&mut self, index: usize, release: TiloRelease) {
@@ -1887,8 +1984,8 @@ impl ImagerApp {
     fn held_image(&self, source: &Source) -> Option<&std::sync::Arc<crate::release::HeldImage>> {
         self.source_file
             .as_ref()
-            .filter(|(id, _)| *id == source.id())
-            .map(|(_, file)| file)
+            .filter(|file| file.source_id == source.id())
+            .map(|file| &file.image)
     }
 
     pub(crate) fn write_request(
@@ -2394,12 +2491,26 @@ impl ImagerApp {
                 self.dirty = true;
                 Ok(Effected::done())
             }
-            ImagerEffect::ChooseImage => {
+            ImagerEffect::OpenDroppedArchive => {
+                let part = self
+                    .drop_part
+                    .take()
+                    .filter(archive::DropPart::is_archive)
+                    .ok_or_else(|| CATALOG.t("imager-drop-archive-needed"))?;
+                self.open_image(part.file, part.path, None)?;
+                Ok(Effected::done())
+            }
+            ImagerEffect::ChooseImage | ImagerEffect::ChooseCheckedImage => {
                 if self.preparation.is_some() {
                     return Err(CATALOG.t("imager-status-download-busy"));
                 }
+                self.drop_part = None;
+                self.status_is_error = false;
                 self.set_status(&crate::setup::strings::t("imager-status-opening-picker"));
                 self.dirty = true;
+                if matches!(effect, ImagerEffect::ChooseCheckedImage) {
+                    return self.choose_checked_image(cx);
+                }
                 Ok(
                     cx.choose_handle(Self::image_request(), |app: &mut Self, chosen, _| {
                         app.take_chosen_image(chosen)
@@ -2411,6 +2522,7 @@ impl ImagerApp {
                 Ok(Effected::done())
             }
             ImagerEffect::ChooseRelease { release } => {
+                self.drop_part = None;
                 if self.preparation.is_some() {
                     return Err(crate::setup::strings::t("imager-status-download-busy"));
                 }
@@ -2522,6 +2634,17 @@ impl ImagerApp {
     }
     pub(crate) fn effect_statuses(&self) -> Vec<EffectStatus> {
         let mut statuses = Vec::new();
+        if !self
+            .drop_part
+            .as_ref()
+            .is_some_and(archive::DropPart::is_archive)
+        {
+            statuses.push(EffectStatus::unavailable(
+                ImagerEffect::OPEN_DROPPED_ARCHIVE,
+                "no_archive",
+                CATALOG.t("imager-drop-archive-needed"),
+            ));
+        }
         if !self.offers_report() || self.report_export.pending() {
             statuses.push(EffectStatus::unavailable(
                 ImagerEffect::SAVE_HARDWARE_REPORT,
@@ -2543,6 +2666,11 @@ impl ImagerApp {
             let reason = CATALOG.t("imager-status-download-busy");
             statuses.push(EffectStatus::unavailable(
                 ImagerEffect::CHOOSE_IMAGE,
+                "download_busy",
+                reason.clone(),
+            ));
+            statuses.push(EffectStatus::unavailable(
+                ImagerEffect::CHOOSE_CHECKED_IMAGE,
                 "download_busy",
                 reason.clone(),
             ));
@@ -2735,6 +2863,38 @@ impl ImagerApp {
             }
         }
     }
+    fn drop_files(&mut self, files: &[PathBuf]) -> Result<(), String> {
+        let previous = self.drop_part.take();
+        let (path, sums) = archive::dropped(files).ok_or_else(|| CATALOG.t("imager-drop-one"))?;
+        let file = crate::backend::probe::open_image(path)
+            .ok_or_else(|| CATALOG.t("imager-image-unreadable"))?;
+        if let Some(sums) = sums {
+            let sums = crate::backend::probe::open_image(sums)
+                .ok_or_else(|| CATALOG.t("imager-checksum-invalid"))?;
+            return self.open_image(file, path.to_owned(), Some(sums));
+        }
+        let is_archive = crate::model::is_image_archive(path);
+        if !is_archive && !path.file_name().is_some_and(|name| name == "SHA256SUMS") {
+            return self.open_image(file, path.to_owned(), None);
+        }
+        if let Some(first) = previous
+            && first.is_archive() != is_archive
+        {
+            return if is_archive {
+                self.open_image(file, path.to_owned(), Some(first.file))
+            } else {
+                self.open_image(first.file, first.path, Some(file))
+            };
+        }
+        self.status_is_error = false;
+        self.drop_part = Some(archive::DropPart {
+            path: path.to_owned(),
+            file,
+            consecutive: true,
+        });
+        Ok(())
+    }
+
     fn apply_command(&mut self, command: Command) {
         match command {
             Command::PickFile => {
@@ -2744,31 +2904,13 @@ impl ImagerApp {
                 if self.preparation.is_some() || files.is_empty() {
                     return;
                 }
-                let Some((path, sums)) = archive::dropped(&files) else {
-                    self.clear_image_review();
-                    self.fail(&CATALOG.t("imager-drop-one"));
-                    return;
-                };
-                let Some(file) = crate::backend::probe::open_image(path) else {
-                    self.clear_image_review();
-                    self.fail(&CATALOG.t("imager-image-unreadable"));
-                    return;
-                };
-                let manifest = if let Some(path) = sums {
-                    let Some(manifest) = crate::backend::probe::open_image(path) else {
-                        self.clear_image_review();
-                        self.fail(&CATALOG.t("imager-checksum-invalid"));
-                        return;
-                    };
-                    Some(manifest)
-                } else {
-                    None
-                };
-                if let Err(message) = self.open_image(file, path.to_owned(), manifest) {
+                self.clear_image_review();
+                if let Err(message) = self.drop_files(&files) {
                     self.fail(&message);
                 }
             }
             Command::Recent(index) => {
+                self.drop_part = None;
                 if let Some(source) = self.recent.get(index).cloned() {
                     if source.is_archive() {
                         self.restore(std::path::Path::new(&source.path));
@@ -2987,6 +3129,22 @@ impl Widget for ImagerApp {
         ) {
             *ctx.handled = true;
             return;
+        }
+        // The first file can rebuild the drop zone before the next event.
+        // Preserve the original hit only for consecutive files of this drag.
+        if let Some(part) = &mut self.drop_part {
+            match event {
+                WindowEvent::DroppedFile(path) if part.consecutive => {
+                    self.apply_command(Command::Dropped(vec![path.clone()]));
+                    *ctx.handled = true;
+                    return;
+                }
+                WindowEvent::CursorMoved { .. }
+                | WindowEvent::HoveredFile(_)
+                | WindowEvent::HoveredFileCancelled
+                | WindowEvent::CursorLeft { .. } => part.consecutive = false,
+                _ => {}
+            }
         }
         if let Some(composed) = self.composed.element_mut()
             && let Ok(children) = ctx.taffy.children(ctx.node_id)

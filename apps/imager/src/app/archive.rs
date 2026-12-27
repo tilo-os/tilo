@@ -9,6 +9,20 @@ use sha2::{Digest, Sha256};
 
 use crate::release::{DownloadControl, HeldImage, expand_local_image};
 
+/// Native windows deliver a drag as one event per file. Keep the granted
+/// handle, never reopen the first path when the second file arrives.
+pub(super) struct DropPart {
+    pub path: PathBuf,
+    pub file: File,
+    pub consecutive: bool,
+}
+
+impl DropPart {
+    pub fn is_archive(&self) -> bool {
+        crate::model::is_image_archive(&self.path)
+    }
+}
+
 pub(super) fn dropped(files: &[PathBuf]) -> Option<(&Path, Option<&Path>)> {
     match files {
         [image] => Some((image, None)),

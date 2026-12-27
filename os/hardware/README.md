@@ -51,8 +51,13 @@ t build --locked --profile lounge-local -p imager --bin imager
 ./target/lounge-local/imager
 ```
 
-Drop the `.img.zst` and its `SHA256SUMS` file together in Imager. Keep
-both original names. Imager checks the archive while unpacking it. When
+In Imager, select **Open with checksum…**. Choose the `.img.zst` download,
+then the `SHA256SUMS` file from the same guide. You can also drop both
+files together, in either order. Keep both original names. If you drop just
+the archive, Imager waits for the checksum list. Cancelling the second
+chooser leaves the new image unopened.
+
+Imager checks the archive while unpacking it. When
 the list includes the development disk’s `.img.sha256` entry, Imager also
 checks the expanded bytes. You don’t need to download a third file.
 A missing archive entry or a mismatch stops before drive selection.

@@ -384,6 +384,10 @@ fn wizard_semantics_labels_live_regions_and_keyboard_order() {
             order.push(n.name.unwrap_or_default());
         }
     }
+    assert!(
+        order.contains(&CATALOG.t("imager-choose-checked")),
+        "{order:?}"
+    );
     let browse = order
         .iter()
         .position(|n| n == "Browse…")
@@ -922,9 +926,15 @@ fn usb_images_with_the_same_version_keep_the_target_through_review() {
             );
         }
         if let Some(directory) = std::env::var_os("TILO_UI_SCREENSHOT_DIR") {
-            host.harness().render_png(
-                &std::path::PathBuf::from(directory).join(format!("usb-target-{name}.png")),
-            );
+            let directory = std::path::PathBuf::from(directory);
+            host.harness()
+                .render_png(&directory.join(format!("usb-target-{name}.png")));
+            host.harness().resize((320, 800)).unwrap();
+            host.settle();
+            host.harness()
+                .render_png(&directory.join(format!("usb-target-narrow-{name}.png")));
+            host.harness().resize((480, 800)).unwrap();
+            host.settle();
         }
     }
     host.effect(&ImagerEffect::ChooseRelease { release: arm_id })
@@ -1208,6 +1218,131 @@ fn erase_and_write_presses_the_drives_name_confirmed_write() {
     assert!(app.job_control.is_none());
 }
 
+fn wait_for_image_picker(host: &mut TestHost) {
+    assert!(
+        host.harness()
+            .wait_until(tilo_test_env::hang_bound(), |driver| {
+                driver.targets().contains_key("imager.browse")
+            })
+    );
+}
+
+#[test]
+fn choosing_an_archive_with_checksums_never_falls_back_to_unchecked_review() {
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+    use sha2::{Digest, Sha256};
+    use tilo_process_services::portal::{OpenFileOutcome, OpenedFile};
+    use tilo_process_services::process::{ProcessServices, enter};
+
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("board.img.zst");
+    let sums = dir.path().join("SHA256SUMS");
+    let disk = vec![3_u8; 1024 * 1024];
+    let archive = compress_to_vec(disk.as_slice(), CompressionLevel::Fastest);
+    std::fs::write(&image, &archive).unwrap();
+    let opened = |path: &std::path::Path| {
+        OpenFileOutcome::Opened(OpenedFile::at(std::fs::File::open(path).unwrap(), path))
+    };
+    let (services, recorder) = ProcessServices::recording();
+    let _host = enter(&services);
+    let mut host = TestHost::capture(Some("source-empty"));
+    assert!(
+        host.harness()
+            .targets()
+            .contains_key("imager.choose-checked")
+    );
+    for (digest, matches) in [
+        (Sha256::digest(&archive), true),
+        (Sha256::digest(&disk), false),
+    ] {
+        std::fs::write(&sums, format!("{}  board.img.zst\n", hex::encode(digest))).unwrap();
+        recorder.respond_to_open_file(opened(&image));
+        recorder.respond_to_open_file(opened(&sums));
+        host.effect(&ImagerEffect::ChooseCheckedImage).unwrap();
+        wait_for_image_picker(&mut host);
+        let app = host.surface_mut::<ImagerApp>();
+        if matches {
+            assert_eq!(app.status, CATALOG.t("imager-checksum-matched"));
+            assert!(app.can_advance(Step::Source));
+            assert!(!host.state().source.unwrap().installable);
+        } else {
+            assert_eq!(app.status, CATALOG.t("imager-checksum-mismatch"));
+            assert!(!app.can_advance(Step::Source));
+            assert!(host.state().source.is_none());
+        }
+    }
+
+    recorder.respond_to_open_file(opened(&image));
+    recorder.respond_to_open_file(OpenFileOutcome::Cancelled);
+    host.effect(&ImagerEffect::ChooseCheckedImage).unwrap();
+    let app = host.surface_mut::<ImagerApp>();
+    assert!(app.preparation.is_none());
+    assert!(!app.can_advance(Step::Source));
+    assert_eq!(app.status, CATALOG.t("imager-status-pick-cancelled"));
+    recorder.respond_to_open_file(opened(&image));
+    recorder.respond_to_open_file(OpenFileOutcome::Failed("Access denied".into()));
+    assert!(host.effect(&ImagerEffect::ChooseCheckedImage).is_err());
+    assert!(host.state().source.is_none());
+}
+
+#[test]
+fn native_archive_drop_checks_both_file_orders() {
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("board.img.zst");
+    let sums = dir.path().join("SHA256SUMS");
+    let archive = compress_to_vec(&[5_u8; 8192][..], CompressionLevel::Fastest);
+    std::fs::write(&image, &archive).unwrap();
+    std::fs::write(
+        &sums,
+        format!("{}  board.img.zst\n", hex::encode(Sha256::digest(&archive))),
+    )
+    .unwrap();
+    for (first, second) in [(&image, &sums), (&sums, &image)] {
+        let mut host = TestHost::capture_at(Some("source-empty"), (480, 800));
+        let driver = host.harness();
+        let point = driver.targets()["imager.drop"].center();
+        driver.send(&tilo_ui_base::synthetic_input::cursor_moved(
+            point.x, point.y,
+        ));
+        driver.send(&WindowEvent::DroppedFile(first.clone()));
+        assert!(host.state().source.is_none());
+        host.harness()
+            .send(&WindowEvent::DroppedFile(second.clone()));
+        wait_for_image_picker(&mut host);
+        assert_eq!(
+            host.surface_mut::<ImagerApp>().status,
+            CATALOG.t("imager-checksum-matched")
+        );
+        assert!(!host.state().source.unwrap().installable);
+        let matched = CATALOG.t("imager-local-matched");
+        assert!(host.harness().inspection_json().unwrap().contains(&matched));
+        if first == &image {
+            if let Some(directory) = std::env::var_os("TILO_UI_SCREENSHOT_DIR") {
+                let directory = std::path::PathBuf::from(directory);
+                for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
+                    host.harness().set_theme(theme.with_reduce_motion(true));
+                    host.settle();
+                    host.harness()
+                        .render_png(&directory.join(format!("checked-image-{name}.png")));
+                }
+            }
+            let point = host.harness().targets()["imager.drop"].center();
+            host.harness()
+                .send(&tilo_ui_base::synthetic_input::cursor_moved(
+                    point.x, point.y,
+                ));
+            host.harness()
+                .send(&WindowEvent::DroppedFile(image.clone()));
+            host.effect(&ImagerEffect::OpenDroppedArchive).unwrap();
+            wait_for_image_picker(&mut host);
+            assert!(host.state().source.is_some());
+            assert!(!host.harness().inspection_json().unwrap().contains(&matched));
+        }
+    }
+}
+
 #[test]
 fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
@@ -1219,14 +1354,6 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
     let archive = compress_to_vec(disk.as_slice(), CompressionLevel::Fastest);
     std::fs::write(&path, &archive).unwrap();
     let mut host = TestHost::capture(Some("source"));
-    let settle = |host: &mut TestHost| {
-        assert!(
-            host.harness()
-                .wait_until(tilo_test_env::hang_bound(), |driver| {
-                    driver.targets().contains_key("imager.browse")
-                })
-        );
-    };
     // A desktop launch receives a file directly, without a previous chooser grant.
     let mut launched = TestHost::hosting(|store, wake| {
         window(
@@ -1238,7 +1365,7 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
             },
         )
     });
-    settle(&mut launched);
+    wait_for_image_picker(&mut launched);
     let selected = launched.state().source.unwrap();
     assert_eq!(selected.size, disk.len() as u64);
     assert!(!selected.installable);
@@ -1265,7 +1392,7 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
             app.apply_command(Command::Dropped(vec![sums.clone(), path.clone()]));
         })
         .unwrap();
-        settle(&mut host);
+        wait_for_image_picker(&mut host);
         let source = host.state().source.unwrap();
         assert_eq!(source.size, disk.len() as u64);
         assert!(!source.installable && source.expected_sha256.is_none());
@@ -1292,7 +1419,7 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
             app.apply_command(Command::Dropped(vec![path.clone(), sums.clone()]));
         })
         .unwrap();
-        settle(&mut host);
+        wait_for_image_picker(&mut host);
         assert!(host.state().source.is_none());
         assert!(host.surface_mut::<ImagerApp>().status_is_error);
         assert!(host.surface_mut::<ImagerApp>().source_file.is_none());
@@ -1300,12 +1427,12 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
 
     // A late worker answer after Cancel cannot replace the reviewed source.
     host.with_widget::<ImagerApp, _>(|app| {
-        app.apply_command(Command::Dropped(vec![path.clone()]));
+        app.take_chosen_image(Some(chosen_handle(&path))).unwrap();
         assert!(!app.can_advance(Step::Source));
         app.cancel_preparation().unwrap();
     })
     .unwrap();
-    settle(&mut host);
+    wait_for_image_picker(&mut host);
     assert!(host.state().source.is_none());
 
     // A compressed file can lose its suffix in transit. Never offer to
@@ -1317,7 +1444,7 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
         app.apply_command(Command::Dropped(vec![path.clone()]));
     })
     .unwrap();
-    settle(&mut host);
+    wait_for_image_picker(&mut host);
     assert!(host.state().source.is_none());
     assert!(host.surface_mut::<ImagerApp>().status_is_error);
 
@@ -1328,7 +1455,7 @@ fn local_archive_review_uses_the_expanded_file_and_never_offers_installation() {
         assert!(!app.can_advance(Step::Source));
     })
     .unwrap();
-    settle(&mut host);
+    wait_for_image_picker(&mut host);
     let source = host.state().source.unwrap();
     assert_eq!(source.size, disk.len() as u64);
     assert_eq!(source.name, "Tilo test.img");

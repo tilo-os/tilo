@@ -172,6 +172,15 @@ pub enum ImagerEffect {
     #[effect(job)]
     #[effect(label = "imager-drop-title")]
     ChooseImage,
+    /// Pick a compressed disk and its checksum list before reviewing any drives.
+    #[effect(kind = "outside")]
+    #[effect(job)]
+    #[effect(label = "imager-choose-checked")]
+    ChooseCheckedImage,
+    /// Expand the dropped archive without comparing it to a checksum list.
+    #[effect(kind = "outside", attended)]
+    #[effect(label = "imager-open-alone")]
+    OpenDroppedArchive,
     /// Save this computer's hardware details to a new file.
     #[effect(kind = "outside", attended, returns)]
     #[effect(label = "installer-report-save-title")]
