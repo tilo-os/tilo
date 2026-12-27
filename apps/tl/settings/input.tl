@@ -1179,7 +1179,7 @@ fn moved(ids: List<Text>, from: Int, to: Int) -> List<Text> {
 }
 
 /// A device follows the shared speed until the person moves its own slider.
-template view device_speed(i: settings.Input, touchpad: Bool) {
+view device_speed(i: settings.Input, touchpad: Bool) {
     let title = if touchpad { std.say("Touchpad speed") } else { std.say("Mouse speed") }
     let speed = if touchpad { i.touchpad_pointer_speed } else { i.mouse_pointer_speed }
     setting(

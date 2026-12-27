@@ -536,7 +536,7 @@ fn status_role(index: Int) -> Text {
 }
 
 /// One status colour: how light it is drawn and how much of its hue it carries.
-template view status_tone(label: Text, role: Text, tone: settings.StatusTone, theme: Text) {
+view status_tone(label: Text, role: Text, tone: settings.StatusTone, theme: Text) {
     setting(label, "Its lightness, and how much colour it carries") {
         row(gap: .related, align: .center, wrap: true) {
             ui.Slider(
