@@ -8083,8 +8083,10 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-dev-check-{arch}"
-# Fetch the published disk. The sandbox runs the registry and QEMU.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# os-dev-baseline resolves the moving channel on every run. os-dev-fetch
+# verifies the disk against that manifest's SHA-256 before boot. Both
+# updates come from the sandbox's own registry.
+egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/publish/os-dev-check.sh {arch} /target/publish/os-dev/{arch} /target/publish/os-dev-check/{arch}"
 needs = ["os-update-registry-{arch}", "os-dev-baseline-{arch}", "os-dev-image-{arch}", "tilo-vm-tool-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
