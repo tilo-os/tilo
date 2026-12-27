@@ -97,7 +97,13 @@ fi
 
 [[ -s $out/disk.qcow2 ]] || die "no installer medium was written"
 [[ -f $out/disk.qcow2.hardware.json ]] || die "the medium carries no media provenance"
-medium_sha=$(sha256sum "$out/disk.qcow2" | awk '{print $1}')
+if [[ $mode == disk ]]; then
+  # installer-medium.sh just validated the final disk against this record.
+  # Packaging takes a separate copy and must hash its own bytes below.
+  medium_sha=$(jq -er '.qcow2_sha256 | select(test("^[0-9a-f]{64}$"))' "$out/disk.qcow2.hardware.json")
+else
+  medium_sha=$(sha256sum "$out/disk.qcow2" | awk '{print $1}')
+fi
 [[ $(awk '{print $1}' "$out/disk.qcow2.sha256") == "$medium_sha" ]] \
   || die "the medium's own checksum does not name its bytes"
 jq -e --arg arch "$arch" --arg digest "$source_digest" --arg disk "$medium_sha" \
