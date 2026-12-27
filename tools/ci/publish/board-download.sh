@@ -76,10 +76,15 @@ upload() {
   TILO_PACKAGE_TOKEN=$TILO_PACKAGES_TOKEN TILO_PACKAGE_UPLOAD_WORKERS=2 \
     bash "$repo_root/tools/upload_immutable_packages.sh" "$work/uploads.tsv"
 }
+# The uploader stripes rows across two workers. Start one disk per worker
+# regardless of how many firmware files come before the archive by name.
+archive=tilo-dev-$board.img.zst
 {
   printf '%s\t%s\n' "$disk" "$target/tilo-vm-$board.qcow2"
+  printf '%s\t%s\n' "$media/$archive" "$target/$archive"
   for path in "$media"/*; do
-    [[ ${path##*/} == revision ]] || printf '%s\t%s\n' "$path" "$target/${path##*/}"
+    [[ ${path##*/} == revision || ${path##*/} == "$archive" ]] && continue
+    printf '%s\t%s\n' "$path" "$target/${path##*/}"
   done
 } > "$work/uploads.tsv"
 upload

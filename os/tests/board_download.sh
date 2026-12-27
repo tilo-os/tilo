@@ -34,6 +34,11 @@ case $method in
     code=204 ;;
   PUT)
     mkdir -p "$(dirname "$path")"
+    # Hold the VM disk open until the flash image arrives. A serial upload
+    # would leave the second worker idle for the duration of both disks.
+    if [[ $path == */tilo-vm-test.qcow2 && -z ${FAIL:-} ]]; then
+      timeout 5 bash -c 'until [[ -f $1 ]]; do sleep 0.02; done' _ "${path%/*}/tilo-dev-test.img.zst"
+    fi
     if [[ -e $path ]]; then code=409
     elif [[ $path == */tilo-vm-disk-latest/* && ${path##*/} == "${FAIL:-}" ]]; then code=500
     else cp "$file" "$path"; code=201
